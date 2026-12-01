@@ -8,7 +8,7 @@ use honeydew::audio_engine::SongAudioEngine;
 use honeydew::flm::chunk::ContentPath;
 use honeydew::sample_cache::SampleCache;
 use honeydew::song::{
-    AutomationTarget, ChannelKind, Event, LaneKind, SamplerSlot, Song, SynthKind,
+    AutomationTarget, ChannelKind, DrumGrid, Event, LaneKind, SamplerSlot, Song, SynthKind,
 };
 use honeydew::ui::preview::{self, ClipKey};
 use honeydew_audio::device::AudioRenderer;
