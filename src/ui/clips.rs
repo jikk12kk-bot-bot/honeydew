@@ -192,6 +192,11 @@ const NAME_END_PX: f32 = 2.0;
 const NAME_K: usize = 5;
 /// The miniature ends this many t above the clip box's bottom.
 const CONTENT_END_T: f32 = 6.0;
+/// A clip box shorter than the name's strip, the bottom margin and this many U of miniature (short rows, zoomed out)
+/// draws no name, and its miniature takes the box but [`SHORT_MARGIN_T`] at each edge: the name and the miniature do
+/// not overlap, and the miniature never turns upside down in a negative height.
+const MIN_CONTENT: f32 = 0.5;
+const SHORT_MARGIN_T: f32 = 2.0;
 /// The frame: `background` at this alpha, a device pixel around the clip box.
 const FRAME_ALPHA: f32 = 0.3;
 /// Where the middle stop of the miniature's tint sits.
@@ -2089,12 +2094,13 @@ fn paint_clip(
     let body = painter.with_clip_rect(painter.clip_rect().intersect(b));
     body.rect_filled(b, r, alpha(color, a));
     let (content, stops) = tint(theme, color);
+    let named = roomy(b, m);
     let left = (b.left() + NAME_IN_PX * px).max(painter.clip_rect().left());
     let name = Rect::from_x_y_ranges(
         left..=b.right() - NAME_END_PX * px,
         b.top()..=b.top() + m.u(NAME_H),
     );
-    if name.width() > 0.0 {
+    if named && name.width() > 0.0 {
         let font = m.font_id(FontSize::Pt8);
         let label = clip_name(channel, lane, clip);
         truncated(
@@ -2128,10 +2134,7 @@ fn paint_clip(
             Stroke::NONE,
         ));
     }
-    let area = Rect::from_x_y_ranges(
-        b.x_range(),
-        b.top() + m.u(NAME_H)..=b.bottom() - CONTENT_END_T * t,
-    );
+    let area = content_area(b, m);
     let steps = lane.kind == LaneKind::Drums && lane.grid == DrumGrid::Steps;
     // The repeats in runs that dim alike: before the picked one, it, and after it.
     let p = look.picked.unwrap_or(all.end).clamp(all.start, all.end);
@@ -2161,6 +2164,22 @@ fn paint_clip(
             waveform(&painter, clip, wave, area, axis, ink, m);
         }
     }
+}
+
+/// The clip box `b` has room for the name over a miniature ([`MIN_CONTENT`]).
+fn roomy(b: Rect, m: &Metrics) -> bool {
+    b.height() >= m.u(NAME_H + MIN_CONTENT) + CONTENT_END_T * m.t()
+}
+
+/// The miniature's rect in the clip box `b`: under the name, [`CONTENT_END_T`] above the bottom; in a box too short for
+/// both ([`roomy`]) the whole box but [`SHORT_MARGIN_T`] at each edge, never a negative height.
+fn content_area(b: Rect, m: &Metrics) -> Rect {
+    let t = m.t();
+    let (top, bottom) = match roomy(b, m) {
+        true => (b.top() + m.u(NAME_H), b.bottom() - CONTENT_END_T * t),
+        false => (b.top() + SHORT_MARGIN_T * t, b.bottom() - SHORT_MARGIN_T * t),
+    };
+    Rect::from_x_y_ranges(b.x_range(), top..=bottom.max(top))
 }
 
 /// The current clip's frame F around its clip box `b`: grown 1.5t on every side, its corners r + 1.5t, and its α a
@@ -2232,10 +2251,7 @@ fn paint_live(
 ) {
     paint_take(painter, cx, channel, rect);
     let (b, m) = (clip_box(rect, cx.m), cx.m);
-    let area = Rect::from_x_y_ranges(
-        b.x_range(),
-        b.top() + m.u(NAME_H)..=b.bottom() - CONTENT_END_T * m.t(),
-    );
+    let area = content_area(b, m);
     let steps = lane.kind == LaneKind::Drums && lane.grid == DrumGrid::Steps;
     let ink = channel_color(channel.hue, cx.theme).to_color32();
     let body = painter.with_clip_rect(painter.clip_rect().intersect(b));
@@ -2469,8 +2485,8 @@ fn notes(
 
 /// An automation clip's points where the painter's clip rect reaches, every loop pass, as a stepped area in `area` in
 /// `ink`: from each point (every stored event: the control points and the steps between them) to the next, the last
-/// one a pixel wide, a box from y = bottom − 1 px − value·height down to the bottom; before a pass's first point the
-/// previous point (the pass before's last) holds from the pass start. A pass narrower than a pixel per
+/// one a pixel wide, a box from y = bottom − 1 px − value·height down to the bottom; before a pass's first point it is
+/// empty, as in the automation editor (nothing left of the first point). A pass narrower than a pixel per
 /// [`MAX_PLAYS_A_PIXEL`] points draws nothing, as for the notes.
 fn automation(
     painter: &Painter,
@@ -2486,7 +2502,7 @@ fn automation(
             _ => None,
         })
         .collect();
-    let (Some(lp), Some(&(_, last))) = (clip.loop_ticks(), pts.last()) else {
+    let (Some(lp), false) = (clip.loop_ticks(), pts.is_empty()) else {
         return;
     };
     let px = 1.0 / m.ppp();
@@ -2517,9 +2533,6 @@ fn automation(
         let at = base + k as f64 * lp;
         // The points from the last one at or before the view's left edge.
         let before = pts.partition_point(|p| at + p.0 <= from);
-        if before == 0 {
-            fill(x(at), x(at + pts[0].0), last);
-        }
         for (j, &(pos, v)) in pts.iter().enumerate().skip(before.saturating_sub(1)) {
             let x0 = x(at + pos);
             if x0 > seen.right() {
@@ -5327,21 +5340,18 @@ mod tests {
     }
 
     #[test]
-    fn before_a_passs_first_point_the_previous_point_holds_from_the_pass_start() {
-        // First point on beat 2: each pass starts at the last point's value (½) up to it. A view from beat 4.5 starts
-        // in pass 1, whose start (beat 4) holds ½ to beat 6, then 1 from there.
+    fn before_a_passs_first_point_the_area_is_empty() {
+        // First point on beat 2: each pass is empty up to it. A view from beat 4.5 starts in pass 1, empty from its
+        // start (beat 4) to beat 6, then 1 from there.
         let mut clip = automation_lane("Level", "").clips[0].clone();
         clip.visible_len_beats = 16.0;
         clip.events.remove(0);
         let view = Rect::from_x_y_ranges(100.0 + 4.5 * 32.0..=100.0 + 6.0 * 32.0, 0.0..=49.0);
-        assert_eq!(
-            automation_boxes(&clip, view),
-            [(228.0, 292.0, 24.0), (292.0, 324.0, 0.0)]
-        );
+        assert_eq!(automation_boxes(&clip, view), [(292.0, 324.0, 0.0)]);
         // From the clip start: pass 0 too.
         let view = Rect::from_x_y_ranges(100.0..=228.0, 0.0..=49.0);
         let first = automation_boxes(&clip, view)[0];
-        assert_eq!(first, (100.0, 164.0, 24.0));
+        assert_eq!(first, (164.0, 196.0, 0.0));
     }
 
     #[test]

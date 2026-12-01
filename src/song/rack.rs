@@ -56,6 +56,10 @@ pub struct ModuleInstance {
     /// rack. A pad's modules run on that pad alone, before the channel's rack ([`Rack::chain`]). The `.flm` keeps it in
     /// an `HDPd` chunk (`flm::write`); FL Studio Mobile, which skips it, plays them in the channel's rack.
     pub pad: Option<u32>,
+    /// Honeydew's own: with [`Self::sidechain`] naming a drum channel (this one too), the pad (its slot's `LINk` id)
+    /// whose sound alone keys the detector, past its own rack: a Modulator's Envelope following only the kick. `None`:
+    /// the whole channel. The `.flm` keeps it in an `HDKp` chunk (`flm::write`).
+    pub key_pad: Option<u32>,
 }
 
 impl ModuleInstance {
@@ -98,6 +102,7 @@ impl ModuleInstance {
             file: ModuleFileState::default(),
             sidechain: None,
             pad: None,
+            key_pad: None,
         }
     }
 
@@ -117,6 +122,7 @@ impl ModuleInstance {
             file,
             sidechain: self.sidechain,
             pad: self.pad,
+            key_pad: self.key_pad,
             ..preset
         };
     }
@@ -204,7 +210,13 @@ impl ModuleInstance {
     /// The channel id of the sidechain source this module's detector reads: [`Self::sidechain`] on a module that takes a
     /// key.
     pub fn key_source(&self) -> Option<i32> {
-        self.sidechain.filter(|_| self.takes_key())
+        self.sidechain.filter(|_| self.takes_key() && self.key_pad.is_none())
+    }
+
+    /// The drum channel id and pad slot id whose pad alone keys this module's detector ([`Self::key_pad`]), on a module
+    /// that takes a key. The pads play before any channel runs, so it closes no cycle and needs no mixing order.
+    pub fn pad_key(&self) -> Option<(i32, u32)> {
+        self.sidechain.zip(self.key_pad).filter(|_| self.takes_key())
     }
 
     /// Whether a sidechain can key it: a module type that [takes a key](honeydew_audio::takes_key), or a built-in plugin

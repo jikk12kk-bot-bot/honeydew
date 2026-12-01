@@ -210,6 +210,7 @@ pub fn read_rack(
         module.instance_id = last;
         // Its sidechain named a channel of the song the rack was saved from.
         module.sidechain = None;
+        module.key_pad = None;
         // So did its drum pad: a rack preset loads into the rack it is loaded into.
         module.pad = None;
     }
@@ -907,6 +908,8 @@ impl Reader {
                 b"HDSc" => module.sidechain = child.reader().i32().ok(),
                 // Honeydew's own drum pad rack (`flm::write`).
                 b"HDPd" => module.pad = child.reader().u32().ok(),
+                // Honeydew's own sidechain pad (`flm::write`).
+                b"HDKp" => module.key_pad = child.reader().u32().ok(),
                 b"PSTA" if plugin::is_plugin(type_id) => {
                     self.charge(child.payload.len(), &child.path)?;
                     let plugin = module.file.plugin.get_or_insert_default();
@@ -1055,6 +1058,10 @@ impl Reader {
                     lane.clips.push(clip);
                 }
                 b"DESc" if !seen_desc => seen_desc = true,
+                b"HDTr" if lane.kind == LaneKind::Drums => {
+                    let timing = child.reader().f32().unwrap_or(0.0);
+                    lane.timing = if timing.is_finite() { timing.clamp(0.0, 1.0) } else { 0.0 };
+                }
                 // `Hide track` and `Collapse`, which Honeydew had (its own chunks): dropped.
                 b"HDHd" | b"HDCo" => {}
                 _ => self.unknown(&child, &mut lane.file.unknown_chunks)?,

@@ -28,7 +28,6 @@ pub enum TrackOp {
     /// The `Save Drumset` dialog, writing the channel's kit to `My Drumsets`.
     SaveDrumset,
     AddStepSeqTrack,
-    AddNotesTrack,
     /// `Add MIDI CC track…`: the MIDI CC picker, whose pick is an automation lane of that CC on the channel.
     AddCcTrack,
     /// `Add Pitch Bend track`: an automation lane of the channel's Pitch Bend (#59).
@@ -167,7 +166,8 @@ pub fn folder_menu(song: &Song, folder: usize) -> Vec<PopupItem<FolderOp>> {
 ///   (not on the master), last (#68). The master's menu is items 1, 2 and 5.
 /// - Column 1, generator channels only (not the master, not a send), by the primary track's kind: notes
 ///   `Import MIDI Tracks`, `Save as MIDI`, `Burn Notes to Track`, `Add Track`; audio `Add Track`, `Sync All Samples`; drums `Load Drumset`,
-///   `Save Drumset`, `Add StepSeq Track`, `Add Notes Track`, `Save as MIDI`. `Sync All Samples` is disabled (see
+///   `Save Drumset`, `Add StepSeq Track`, `Save as MIDI` (no `Add Notes Track`: a drum notes track an older song has
+///   still plays). `Sync All Samples` is disabled (see
 ///   [`TrackOp`]). Notes and drums then have `Add MIDI CC track…` (issue #19); all three end with
 ///   `Add Pitch Bend track` (issue #59).
 ///
@@ -220,7 +220,6 @@ pub fn track_menu(song: &Song, channel: usize, lane: usize) -> Vec<PopupItem<Tra
             (LoadDrumset, "Load Drumset", true),
             (SaveDrumset, "Save Drumset", true),
             (AddStepSeqTrack, "Add StepSeq Track", true),
-            (AddNotesTrack, "Add Notes Track", true),
             (SaveMidi, "Save as MIDI", true),
             (AddCcTrack, "Add MIDI CC track…", true),
             (AddPitchTrack, "Add Pitch Bend track", true),
@@ -319,7 +318,6 @@ mod tests {
                 (1, "Load Drumset", true),
                 (1, "Save Drumset", true),
                 (1, "Add StepSeq Track", true),
-                (1, "Add Notes Track", true),
                 (1, "Save as MIDI", true),
                 (1, "Add MIDI CC track…", true),
                 (1, "Add Pitch Bend track", true),
@@ -430,7 +428,6 @@ mod tests {
                 LoadDrumset,
                 SaveDrumset,
                 AddStepSeqTrack,
-                AddNotesTrack,
                 SaveMidi,
                 AddCcTrack,
                 AddPitchTrack

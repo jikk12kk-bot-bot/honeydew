@@ -1569,8 +1569,8 @@ fn pinned_and_recent_sit_under_the_actions_in_every_ordering_and_a_search_filter
         Row::Item(osc),
         Row::Section("RECENT"),
     ];
-    // RECENT leaves the pinned 3x Osc out and shows at most 5.
-    want.extend([M(29), M(8), M(6), M(27), M(20)].map(Row::Item));
+    // RECENT leaves the pinned 3x Osc out (and shows at most 12).
+    want.extend([M(29), M(8), M(6), M(27), M(20), M(28), M(36)].map(Row::Item));
     assert_eq!(listed[..want.len()], want[..]);
     // Then the whole list as before, each module in its own section too.
     let plain = super::rows("", Category, Takes::Instruments);
@@ -1607,10 +1607,10 @@ fn a_browse_counts_once_in_recent_its_last_pick() {
     marks.added(&before, M(29));
     marks.added(&before, M(6));
     assert_eq!(marks.recent, ["module:6", "module:8", "module:29"]);
-    // At most 10 kept.
-    let many: Vec<String> = (0..12).map(|i| format!("module:{i}")).collect();
+    // At most 24 kept.
+    let many: Vec<String> = (0..30).map(|i| format!("module:{i}")).collect();
     marks.added(&many, M(40));
-    assert_eq!(marks.recent.len(), 10);
+    assert_eq!(marks.recent.len(), 24);
     assert_eq!(marks.recent[0], "module:40");
     // The actions are never recent.
     marks.added(&before, Entry::Paste);

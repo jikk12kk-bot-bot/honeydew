@@ -129,6 +129,7 @@ fn views(song: &mut Song, local: Option<&Song>) {
                 file: _,
                 sidechain: _,
                 pad: _,
+                key_pad: _,
             } = module;
             *minimized = original
                 .and_then(|c| {

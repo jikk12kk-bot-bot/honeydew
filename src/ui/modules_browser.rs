@@ -136,9 +136,9 @@ impl Entry {
 }
 
 /// How many RECENT rows show at most.
-pub const RECENT_SHOWN: usize = 5;
+pub const RECENT_SHOWN: usize = 12;
 /// How many recent modules are kept: pinned ones among them do not show in RECENT, so more than it shows.
-const RECENT_KEPT: usize = 10;
+const RECENT_KEPT: usize = 24;
 
 /// The pinned and recent modules, by [`Entry::key`]: the settings' `pinnedModules` and `recentModules`. A key the list
 /// no longer has (a plugin uninstalled) is kept, and shows nothing.

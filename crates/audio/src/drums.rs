@@ -229,6 +229,8 @@ struct Voice {
     gain: [f32; 2],
     /// Output frames since the start, for the Length gate.
     age: u64,
+    /// Output frames after which the voice releases by itself, as at a note-off: a step hit's step (Honeydew).
+    hold: Option<u64>,
 }
 
 /// A kit's pads and their voices.
@@ -317,6 +319,23 @@ impl PadSampler {
     /// between two frames would read every frame interpolated at that phase, a low-pass where the sample plays at the
     /// output's rate (a clip relaunched by a re-sync, a clip with a content offset; #68).
     pub fn hit_at(&mut self, pad: usize, velocity: f32, pan: f32, pitch: f32, offset: f64) {
+        self.launch(pad, [velocity, pan, pitch], offset, None);
+    }
+
+    /// [`Self::hit`] that holds for `hold` output frames, then releases with c_R as at a note-off: a step
+    /// sequencer's hit, which lasts its step. Only this voice releases; later hits on the pad play on.
+    pub fn hit_held(&mut self, pad: usize, velocity: f32, pan: f32, pitch: f32, hold: u64) {
+        self.launch(pad, [velocity, pan, pitch], 0.0, Some(hold));
+    }
+
+    /// Starts a voice on `pad` at velocity, pan and pitch, from source time `offset`, releasing after `hold`.
+    fn launch(
+        &mut self,
+        pad: usize,
+        [velocity, pan, pitch]: [f32; 3],
+        offset: f64,
+        hold: Option<u64>,
+    ) {
         let valid = velocity.is_finite() && pan.is_finite() && pitch.is_finite() && pitch > 0.0;
         let Some(p) = self.pads.get(pad).filter(|_| valid && offset.is_finite()) else {
             return;
@@ -353,6 +372,7 @@ impl PadSampler {
                 velocity * (2.0 * pan).min(1.0),
             ],
             age: 0,
+            hold,
         };
     }
 
@@ -471,7 +491,8 @@ impl PadSampler {
                     voice.active = false;
                     break;
                 }
-                if gate.is_some_and(|gate| voice.age >= gate)
+                let held_out = voice.hold.is_some_and(|hold| voice.age >= hold);
+                if (held_out || gate.is_some_and(|gate| voice.age >= gate))
                     && matches!(voice.stage, Stage::Attack | Stage::Decay)
                 {
                     voice.stage = Stage::Release;

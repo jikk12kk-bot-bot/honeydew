@@ -14,6 +14,11 @@ pub(super) struct Routing {
     pub upstream: Vec<Vec<usize>>,
     /// Each sidechain kept: (the keyed module's channel index, its instance id, the source's channel index).
     pub keyed: Vec<(usize, i32, usize)>,
+    /// Each pad sidechain ([`ModuleInstance::pad_key`]): (the keyed module's channel index, its instance id, the drum
+    /// channel's index, the pad's slot id). The pads play before any channel runs: no cycle, no mixing order.
+    ///
+    /// [`ModuleInstance::pad_key`]: crate::song::ModuleInstance::pad_key
+    pub pad_keys: Vec<(usize, i32, usize, u32)>,
 }
 
 impl Routing {
@@ -94,6 +99,18 @@ pub(super) fn build(song: &Song) -> (Vec<ChannelMix>, Routing) {
             keyed.push((index, module.instance_id, source));
         }
     }
+    let mut pad_keys = Vec::new();
+    for (index, channel) in song.channels.iter().enumerate() {
+        for module in &channel.rack.modules {
+            let Some((source, slot)) = module.pad_key() else {
+                continue;
+            };
+            let Some(source) = ids.iter().position(|&id| id == source).filter(|&s| s != 0) else {
+                continue;
+            };
+            pad_keys.push((index, module.instance_id, source, slot));
+        }
+    }
     let mut edges = targets;
     for (index, channel) in song.channels.iter().enumerate() {
         let slots = channel.drum_kit.iter().flat_map(|kit| &kit.slots);
@@ -124,6 +141,7 @@ pub(super) fn build(song: &Song) -> (Vec<ChannelMix>, Routing) {
             ids,
             upstream,
             keyed,
+            pad_keys,
         },
     )
 }

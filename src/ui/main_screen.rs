@@ -2069,11 +2069,14 @@ impl MainScreen {
         if button(ui, "keyboard_settings", slots.keys, strip).clicked() {
             nav = Some(Nav::Toggle(Overlay::KeyboardSettings));
         }
-        // The Displayer (image / video player): toggles its window, lit while it shows.
+        // The Displayer (image / video player): toggles its window, lit while it shows. Settings `Show Displayer
+        // button` off hides it, its slot left empty.
         let displayer = BarButton::icon(IconId::Displayer)
             .lit(input.displayer_open)
             .ring();
-        if button(ui, "displayer", slots.displayer, displayer).clicked() {
+        if input.settings.show_displayer_button
+            && button(ui, "displayer", slots.displayer, displayer).clicked()
+        {
             nav = Some(Nav::Toggle(Overlay::Displayer));
         }
         // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, at the scale room's right end: it opens the
@@ -2175,7 +2178,8 @@ impl MainScreen {
             self.panel_hidden = true;
         }
         actions.nav = nav.or(actions.nav.take());
-        transport_tips(ui, &slots, input.can_preview, self.playing);
+        let shown = (input.can_preview, input.settings.show_displayer_button);
+        transport_tips(ui, &slots, shown, self.playing);
     }
 }
 
@@ -2188,13 +2192,14 @@ fn add_channel_popup_bounds(anchor: Pos2, screen: Rect, m: Metrics) -> Rect {
 }
 
 /// The transport's tooltips ([`crate::ui::tooltip::tip`]): each slot's control while it shows, with its keymap action.
-/// `solo`: SOLO CLIP shows.
-fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, solo: bool, playing: bool) {
+/// `(solo, displayer)`: SOLO CLIP shows, the Displayer button shows.
+fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, shown: (bool, bool), playing: bool) {
+    let (solo, displayer) = shown;
     let play = if playing { "Stop" } else { "Play" };
     let tips = [
         (Some(slots.mixer), "Main mixer", Some("showMainMixer")),
         (Some(slots.keys), "Keyboard settings", Some("kbdSettings")),
-        (Some(slots.displayer), "Displayer", None),
+        (displayer.then_some(slots.displayer), "Displayer", None),
         (Some(slots.rec), "Record", Some("armRecord")),
         (Some(slots.rewind), "Rewind", Some("rewind")),
         (Some(slots.play), play, Some("play")),

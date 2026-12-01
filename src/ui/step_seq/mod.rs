@@ -160,8 +160,9 @@ const NEW_PITCH: f32 = 4.0;
 const ROOM_ROWS: f32 = 1.5;
 const ADD_D: f32 = 2.0;
 const ADD_GAP: f32 = 0.75;
-/// The swing popup below `SWING`, and the inset of its slider (label `Swing` on top, the % value below).
-const SWING_POPUP: [f32; 2] = [6.0, 3.0];
+/// The swing popup below `SWING`, and the inset of its sliders (label on top, the % value below): Swing, and under
+/// it the lane's random Timing.
+const SWING_POPUP: [f32; 2] = [6.0, 5.75];
 const SWING_INSET: f32 = 0.25;
 /// The time zoom k in step mode: a beat is U·d/(4k) wide, so [(0.025/U)·4/d, (1.0/U)·4/d] beats per px (at d = 4 a
 /// beat is 1 U … 40 U).
@@ -257,6 +258,11 @@ pub enum StepAction {
         amount: f64,
         from: Vec<u32>,
         final_edit: bool,
+    },
+    /// The swing popup's Timing slider was released (or reset) at a new `amount` in [0, 1]: the lane's random
+    /// timing ([`crate::song::Lane::timing`]), which moves no stored hit. One final edit.
+    Timing {
+        amount: f32,
     },
     /// `Fill every step` (1), `Fill each 2 step` (2), `Fill each 4 step` (4).
     Fill {
@@ -395,6 +401,8 @@ pub(crate) enum Overlay {
         amount: f32,
         committed: f32,
         seen: Vec<u32>,
+        /// The Timing slider's value and the last value applied.
+        timing: [f32; 2],
     },
 }
 
@@ -1097,6 +1105,7 @@ impl StepSeqView {
                 from,
                 amount: swing,
                 committed: swing,
+                timing: [lane.timing; 2],
             });
         }
         if let Some(Overlay::Swing {
@@ -1104,12 +1113,16 @@ impl StepSeqView {
             amount,
             committed,
             seen,
+            timing,
         }) = &mut self.overlay
         {
             let now = positions();
             if *seen != now || *committed != swing {
                 (*from, *seen) = (now.clone(), now);
                 (*amount, *committed) = (swing, swing);
+            }
+            if timing[1] != lane.timing {
+                *timing = [lane.timing; 2];
             }
         }
 
@@ -1917,6 +1930,10 @@ impl StepSeqView {
         let Some(lane) = channel.lanes.get_mut(self.lane) else {
             return;
         };
+        if let &StepAction::Timing { amount } = action {
+            lane.timing = amount.clamp(0.0, 1.0);
+            return;
+        }
         if let StepAction::Swing { amount, from, .. } = action {
             lane.swing = *amount;
             if let Some(clip) = lane.clips.iter_mut().find(|c| Some(c.id) == self.clip) {
@@ -2100,30 +2117,38 @@ pub(crate) fn overlays(
             mut amount,
             mut committed,
             seen,
+            mut timing,
         } => {
             let (close, at_rest) = swing_popup(
                 ctx,
                 rect.min + vec2(0.0, timeline::ruler_h(cx.m)),
-                &mut amount,
+                [&mut amount, &mut timing[0]],
                 ink,
                 cx,
             );
             // Applied once per release (or double-click reset, or close mid-drag), always from the opening
             // snapshot.
-            let action = ((at_rest || close) && amount != committed).then(|| {
+            let settled = at_rest || close;
+            let action = if settled && amount != committed {
                 committed = amount;
-                StepAction::Swing {
+                Some(StepAction::Swing {
                     amount: f64::from(amount),
                     from: from.clone(),
                     final_edit: true,
-                }
-            });
+                })
+            } else if settled && timing[0] != timing[1] {
+                timing[1] = timing[0];
+                Some(StepAction::Timing { amount: timing[0] })
+            } else {
+                None
+            };
             if !close {
                 *overlay = Some(Overlay::Swing {
                     from,
                     amount,
                     committed,
                     seen,
+                    timing,
                 });
             }
             action
@@ -2271,7 +2296,7 @@ fn backdrop(ctx: &Context, id: Id) -> bool {
 fn swing_popup(
     ctx: &Context,
     top_left: Pos2,
-    amount: &mut f32,
+    [amount, timing]: [&mut f32; 2],
     ink: egui::Color32,
     cx: &UiCtx,
 ) -> (bool, bool) {
@@ -2289,19 +2314,22 @@ fn swing_popup(
             ui.allocate_exact_size(rect.size(), Sense::hover());
             ui.painter()
                 .rect_filled(rect, 0.0, cx.theme.colors.menu_fill.to_color32());
-            let control = Control {
+            // Swing on top, Timing (the lane's random early/late timing) under it.
+            let inner = rect.shrink(m.u(SWING_INSET));
+            let half = inner.height() / 2.0;
+            let rows = [
+                Rect::from_min_size(inner.min, vec2(inner.width(), half)),
+                Rect::from_min_size(inner.min + vec2(0.0, half), vec2(inner.width(), half)),
+            ];
+            let control = |key: &str, at: Rect, label: &'static str| Control {
                 value_text: true,
                 menu: ParamMenu::Off,
-                ..Control::new(
-                    id.with("slider"),
-                    rect.shrink(m.u(SWING_INSET)),
-                    "Swing",
-                    ink,
-                    0.0,
-                )
+                ..Control::new(id.with(key), at, label, ink, 0.0)
             };
-            let response = h_slider(ui, cx, &control, amount, |v| format!("{:.0}%", v * 100.0));
-            !response.dragged()
+            let percent = |v: f32| format!("{:.0}%", v * 100.0);
+            let swing = h_slider(ui, cx, &control("slider", rows[0], "Swing"), amount, percent);
+            let timing = h_slider(ui, cx, &control("timing", rows[1], "Timing"), timing, percent);
+            !swing.dragged() && !timing.dragged()
         })
         .inner;
     (close, at_rest)

@@ -1006,6 +1006,25 @@ pub struct SendTarget {
     /// `Add MIDI Send` offers it: an instrument or drum channel whose MIDI sends, on or off, lead back to the rack's
     /// channel by no path.
     pub midi: bool,
+    /// A drum channel's pads, (slot id, name): each may key a sidechain alone ([`ModuleInstance::key_pad`]), whatever
+    /// the routing, as the pads play before any channel runs.
+    pub pads: Vec<(u32, String)>,
+}
+
+/// A sidechain menu's pick: none (`Off`), or a source channel id and, keying it alone, one of its pads' slot id.
+type KeyPick = Option<(i32, Option<u32>)>;
+
+/// Channel `source`'s (named `name`) `pads` as sidechain picks, each `<name> › <pad>`, after `picks`.
+fn pad_picks(picks: &mut Vec<(KeyPick, String)>, source: i32, name: &str, pads: &[(u32, String)]) {
+    for (pad, label) in pads {
+        picks.push((Some((source, Some(*pad))), format!("{name} › {label}")));
+    }
+}
+
+/// A drum channel's pads as a sidechain menu offers them: (slot id, name).
+fn key_pads(channel: &Channel) -> Vec<(u32, String)> {
+    let slots = channel.drum_kit.iter().flat_map(|kit| &kit.slots);
+    slots.map(|slot| (slot.file.id, slot.display_name().to_owned())).collect()
 }
 
 /// What channel `channel`'s sends can name: every other channel of `song`, in song order. `Add Send` offers each send
@@ -1069,6 +1088,7 @@ pub fn send_targets(song: &Song, channel: usize) -> Vec<SendTarget> {
             bus: c.bus_id,
             to_master: reaches(c.id, 0, false),
             midi: c.kind.plays_notes() && !midi_reaches(c.id, this.id),
+            pads: key_pads(c),
         })
         .collect()
 }
@@ -1442,6 +1462,8 @@ pub struct RackPanel {
     slid: u64,
     /// The shown channel's id, for its plugin cards.
     channel_id: i32,
+    /// The shown channel's drum pads, for the names of the pad sidechains on its own pads ([`key_pads`]).
+    own_pads: Vec<(u32, String)>,
     /// Each plugin card's page and editor error, by channel index and instance id.
     plugin_cards: HashMap<(usize, i32), plugin_card::PluginCard>,
     /// Each built-in Lemon plugin's card: its editor's texture and the pointer's state.
@@ -1581,6 +1603,11 @@ impl RackPanel {
         let rect = rack / ppp;
         let mut actions = RackActions::default();
         self.channel_id = channel.id;
+        // Named only while a pad keys a module (a frame's allocations otherwise).
+        self.own_pads = match channel.rack.modules.iter().any(|m| m.pad_key().is_some()) {
+            true => key_pads(channel),
+            false => Vec::new(),
+        };
         // The links of the channel's `CCLK`: its bound controls' `Unlink from MIDI CC`.
         panels::set_cc_links(ui.ctx(), links::links(&channel.file.cc_links));
         ui.painter().rect_filled(rect, 0.0, contrast);
@@ -2438,20 +2465,28 @@ impl RackPanel {
     }
 
     /// The open sidechain menu of a card's module, one column: `Sidechain: Off`, then each channel that may key it
-    /// ([`SendTarget::key`]) by name, the current pick shown current. A pick is a final edit, which rebuilds the engine.
+    /// ([`SendTarget::key`]) by name, the current pick shown current. A drum channel's pads follow it, each `<channel> ›
+    /// <pad>`, keying it alone ([`ModuleInstance::key_pad`]); the rack's own channel's come first. A pick is a final
+    /// edit, which rebuilds the engine.
     fn key_menu(&mut self, ui: &Ui, cx: &UiCtx, channel: &mut Channel, actions: &mut RackActions) {
         let Some((id, at)) = self.key_menu else {
             return;
         };
+        let own = (channel.id, channel.name.clone(), key_pads(channel));
         let Some(module) = channel.rack.get_mut(id) else {
             self.key_menu = None;
             return;
         };
-        let current = module.sidechain;
-        let offered = (self.targets.iter()).filter(|t| t.key || Some(t.id) == current);
-        let picks = std::iter::once((None, "Sidechain: Off".to_owned()))
-            .chain(offered.map(|t| (Some(t.id), t.name.clone())));
-        let items: Vec<_> = (picks.enumerate())
+        let current = module.sidechain.map(|source| (source, module.key_pad));
+        let mut picks: Vec<(KeyPick, String)> = vec![(None, "Sidechain: Off".to_owned())];
+        pad_picks(&mut picks, own.0, &own.1, &own.2);
+        for t in &self.targets {
+            if t.key || current == Some((t.id, None)) {
+                picks.push((Some((t.id, None)), t.name.clone()));
+            }
+            pad_picks(&mut picks, t.id, &t.name, &t.pads);
+        }
+        let items: Vec<_> = (picks.into_iter().enumerate())
             .map(|(row, (pick, name))| PopupItem {
                 current: pick == current,
                 ..PopupItem::new(pick, 0, row, name)
@@ -2465,7 +2500,10 @@ impl RackPanel {
             ctx.request_repaint();
         }
         if let Some(pick) = r.selected.filter(|&pick| pick != current) {
-            module.sidechain = pick;
+            (module.sidechain, module.key_pad) = match pick {
+                Some((source, pad)) => (Some(source), pad),
+                None => (None, None),
+            };
             actions.replace_song = true;
         }
     }
@@ -2680,6 +2718,17 @@ impl RackPanel {
         let source = (module.key_source())
             .and_then(|id| self.targets.iter().find(|t| t.id == id))
             .map(|source| format!("SC: {}", source.name));
+        // A pad's: its name (its channel's too when that is another).
+        let pad_name = |(source, pad): (i32, u32)| {
+            let named = |pads: &[(u32, String)]| {
+                pads.iter().find(|(id, _)| *id == pad).map(|(_, name)| name.clone())
+            };
+            match self.targets.iter().find(|t| t.id == source) {
+                Some(t) => named(&t.pads).map(|name| format!("SC: {} › {name}", t.name)),
+                None => named(&self.own_pads).map(|name| format!("SC: {name}")),
+            }
+        };
+        let source = source.or_else(|| module.pad_key().and_then(pad_name));
         let target = self.modulations.iter().find(|(k, _)| *k == id);
         let tags = [source, target.map(|(_, t)| t.clone())];
         let tag = tags.into_iter().flatten().collect::<Vec<_>>().join("   ");
