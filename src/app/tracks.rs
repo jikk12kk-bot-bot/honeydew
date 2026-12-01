@@ -331,12 +331,9 @@ impl HoneydewApp {
                 let kind = ch.lanes.first().map_or(LaneKind::Notes, |l| l.kind);
                 self.add_track(channel, kind, DrumGrid::Steps, tick);
             }
-            // Kind-3 lanes of flag 0 and 1.
+            // A kind-3 lane of flag 0.
             TrackOp::AddStepSeqTrack => {
                 self.add_track(channel, LaneKind::Drums, DrumGrid::Steps, tick)
-            }
-            TrackOp::AddNotesTrack => {
-                self.add_track(channel, LaneKind::Drums, DrumGrid::Notes, tick)
             }
             // The drumset picker, whose pick replaces the kit (`views::preset_picker`).
             TrackOp::LoadDrumset => {
@@ -781,7 +778,7 @@ impl HoneydewApp {
 
     /// Adds a track of `kind` (a drum track of `grid`) to `channel` (`Add Track`, `Add StepSeq Track`, `Add Notes
     /// Track`), and shows the channel's tracks if they were hidden, so that the new one shows.
-    fn add_track(&mut self, channel: usize, kind: LaneKind, grid: DrumGrid, tick: u64) {
+    pub(super) fn add_track(&mut self, channel: usize, kind: LaneKind, grid: DrumGrid, tick: u64) {
         let ch = &mut self.song.channels[channel];
         let lane = ch.add_lane(kind);
         ch.lanes[lane].grid = grid;

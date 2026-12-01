@@ -15,7 +15,7 @@ use super::EngineError;
 use super::prepare::{Action, ScheduledAction, add_traces, beat_frame, note_effect, note_rack};
 use crate::audio_bridge::playing_clips;
 use crate::sample_cache::SampleCache;
-use crate::song::{DrumGrid, DrumKit, Event, LaneKind, PPQ, Song};
+use crate::song::{DrumGrid, DrumKit, Event, Lane, LaneKind, PPQ, Song};
 
 /// A channel's pads as the engine plays them.
 pub(super) struct Kit {
@@ -36,6 +36,29 @@ pub(super) struct Kit {
     pad_effects: Vec<std::ops::Range<usize>>,
     /// Per pad, its sends (`HDPs`), past its own rack, beside its output.
     sends: Vec<Vec<PadSend>>,
+    /// The pad sidechains on its pads ([`Self::key_pad`]): (the pad, the keyed channel, its key slot).
+    pad_keys: Vec<(usize, usize, usize)>,
+}
+
+/// Pad `pad`'s block (`sound`, left and right) into the key slots of the channels it keys alone (`keys`, a kit's
+/// [`Kit::key_pad`]s).
+fn tap_pad_keys(
+    keys: &[(usize, usize, usize)],
+    pad: usize,
+    processors: &mut [PlaybackChannel],
+    sound: [&[f32]; 2],
+) {
+    for &(_, keyed, slot) in keys.iter().filter(|key| key.0 == pad) {
+        if let Some(channel) = processors.get_mut(keyed) {
+            channel.take_key(slot, sound[0], sound[1]);
+        }
+    }
+}
+
+/// The key slot a pad sidechain fills in its keyed channel ([`PlaybackChannel::take_key`]), apart from every channel
+/// index: drum channel `source`'s pad `pad`.
+pub(super) fn pad_key_slot(source: usize, pad: usize) -> usize {
+    (1 << 24) + (source << 12) + pad
 }
 
 /// One send of a pad: into channel `target`'s buffer (its id `id`), at `level` by the channel Level law, while
@@ -89,6 +112,16 @@ impl Kit {
         self.pad_effects = runs;
     }
 
+    /// The pad of the slot with id `id`.
+    pub fn pad_of(&self, id: u32) -> Option<usize> {
+        self.ids.iter().position(|&other| other == id)
+    }
+
+    /// Keys channel `keyed`'s key slot `slot` from pad `pad` alone, past its own rack.
+    pub fn key_pad(&mut self, pad: usize, keyed: usize, slot: usize) {
+        self.pad_keys.push((pad, keyed, slot));
+    }
+
     /// Adds one block of every pad, through its own rack's effects (in `processors`, its channel's), into its output
     /// channel's buffer, before that channel's rack runs, and keeps its peak. A pad with a send target (`LINk`@10 ≥ 0)
     /// skips its own channel entirely (rack, strip and sends) but for its channel being out of the mix ([`Self::out`]).
@@ -110,6 +143,8 @@ impl Kit {
             self.sampler.process(pad, left, right);
             if self.out && output != self.channel {
                 self.peaks[pad] = [0.0; 2];
+                // A sidechain hears its source whatever the source's strip does.
+                tap_pad_keys(&self.pad_keys, pad, processors, [&*left, &*right]);
                 continue;
             }
             // Its own rack: a failed effect leaves the sound as it is, as a missing one does.
@@ -119,6 +154,7 @@ impl Kit {
             ) {
                 let _ = effects.process_effects(run.clone(), left, right, context);
             }
+            tap_pad_keys(&self.pad_keys, pad, processors, [&*left, &*right]);
             let mut peak = [0.0_f32; 2];
             let buffer = &mut buffers[output];
             let out = buffer.left.iter_mut().zip(buffer.right.iter_mut());
@@ -228,12 +264,14 @@ pub(super) fn build(
         },
         pad_effects: Vec::new(),
         sends,
+        pad_keys: Vec::new(),
     })
 }
 
 /// The hits of `channel`'s drum lanes as actions for its kit: velocity a/255, pan b/255, pitch from the value, at the
 /// hit's tick plus its slot's beat offset (clamped at 0, truncated to a tick); its Repeat hits; on a notes lane, the
-/// note-off its length ends at; on a step lane, each pad's cover from its first hit in the clip to the clip's end, for
+/// note-off its length ends at (a step lane's hit holds for its step instead, `hold`, and plays at its lane's random
+/// timing, [`Lane::timing`]); on a step lane, each pad's cover from its first hit in the clip to the clip's end, for
 /// A re-sync. Playback adds no swing: it already moved the stored ticks; only Repeat spacing reads it. Anything past
 /// `end_beat` (a hostile beat offset) is dropped. With note effects in the rack the hits pass them first
 /// ([`through`]), each note effect that ran leaving its trace in `traces`; without, the actions are as they always were.
@@ -275,8 +313,40 @@ struct Strike {
     pan: u8,
     value: u16,
     off: Option<f64>,
+    /// A step hit's length in beats, after which its voice releases by itself; 0 for none.
+    hold: f64,
+    /// The pad's own key when a note effect in the pad's own rack made this note: it then plays its pad alone,
+    /// pitched by its key's distance from this in semitones, as a piano roll's note plays an instrument.
+    base: Option<u8>,
     /// The pad it was hit on.
     pad: usize,
+}
+
+/// A step hit's `hold` beats as output frames at `tempo_bpm`, 0 for none (and for anything that is no length).
+fn hold_frames(hold: f64, sample_rate: f32, tempo_bpm: f32) -> u32 {
+    let frames = (hold * 60.0 * f64::from(sample_rate) / f64::from(tempo_bpm)).round();
+    if frames.is_finite() && frames >= 1.0 {
+        frames.min(f64::from(u32::MAX)) as u32
+    } else {
+        0
+    }
+}
+
+/// A step hit's random timing at σ 1: a pseudo-random, roughly normal value (σ 1, within ±2) fixed by the clip,
+/// the hit's song tick and its pad, so every pass and every re-sync plays it at the same time.
+fn humanize(clip: u32, tick: u64, pad: usize) -> f64 {
+    let mut x = (u64::from(clip) << 40) ^ (tick << 8) ^ pad as u64;
+    // Four splitmix64 draws, summed (Irwin–Hall): mean 2, variance 1/3 → centred and scaled to σ 1.
+    let mut sum = 0.0;
+    for _ in 0..4 {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        sum += (z >> 11) as f64 / (1u64 << 53) as f64;
+    }
+    ((sum - 2.0) * 3f64.sqrt()).clamp(-2.0, 2.0)
 }
 
 /// [`hits`] by beat, in the order they were made, before `end_beat` drops what is past it.
@@ -310,7 +380,13 @@ pub(super) fn played(
     for lane in lanes.filter(|lane| lane.kind == LaneKind::Drums) {
         let notes_lane = lane.grid == DrumGrid::Notes;
         let swing = if notes_lane { 0.0 } else { lane.swing };
+        // A step lane's random timing, σ in beats.
+        let sigma = match notes_lane {
+            true => 0.0,
+            false => f64::from(lane.timing.clamp(0.0, 1.0)) * Lane::MAX_TIMING_BEATS,
+        };
         for clip in playing_clips(lane) {
+            let clip_start = f64::from(clip.start_tick) / ppq;
             let clip_end = (f64::from(clip.start_tick) + clip.visible_ticks()) / ppq;
             // A step lane's pads with their first hit in the clip, which covers them to its end.
             let mut first: Vec<(usize, f64)> = Vec::new();
@@ -340,7 +416,22 @@ pub(super) fn played(
                 let r = f64::from((repeat as i8).max(0));
                 let even = ((4.0 * pos) as u64).is_multiple_of(2);
                 let sixteenth = 0.25 + if even { swing / 8.0 } else { -swing / 8.0 };
-                let repeats = (1..=r as u32).map(|k| pos + sixteenth * f64::from(k) / (r + 1.0));
+                // A step hit lasts its (swung) step, a Repeat hit to the next one, then its pad's Release.
+                let step = sixteenth * 4.0 / f64::from(song.time_sig.steps_per_beat());
+                let gap = if r > 0.0 { sixteenth / (r + 1.0) } else { step };
+                // Random timing moves the hit and its Repeats together, by at most half a step.
+                let shift = match sigma > 0.0 {
+                    true => (humanize(clip.id, tick, pad) * sigma).clamp(-step / 2.0, step / 2.0),
+                    false => 0.0,
+                };
+                let start = (hit_tick / ppq + shift).max(clip_start);
+                let repeats: Vec<f64> = (1..=r as u32)
+                    .map(|k| (pos + shift + sixteenth * f64::from(k) / (r + 1.0)).max(clip_start))
+                    .collect();
+                let hold = |beat: f64| match notes_lane || velocity == 0 {
+                    true => 0.0,
+                    false => (beat + gap).min(clip_end) - beat,
+                };
                 // A silent hit, or one on a pad with no key, is no note: it plays as it is.
                 let rack = !effects.is_empty() || own.get(pad).is_some_and(|own| !own.is_empty());
                 match kit.pad_note(pad).filter(|_| rack && velocity > 0) {
@@ -352,26 +443,29 @@ pub(super) fn played(
                             pan,
                             value,
                             off,
+                            hold: hold(beat),
+                            base: None,
                             pad,
                         };
-                        struck.push(strike(hit_tick / ppq, off));
-                        struck.extend(repeats.map(|beat| strike(beat, None)));
+                        struck.push(strike(start, off));
+                        struck.extend(repeats.iter().map(|&beat| strike(beat, None)));
                     }
                     None => {
-                        let hit = |held| Action::Hit {
+                        let hit = |beat, held| Action::Hit {
                             pad,
                             velocity: f32::from(velocity) / 255.0,
                             pan: f32::from(pan) / 255.0,
                             pitch: hit_pitch(value),
                             held,
+                            hold: hold_frames(hold(beat), sample_rate, tempo_bpm),
                         };
-                        prepared.push((hit_tick / ppq, hit(held)));
-                        prepared.extend(repeats.map(|beat| (beat, hit(false))));
+                        prepared.push((start, hit(start, held)));
+                        prepared.extend(repeats.iter().map(|&beat| (beat, hit(beat, false))));
                         prepared.extend(off.map(|off| (off, Action::PadOff { pad })));
                     }
                 }
                 if !notes_lane && !first.iter().any(|&(p, _)| p == pad) {
-                    first.push((pad, hit_tick / ppq));
+                    first.push((pad, start));
                 }
             }
             for (pad, beat) in first {
@@ -477,7 +571,7 @@ pub(super) fn pad_notes(song: &Song, end_beat: f64) -> Vec<Vec<InputNoteEvent>> 
 /// The hits of each pad with note effects in its own rack (`racks`, per pad) through them, as [`through`] passes hits
 /// through the channel's: each pad's alone, as notes of its key, a hit lasting to its note-off on a notes lane, else a
 /// sixteenth. What comes out are the hits the channel's note effects then take, of the same pad: each at its note's
-/// beat, key, velocity and pan, with the Pitch value of the hit it passed as (one on its key and beat, in turn), else
+/// beat, key, velocity and pan (its pad pitched by the key's distance from the pad's own, [`Strike::base`]), with the Pitch value of the hit it passed as (one on its key and beat, in turn), else
 /// of the latest hit on its key before it, and on a notes lane its note's note-off. The other hits pass as they are.
 fn own_racks(
     (song, channel, end_beat, sample_rate, tempo_bpm): (&Song, usize, f64, f32, f32),
@@ -495,7 +589,7 @@ fn own_racks(
         }
     }
     for (effects, mut hits) in racks.into_iter().zip(by_pad) {
-        let Some(pad) = hits.first().map(|s| s.pad) else {
+        let Some((pad, own_key)) = hits.first().map(|s| (s.pad, s.key)) else {
             continue;
         };
         hits.retain(|strike| strike.beat <= end_beat);
@@ -533,13 +627,14 @@ fn own_racks(
                 }
                 continue;
             }
+            // Every hit here is on the pad's own key: a note a note effect moved off it (Transpose, Chord, Arp,
+            // the Randomizer's Pitch) still comes from the hit it passed as, and plays its pad, pitched.
             let (at, latest) = (
-                hits.partition_point(|s| (s.key, s.beat) < (key, event.beat)),
-                hits.partition_point(|s| (s.key, s.beat) <= (key, event.beat)),
+                hits.partition_point(|s| (s.key, s.beat) < (own_key, event.beat)),
+                hits.partition_point(|s| (s.key, s.beat) <= (own_key, event.beat)),
             );
             let turn = (at..latest).find(|&i| !used[i]);
             let from = turn.or(latest.checked_sub(1)).map(|i| hits[i]);
-            let from = from.filter(|s| s.key == key);
             if let Some(i) = turn {
                 used[i] = true;
             }
@@ -551,6 +646,8 @@ fn own_racks(
                 pan: (event.pan * 255.0).round().clamp(0.0, 255.0) as u8,
                 value: from.map_or(Event::DEFAULT_PITCH, |s| s.value),
                 off: from.and_then(|s| s.off),
+                hold: from.map_or(0.0, |s| s.hold),
+                base: Some(own_key),
                 pad,
             });
         }
@@ -564,7 +661,8 @@ fn own_racks(
 /// that overlap pair their note-offs oldest first, as any notes through note effects do. What comes out plays every pad
 /// on its key (a note on none is dropped), at its velocity and pan, taking the Pitch value and the note-off of the hit
 /// it passed as (one on its key and beat, in turn), else of the latest hit on its key before it (none: centred, no
-/// note-off). Transpose, Scale and the Randomizer's Pitch move a hit to another pad.
+/// note-off). Transpose, Scale and the Randomizer's Pitch move a hit to another pad; a pad's own-rack note
+/// ([`Strike::base`]) plays its own pad alone, pitched.
 fn through(
     (song, channel, end_beat, sample_rate, tempo_bpm): (&Song, usize, f64, f32, f32),
     kit: &DrumKit,
@@ -596,15 +694,28 @@ fn through(
     add_traces(traces, channel, traced);
     struck.sort_by(|a, b| a.key.cmp(&b.key).then(a.beat.total_cmp(&b.beat)));
     let pads = |key| (0..kit.slots.len()).filter(move |&pad| kit.pad_note(pad) == Some(key));
-    // Per key, whether each note sounding there is released by its note-off, oldest first.
-    let mut open = vec![VecDeque::new(); 128];
+    // The pads a note on `key` plays: a pad's own-rack note ([`Strike::base`]) its own pad alone, else every pad on
+    // the key.
+    let targets = |key, from: Option<Strike>| -> Vec<usize> {
+        match from.filter(|s| s.base.is_some()) {
+            Some(s) => vec![s.pad],
+            None => pads(key).collect(),
+        }
+    };
+    // Per key, the pads each note sounding there plays when its note-off releases them (none: it rings), oldest
+    // first.
+    let mut open: Vec<VecDeque<Vec<usize>>> = vec![VecDeque::new(); 128];
     let mut used = vec![false; struck.len()];
     let mut played = Vec::new();
     for event in output {
         let key = event.pitch as u8;
         if event.kind == NoteKind::Off {
-            if open[usize::from(key)].pop_front() == Some(true) {
-                played.extend(pads(key).map(|pad| (event.beat, Action::PadOff { pad })));
+            if let Some(released) = open[usize::from(key)].pop_front() {
+                played.extend(
+                    released
+                        .into_iter()
+                        .map(|pad| (event.beat, Action::PadOff { pad })),
+                );
             }
             continue;
         }
@@ -620,16 +731,24 @@ fn through(
             used[i] = true;
         }
         let held = from.is_some_and(|s| s.off.is_some());
-        open[usize::from(key)].push_back(held);
-        let pitch = hit_pitch(from.map_or(Event::DEFAULT_PITCH, |s| s.value));
+        let to = targets(key, from);
+        open[usize::from(key)].push_back(if held { to.clone() } else { Vec::new() });
+        let mut pitch = hit_pitch(from.map_or(Event::DEFAULT_PITCH, |s| s.value));
+        // A pad's own-rack note: its semitones from the pad's key, as far as the sampler goes (±4 octaves).
+        if let Some(base) = from.and_then(|s| s.base) {
+            let semitones = (f32::from(key) - f32::from(base)).clamp(-48.0, 48.0);
+            pitch *= (semitones / 12.0).exp2();
+        }
+        let hold = hold_frames(from.map_or(0.0, |s| s.hold), sample_rate, tempo_bpm);
         let hit = |pad| Action::Hit {
             pad,
             velocity: f32::from(event.velocity) / 255.0,
             pan: event.pan,
             pitch,
             held,
+            hold,
         };
-        played.extend(pads(key).map(|pad| (event.beat, hit(pad))));
+        played.extend(to.into_iter().map(|pad| (event.beat, hit(pad))));
     }
     Ok(played)
 }

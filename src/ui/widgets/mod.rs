@@ -27,8 +27,8 @@
 //! the range and 0.0125 fine, or one step of a control with n steps, fine or not ([`stepped`]); `open` (Enter) presses
 //! a focused button, toggle, spinner or list item.
 //!
-//! A long press (mouse or touch, 300 ms) or secondary click opens the parameter menu: `Reset` (knobs and sliders
-//! only), then `Link to MIDI CC`, `Link to Mod Wheel`, `Unlink from MIDI CC` (dimmed unless the parameter has a CC
+//! A long press (mouse or touch, 300 ms) or secondary click opens the parameter menu: `Reset` and `Input value…`
+//! (knobs and sliders only), then `Link to MIDI CC`, `Link to Mod Wheel`, `Unlink from MIDI CC` (dimmed unless the parameter has a CC
 //! link, [`ParamMenu::Linked`]), `Add automation track` and, only on a knob or slider whose parameter the fine tune
 //! dialog supports ([`Control::fine_tune`]), `Fine tune control`.
 //!
@@ -56,6 +56,7 @@ use crate::ui::popup::{self, PopupItem};
 use crate::ui::{Finger, MOUSE, UiCtx, fingers, focus_lost, gesture, primary_down_live};
 
 mod button;
+mod input_value;
 pub(crate) use button::{brighter, pressed};
 mod fader;
 mod knob;
@@ -366,14 +367,14 @@ fn through_index(
 
 /// Interaction of a knob or slider: primary-button drag by `law`, double-tap reset and the parameter menu. Returns the response, marked changed
 /// when the user moved `value`, and the value to draw ([`clean`]: an untouched NaN or out-of-range value is drawn
-/// as the default or the nearest end and left as it is). `_text` was the value bubble's text (the bubble is gone).
+/// as the default or the nearest end and left as it is). `text` is the value text, which `Input value…` reads.
 fn drag_control(
     ui: &mut Ui,
     cx: &UiCtx,
     c: &Control,
     value: &mut f32,
     law: Law,
-    _text: &dyn Fn(f32) -> String,
+    text: &dyn Fn(f32) -> String,
 ) -> (Response, f32) {
     let sense = if c.disabled {
         Sense::hover()
@@ -422,6 +423,13 @@ fn drag_control(
     let action = context_menu(ui, cx, c.id, c.menu, true, c.fine_tune, &mut response);
     if action == Some(MenuAction::Reset) || double_tap(ui, c.id, &response) {
         v = c.default;
+        edited = true;
+    }
+    if action == Some(MenuAction::Input) {
+        input_value::open(ui, c.id, text(v));
+    }
+    if let Some(typed) = input_value::show(ui, cx, c.id, text, c.steps, v) {
+        v = snap(typed, c.steps, c.item);
         edited = true;
     }
     // `!=` and not a comparison with the clean value: a NaN the user acted on is replaced.
@@ -629,15 +637,20 @@ fn close_popup(ui: &Ui, id: Id) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuAction {
     Reset,
+    /// `Input value…`: a dialog box to type the value in ([`input_value`]).
+    Input,
     Pick(CtrlAction),
 }
 
-/// The parameter menu (with `Reset` first when `reset`), one column; the CTRL items only when `menu` is bound, with
-/// `Unlink from MIDI CC` dimmed unless it is [`ParamMenu::Linked`], and `Fine tune control` (row 5) present only when
+/// The parameter menu (with `Reset` and `Input value…` first when `reset`), one column; the CTRL items only when `menu` is bound, with
+/// `Unlink from MIDI CC` dimmed unless it is [`ParamMenu::Linked`], and `Fine tune control` (the last row) present only when
 /// `fine_tune`.
 fn menu_items(reset: bool, menu: ParamMenu, fine_tune: bool) -> Vec<PopupItem<MenuAction>> {
     let bound = matches!(menu, ParamMenu::Bound | ParamMenu::Linked);
-    let reset = reset.then(|| PopupItem::new(MenuAction::Reset, 0, 0, "Reset"));
+    let reset = (reset
+        .then(|| PopupItem::new(MenuAction::Reset, 0, 0, "Reset"))
+        .into_iter())
+    .chain(reset.then(|| PopupItem::new(MenuAction::Input, 0, 0, "Input value…")));
     // Rows 1…4 are the CTRL menu's first four, row 5 its last.
     let fine_tune = ctrl_menu::ITEMS.last().filter(|_| fine_tune);
     let links = (ctrl_menu::ITEMS[..4].iter().chain(fine_tune))
@@ -647,7 +660,6 @@ fn menu_items(reset: bool, menu: ParamMenu, fine_tune: bool) -> Vec<PopupItem<Me
             ..PopupItem::new(MenuAction::Pick(action), 0, 0, label)
         });
     reset
-        .into_iter()
         .chain(links)
         .enumerate()
         .map(|(row, item)| PopupItem { row, ..item })

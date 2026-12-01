@@ -365,7 +365,28 @@ const TAPE_DELAY: &[P] = &[
     P::cont("Fdbk", 0.6, PERCENT_TIGHT),
     P::cont("Async.", 0.5, BIPOLAR_PERCENT),
     P::cont("Mix", 0.4, PERCENT_TIGHT),
+    // Honeydew: Sync locks Time to the tempo, in Steps (a step is a 1/16 note, 1 … 16 of them).
+    P::toggle("Sync", 0.0),
+    P::cont(
+        "Steps",
+        TAPE_DELAY_STEPS_DEFAULT,
+        Display::Stepped {
+            count: 16,
+            text: tape_delay_steps,
+        },
+    ),
 ];
+
+/// The Tape Delay's `Steps` default: 3 steps (a dotted eighth), k/15 for k + 1 steps.
+const TAPE_DELAY_STEPS_DEFAULT: f32 = 2.0 / 15.0;
+
+/// The Tape Delay's `Steps` text: round(15v) + 1 steps of a 1/16 note, as the engine plays them.
+fn tape_delay_steps(v: f32) -> String {
+    match (v.clamp(0.0, 1.0) * 15.0).round() as u32 + 1 {
+        1 => "1 step".to_owned(),
+        n => format!("{n} steps"),
+    }
+}
 
 // ---- 20 Leveller ----
 

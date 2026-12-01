@@ -324,9 +324,9 @@ impl Target {
         }
     }
 
-    /// The text of stored value `value`, which plays value/65535.
+    /// The text of stored value `value`, which plays value/65535 (the top row the target's top, [`points::played`]).
     pub fn value_text(&self, value: u16) -> String {
-        self.text(unit(value))
+        self.text(unit(points::played(value)))
     }
 
     /// A discrete target's step count: a switch's 2, a menu's items, a stepped number's count.
@@ -383,7 +383,7 @@ impl Target {
 
 /// The number a value text reads, in base units: the first number (or `inf`) with its sign, ×1000 before a `k`
 /// (`1.2 kHz`), ×0.001 before `ms`, negative on the left side (`50% left`, `50 L`). `None` without one.
-fn number(text: &str) -> Option<f64> {
+pub(crate) fn number(text: &str) -> Option<f64> {
     let s = text.trim().to_lowercase();
     let digits = s.find(|c: char| c.is_ascii_digit() || c == '.');
     let inf = s.find("inf");

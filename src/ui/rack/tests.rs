@@ -3288,6 +3288,7 @@ fn send_rig() -> Rig {
         bus,
         to_master: true,
         midi: false,
+        pads: Vec::new(),
     };
     rig.rack.targets = vec![
         target(0, "MASTER", true, 0),

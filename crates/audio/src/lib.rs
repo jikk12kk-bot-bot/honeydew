@@ -86,7 +86,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         14 => ("Phaser", 10),
         15 => ("Stereoizer", 7),
         16 => ("Trance Delay", 7),
-        18 => ("Tape Delay", 5),
+        18 => ("Tape Delay", 7),
         20 => ("Leveller", 3),
         24 => ("Tuner", 1),
         25 => ("Pitcher", 23),
@@ -386,7 +386,7 @@ impl AudioEffect {
                 Processor::TranceDelay(TranceDelayState::default()),
             ),
             18 => (
-                vec![1.0, 0.6, 0.6, 0.5, 0.4],
+                vec![1.0, 0.6, 0.6, 0.5, 0.4, 0.0, 2.0 / 15.0],
                 Processor::TapeDelay(TapeDelayState::default()),
             ),
             20 => (
@@ -646,7 +646,12 @@ impl AudioEffect {
         match &mut self.processor {
             Processor::TapeStop(state) => state.prepare(tempo_bpm),
             Processor::HalfTime(state) => state.prepare(tempo_bpm),
+            Processor::TapeDelay(state) => state.prepare(tempo_bpm),
             _ => {}
+        }
+        // The Tape Delay's buffer, sized here for its synced time at this tempo.
+        if matches!(self.processor, Processor::TapeDelay(_)) {
+            self.refresh_coefficients();
         }
         Ok(())
     }
@@ -659,6 +664,7 @@ impl AudioEffect {
             // A room size the running reverb held back (`lemon::ReverbFx`).
             (Processor::LemonReverb(state), Processor::LemonReverb(theirs)) => state.take(theirs),
             (Processor::HalfTime(state), Processor::HalfTime(theirs)) => state.take_ring(theirs),
+            (Processor::TapeDelay(state), Processor::TapeDelay(theirs)) => state.take_lines(theirs),
             _ => {}
         }
     }
@@ -1034,6 +1040,7 @@ impl Processor {
                 state.prepare_block(context.tempo_bpm, context.start_beat, frames)
             }
             Self::TapeStop(state) => state.prepare_block(context.tempo_bpm),
+            Self::TapeDelay(state) => state.prepare_block(context.tempo_bpm),
             Self::LemonReverb(state) => state.set_tempo(context.tempo_bpm),
             Self::Modulator(state) => state.prepare_block(context),
             Self::HalfTime(state) => state.prepare_block(context),
@@ -2521,37 +2528,120 @@ impl VariableDelay {
     }
 }
 
+/// The Tape Delay's longest synced time: 16 steps of a 1/16 note, in beats.
+const TAPE_DELAY_SYNC_BEATS: f32 = 4.0;
+/// The tempo below which 16 synced steps no longer fit the buffer: it holds 4 beats down to here (8 s).
+const TAPE_DELAY_SLOWEST_BPM: f32 = 30.0;
+
 #[derive(Default)]
 struct TapeDelayState {
     lines: [VariableDelay; 2],
+    /// The free Time's longest delay: one second, in samples.
     maximum: f32,
     normalized_delay: [f32; 2],
     feedback: f32,
     wet: f32,
+    /// Honeydew's Sync (p5): Time is `steps` 1/16 notes at the tempo.
+    synced: bool,
+    steps: f32,
+    async_value: f32,
+    sample_rate: f32,
+    /// The tempo the buffer is sized for ([`AudioEffect::configure_tempo`], off the audio thread), 0 before.
+    sized_bpm: f32,
+    /// The tempo the synced time follows (each block's).
+    tempo_bpm: f32,
 }
 
 impl TapeDelayState {
+    /// Sizes the buffer for 16 synced steps at `tempo_bpm` (at most [`TAPE_DELAY_SLOWEST_BPM`]'s), off the audio
+    /// thread; a later, slower tempo plays the longest synced time that fits.
+    fn prepare(&mut self, tempo_bpm: f32) {
+        self.sized_bpm = tempo_bpm;
+        self.tempo_bpm = tempo_bpm;
+    }
+
+    /// The buffer's length in samples: a second, or 16 synced steps at the sized tempo where that is longer.
+    fn capacity(&self, sample_rate: f32) -> usize {
+        let free = sample_rate.trunc();
+        let synced = match self.sized_bpm > 0.0 {
+            true => {
+                let bpm = self.sized_bpm.max(TAPE_DELAY_SLOWEST_BPM);
+                (TAPE_DELAY_SYNC_BEATS * 60.0 / bpm * sample_rate).ceil()
+            }
+            false => 0.0,
+        };
+        free.max(synced) as usize
+    }
+
     fn refresh(&mut self, params: &[f32], sample_rate: f32) {
-        let capacity = sample_rate.trunc() as usize;
-        self.maximum = capacity.max(4) as f32;
+        let capacity = self.capacity(sample_rate);
+        self.maximum = (sample_rate.trunc() as usize).max(4) as f32;
+        self.sample_rate = sample_rate;
         for line in &mut self.lines {
             line.resize(capacity);
         }
         let base = params[1].powi(2);
         let async_value = params[3];
-        self.normalized_delay = if async_value < 0.5 {
+        self.async_value = async_value;
+        self.normalized_delay = Self::spread(base, async_value);
+        self.synced = params.get(5).is_some_and(|&sync| sync > 0.5);
+        let steps = params.get(6).map_or(2.0 / 15.0, |&v| v.clamp(0.0, 1.0));
+        self.steps = (steps * 15.0).round() + 1.0;
+        self.retarget();
+        self.feedback = params[2];
+        self.wet = params[4] * params[2];
+    }
+
+    /// Async.'s spread of delay `base` over the two channels.
+    fn spread(base: f32, async_value: f32) -> [f32; 2] {
+        if async_value < 0.5 {
             [base * (async_value + 0.5), base]
         } else if async_value > 0.5 {
             [base, base * (1.5 - async_value)]
         } else {
             [base, base]
+        }
+    }
+
+    /// Each line's delay target: the free Time's share of a second, or synced, `steps` 1/16 notes at the tempo.
+    fn retarget(&mut self) {
+        let bpm = if self.tempo_bpm > 0.0 {
+            self.tempo_bpm
+        } else {
+            120.0
         };
+        let synced = self.steps * 15.0 / bpm * self.sample_rate;
         for channel in 0..2 {
-            let samples = 2.0 + (self.maximum - 2.0) * self.normalized_delay[channel];
+            let samples = match self.synced {
+                true => synced * Self::spread(1.0, self.async_value)[channel],
+                false => 2.0 + (self.maximum - 2.0) * self.normalized_delay[channel],
+            };
             self.lines[channel].set_target(samples);
         }
-        self.feedback = params[2];
-        self.wet = params[4] * params[2];
+    }
+
+    /// Takes `built`'s lines where they are sized for another tempo (their echoes start over), allocating nothing.
+    fn take_lines(&mut self, built: &mut Self) {
+        let swapped = built.lines[0].buffer.len() != self.lines[0].buffer.len();
+        if swapped {
+            std::mem::swap(&mut self.lines, &mut built.lines);
+        }
+        self.sized_bpm = built.sized_bpm;
+        self.retarget();
+        // New lines start at their delay, not gliding up from none.
+        for line in self.lines.iter_mut().filter(|_| swapped) {
+            line.current_samples = line.target_samples;
+        }
+    }
+
+    /// The block's tempo: a synced time follows it.
+    fn prepare_block(&mut self, tempo_bpm: f32) {
+        if tempo_bpm.is_finite() && tempo_bpm > 0.0 && tempo_bpm != self.tempo_bpm {
+            self.tempo_bpm = tempo_bpm;
+            if self.synced {
+                self.retarget();
+            }
+        }
     }
 
     fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32) {

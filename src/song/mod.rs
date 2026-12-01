@@ -421,7 +421,9 @@ impl Song {
         let buses = self.send_buses();
         for c in &mut self.channels {
             for module in &mut c.rack.modules {
-                module.sidechain.take_if(|&mut id| id == gone.id);
+                if module.sidechain.take_if(|&mut id| id == gone.id).is_some() {
+                    module.key_pad = None;
+                }
             }
             for slot in c.drum_kit.iter_mut().flat_map(|kit| &mut kit.slots) {
                 if slot.file.send_target == gone.id {

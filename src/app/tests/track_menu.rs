@@ -21,10 +21,9 @@ const SETTINGS: (usize, usize) = (0, 1);
 const CLONE: (usize, usize) = (0, 2);
 const INSERT: (usize, usize) = (0, 3);
 const DELETE_TRACK: (usize, usize) = (0, 4);
-/// `Add Track` of an instrument, `Add StepSeq Track` and `Add Notes Track` of a drums channel.
+/// `Add Track` of an instrument, `Add StepSeq Track` of a drums channel.
 const ADD_TRACK: (usize, usize) = (1, 3);
 const ADD_STEP_SEQ: (usize, usize) = (1, 2);
-const ADD_NOTES: (usize, usize) = (1, 3);
 
 fn names(rig: &Rig) -> Vec<String> {
     (rig.app.song.channels.iter())
@@ -78,6 +77,14 @@ fn enter() -> Event {
         repeat: false,
         modifiers: Default::default(),
     }
+}
+
+/// A drum notes track on channel 1, as an older song's `Add Notes Track` added (the menu has it no more): one undo
+/// step.
+fn add_notes_track(rig: &mut Rig) {
+    let tick = 0;
+    (rig.app).add_track(1, LaneKind::Drums, crate::song::DrumGrid::Notes, tick);
+    rig.frame(vec![]);
 }
 
 impl Rig {
@@ -138,7 +145,7 @@ fn add_track_adds_a_track_of_the_primary_kind_below_it_one_undo_step() {
     rig.app.song.channels[1].add_automation_lane(target);
     rig.app.song_edited(SongEdit::Final, 0);
     rig.track_menu(1, ADD_STEP_SEQ);
-    rig.track_menu(1, ADD_NOTES);
+    add_notes_track(&mut rig);
     assert_eq!(
         lanes(&rig, 1),
         [
@@ -151,7 +158,7 @@ fn add_track_adds_a_track_of_the_primary_kind_below_it_one_undo_step() {
 }
 
 #[test]
-fn add_step_seq_and_add_notes_track_add_drum_lanes_of_flag_0_and_1_one_undo_step_each() {
+fn add_step_seq_and_a_notes_track_add_drum_lanes_of_flag_0_and_1_one_undo_step_each() {
     // `Add StepSeq Track` adds a kind-3 lane with flag 0, `Add Notes Track` a kind-3 lane with flag 1 (DESc@1), each
     // One undo step.
     use crate::song::DrumGrid::{Notes, Steps};
@@ -163,7 +170,7 @@ fn add_step_seq_and_add_notes_track_add_drum_lanes_of_flag_0_and_1_one_undo_step
             .collect::<Vec<_>>()
     };
     assert_eq!(grids(&rig), [(Drums, Steps)]);
-    rig.track_menu(1, ADD_NOTES);
+    add_notes_track(&mut rig);
     assert_eq!(grids(&rig), [(Drums, Steps), (Drums, Notes)]);
     rig.track_menu(1, ADD_STEP_SEQ);
     assert_eq!(
@@ -268,7 +275,7 @@ fn a_track_added_before_the_automation_tracks_moves_what_is_kept_on_them() {
 #[test]
 fn hide_tracks_hides_the_sub_track_rows_and_show_tracks_brings_them_back() {
     let mut rig = Rig::with_drums_and_synth();
-    rig.track_menu(1, ADD_NOTES);
+    add_notes_track(&mut rig);
     // Rows: master, drums, its notes track, synth.
     assert_eq!(track_rows(&rig.app.song).len(), 4);
     // A clip selected on the notes track goes with it.
@@ -301,7 +308,7 @@ fn hide_tracks_hides_the_sub_track_rows_and_show_tracks_brings_them_back() {
     assert_eq!(rig.take(), Vec::<String>::new());
     // Adding a track shows the hidden ones.
     rig.track_menu(1, HIDE);
-    rig.track_menu(1, ADD_NOTES);
+    add_notes_track(&mut rig);
     assert!(!rig.app.song.channels[1].zipped);
 }
 
@@ -748,7 +755,7 @@ fn deleting_a_track_moves_the_lanes_kept_below_it() {
 fn undoing_a_track_delete_puts_the_drum_editor_back_on_its_track() {
     // Regression: the editor stayed on index 1 (the moved track) instead of following its lane.
     let mut rig = Rig::with_drums_and_synth();
-    rig.track_menu(1, ADD_NOTES);
+    add_notes_track(&mut rig);
     rig.track_menu(1, ADD_STEP_SEQ);
     assert_eq!(
         lanes(&rig, 1),
@@ -1432,7 +1439,7 @@ use crate::ui::midi_import::MidiImport;
 /// `Import MIDI Tracks` and `Save as MIDI` of a notes channel; `Save as MIDI` of a drums channel.
 const IMPORT_MIDI: (usize, usize) = (1, 0);
 const SAVE_MIDI: (usize, usize) = (1, 1);
-const SAVE_DRUMS_MIDI: (usize, usize) = (1, 4);
+const SAVE_DRUMS_MIDI: (usize, usize) = (1, 3);
 
 /// The MIDI import dialog's widget `what`.
 fn import_id(what: &str) -> Id {

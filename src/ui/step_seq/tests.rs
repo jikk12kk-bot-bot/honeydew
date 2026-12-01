@@ -7,6 +7,11 @@ use crate::song::{ChannelKind, Clip, Event, Lane, Song, TimeSig};
 use crate::theme::theme_by_id;
 use crate::ui::clips::place_row;
 
+/// The middle of the Swing slider in the swing popup `area`: its top half (the Timing slider is under it).
+fn swing_slider(area: egui::Rect) -> egui::Pos2 {
+    egui::pos2(area.center().x, area.top() + area.height() / 4.0)
+}
+
 /// The default `TDIV`: 4 steps a beat, 4 beats a bar.
 const SIG: TimeSig = TimeSig {
     subdivision: 4,
@@ -778,10 +783,10 @@ impl Rig {
             .collect()
     }
 
-    /// Drags the swing slider by `f` of its range: its thumb follows the pointer along the 4.5 U (144-point) track.
+    /// Drags the Swing slider by `f` of its range: its thumb follows the pointer along the 4.5 U (144-point) track.
     fn drag_swing(&mut self, f: f32) {
         let dx = f * 144.0;
-        let start = self.area("swing").expect("swing popup open").center();
+        let start = swing_slider(self.area("swing").expect("swing popup open"));
         self.frame(vec![egui::Event::PointerMoved(start)]);
         self.press(start, PointerButton::Primary, true);
         for i in 1..=4 {
@@ -1556,7 +1561,7 @@ fn an_undo_of_a_swing_that_moved_no_hit_re_seeds_the_popup_too() {
 fn the_swing_slider_opens_no_parameter_menu() {
     let mut rig = Rig::new(pattern());
     rig.click(SWING);
-    let at = rig.area("swing").unwrap().center();
+    let at = swing_slider(rig.area("swing").unwrap());
     rig.click_with(at, PointerButton::Secondary);
     assert!(matches!(rig.view.overlay, Some(Overlay::Swing { .. })));
     let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();

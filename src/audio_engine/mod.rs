@@ -461,6 +461,21 @@ impl SongAudioEngine {
         let modulation = modulation::Modulations::new(&wires, &initial, |channel, id| {
             bridge.audio.effect(channel, id).is_some()
         });
+        // Each pad sidechain: its drum channel's kit fills a key slot of the keyed channel from that pad alone.
+        for &(channel, instance_id, source, slot) in &routing.pad_keys {
+            let Some(kit) = kits.get_mut(source).and_then(Option::as_mut) else {
+                continue;
+            };
+            let Some(pad) = kit.pad_of(slot) else {
+                continue;
+            };
+            let key = drums::pad_key_slot(source, pad);
+            kit.key_pad(pad, channel, key);
+            // An effect that does not run here (a plugin's left out) keys nothing.
+            let _ = bridge
+                .audio
+                .set_key(channel, instance_id, key, BLOCK_FRAMES);
+        }
         let checkpoints = Checkpoints::new(&actions, &instruments, &held, &held_pads);
         let mut engine = Self {
             audio: bridge.audio,
@@ -761,10 +776,14 @@ impl SongAudioEngine {
                     velocity,
                     pan,
                     pitch,
+                    hold,
                     ..
                 } => {
                     if let Some(kit) = self.kit(event.channel) {
-                        kit.hit(pad, velocity, pan, pitch);
+                        match hold {
+                            0 => kit.hit(pad, velocity, pan, pitch),
+                            hold => kit.hit_held(pad, velocity, pan, pitch, u64::from(hold)),
+                        }
                     }
                 }
                 Action::PadOff { pad } => {

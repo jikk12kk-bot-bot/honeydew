@@ -412,6 +412,10 @@ pub struct Settings {
     /// audio's load over every screen (`ui::performance::overlay`). Off by default.
     #[serde(rename = "performanceOverlay")]
     pub performance_overlay: bool,
+    /// `Show Displayer button` (our own key): the transport's Displayer button shows. On by default; off, its slot
+    /// stays empty and the Displayer opens no more from there (a window already open stays).
+    #[serde(rename = "showDisplayerButton")]
+    pub show_displayer_button: bool,
     /// Where a drag left the performance overlay (our own key): its top-left corner as a share of the room the window
     /// leaves it, across and down, so that it stays on screen at any size; `None` before any, the bottom-right corner.
     #[serde(
@@ -573,6 +577,7 @@ impl Default for Settings {
             sounds_asked: false,
             plugin_editor_resolution: 100,
             performance_overlay: false,
+            show_displayer_button: true,
             performance_overlay_at: None,
             editor_ribbon_shift: 0.0,
             rack_tab_shift: 0.0,
@@ -1103,6 +1108,7 @@ mod tests {
             sounds_asked: !d.sounds_asked,
             plugin_editor_resolution: 50,
             performance_overlay: !d.performance_overlay,
+            show_displayer_button: !d.show_displayer_button,
             performance_overlay_at: Some([0.25, 0.5]),
             editor_ribbon_shift: -1.5,
             rack_tab_shift: 2.25,

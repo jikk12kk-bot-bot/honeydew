@@ -16,7 +16,7 @@ tests need Lemon's engine and plugins, so their dev-dependencies are not carried
 tests included), with `os-engine/src/formula.rs` (the formula language Lemon Formula Controller's effect reads), at its
 own commit:
 
-- Effects commit: `011a03f23d9db7f10f07cd7d165cc978a9dda263`
+- Effects commit: `0aa419ce881558fa51522e517de4db35b284f84d`
 
 Honeydew runs `reverb.rs` and `dynamics.rs` as the built-in effects Lemon Reverb and Lemon Limiter
 (`crates/audio/src/lemon.rs`, on every platform); the others come along so that `mod.rs` stays upstream's (they use
@@ -44,7 +44,7 @@ compiled in with their `linked` feature (no exported entry points) and hosted th
 tables (`src/plugins/builtin.rs`). Their editors draw into the rack cards (`embed`, below). From upstream, at its own
 commit:
 
-- Plugins commit: `349c6ba832c683c5e7bbbdf06edcf5e400efdcfe`
+- Plugins commit: `0aa419ce881558fa51522e517de4db35b284f84d`
 
 - `plugins/lemon-3x-osc`, `plugins/lemon-sampler` and `plugins/lemon-parametric-eq-2`: their `src/` (no examples).
 - Since 0.4.9, effects: `plugins/lemon-small-fx` (the plugin, parameters and editor Lemon Studio's small

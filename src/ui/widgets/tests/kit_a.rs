@@ -69,7 +69,7 @@ fn strips_are_0_75_u_and_only_there_when_wanted() {
 #[test]
 fn the_menu_is_reset_then_the_parameter_items_with_unlink_only_for_a_linked_param() {
     use CtrlAction::*;
-    use MenuAction::{Pick, Reset};
+    use MenuAction::{Input, Pick, Reset};
     let rows = |items: &[PopupItem<MenuAction>]| {
         items
             .iter()
@@ -88,10 +88,11 @@ fn the_menu_is_reset_then_the_parameter_items_with_unlink_only_for_a_linked_para
             .enumerate()
             .map(|(row, &(a, l))| {
                 let off = a == UnlinkMidiCc && !linked;
-                (Some(Pick(a)), l.to_string(), row + 1, off)
+                (Some(Pick(a)), l.to_string(), row + 2, off)
             })
             .collect();
         want.insert(0, (Some(Reset), "Reset".to_owned(), 0, false));
+        want.insert(1, (Some(Input), "Input value…".to_owned(), 1, false));
         want
     };
     // `Unlink from MIDI CC` is dimmed unless the parameter has a CC link; the rest are always on.
@@ -103,16 +104,16 @@ fn the_menu_is_reset_then_the_parameter_items_with_unlink_only_for_a_linked_para
         rows(&menu_items(true, ParamMenu::Linked, false)),
         want(true)
     );
-    // Unbound knobs and sliders: Reset only. Unbound toggles and buttons: nothing.
+    // Unbound knobs and sliders: Reset and Input value only. Unbound toggles and buttons: nothing.
     assert_eq!(
         rows(&menu_items(true, ParamMenu::Unbound, false)),
-        want(false)[..1]
+        want(false)[..2]
     );
     assert!(menu_items(false, ParamMenu::Unbound, false).is_empty());
-    // Toggles: no Reset.
-    let want: Vec<_> = want(false)[1..]
+    // Toggles: no Reset or Input value.
+    let want: Vec<_> = want(false)[2..]
         .iter()
-        .map(|(a, l, row, d)| (*a, l.clone(), row - 1, *d))
+        .map(|(a, l, row, d)| (*a, l.clone(), row - 2, *d))
         .collect();
     assert_eq!(rows(&menu_items(false, ParamMenu::Bound, false)), want);
     assert!(
@@ -141,7 +142,7 @@ fn fine_tune_control_ends_a_bound_menu_only_when_the_dialog_supports_it() {
         let want = (
             Some(MenuAction::Pick(FineTune)),
             "Fine tune control".to_owned(),
-            5,
+            6,
             false,
         );
         assert_eq!(*last, want, "{menu:?}");
@@ -352,11 +353,11 @@ fn add_automation_track_is_signalled_and_closes_the_menu() {
 #[test]
 fn each_link_item_is_signalled_as_its_pick_and_unlink_only_when_linked() {
     use CtrlAction::*;
-    // A knob's menu: Reset, then rows 1…4.
+    // A knob's menu: Reset, Input value…, then rows 2…5.
     for (row, pick, linked) in [
-        (1.0, LinkMidiCc, false),
-        (2.0, LinkModWheel, false),
-        (3.0, UnlinkMidiCc, true),
+        (2.0, LinkMidiCc, false),
+        (3.0, LinkModWheel, false),
+        (4.0, UnlinkMidiCc, true),
     ] {
         let mut rig = Rig::new(Kind::Knob, 0.25);
         rig.linked = linked;
@@ -365,7 +366,7 @@ fn each_link_item_is_signalled_as_its_pick_and_unlink_only_when_linked() {
         let menu = rig.menu_rect().expect("menu open");
         let at = pos2(
             menu.left() + 10.0,
-            menu.top() + (row + 0.5) * menu.height() / 5.0,
+            menu.top() + (row + 0.5) * menu.height() / 6.0,
         );
         rig.click(at);
         let want = Signal {

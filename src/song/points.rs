@@ -106,6 +106,15 @@ pub fn unit(value: u16) -> f32 {
     f32::from(value) / 65535.0
 }
 
+/// The stored u16 an automation point plays: the editor's top row (65534, [`PointKey::max`]) plays as the target's
+/// very top, 65535 (value 1), so a lane reaches the whole range; every other value as stored.
+pub fn played(value: u16) -> u16 {
+    match value {
+        65534.. => 65535,
+        value => value,
+    }
+}
+
 /// The points of `key` in `clip`, in event order.
 pub fn points(clip: &Clip, key: PointKey) -> Vec<Point> {
     (clip.events.iter())

@@ -325,7 +325,7 @@ fn hidden(r: &Row) -> bool {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 61] = {
+const ROWS: [Row; 62] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -414,6 +414,10 @@ const ROWS: [Row; 61] = {
         row(
             "Show performance overlay",
             Toggle(|s| &mut s.performance_overlay),
+        ),
+        row(
+            "Show Displayer button",
+            Toggle(|s| &mut s.show_displayer_button),
         ),
         row("Project version size limit:", Dropdown(Choice::VersionSize)),
         row(

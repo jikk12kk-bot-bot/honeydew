@@ -307,8 +307,9 @@ fn the_drum_editor_toggles_and_swings_steps_through_the_funnel() {
     let slider = rig
         .ctx
         .memory(|m| m.area_rect(steps("swing")))
-        .expect("the swing popup is open")
-        .center();
+        .expect("the swing popup is open");
+    // The Swing slider is the popup's top half (Timing is under it).
+    let slider = egui::pos2(slider.center().x, slider.top() + slider.height() / 4.0);
     rig.press(slider);
     // The thumb follows the pointer along the 144-point track.
     for dx in [18.0, 36.0, 54.0, 72.0] {

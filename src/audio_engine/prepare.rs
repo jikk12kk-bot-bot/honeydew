@@ -38,13 +38,15 @@ pub(super) enum Action {
         value: f32,
     },
     /// A drum hit on pad `pad` of the channel's kit: velocity and pan in 0..=1, pitch a ratio. `held`: a drum
-    /// notes lane's hit, which a [`Action::PadOff`] releases.
+    /// notes lane's hit, which a [`Action::PadOff`] releases. `hold`: output frames after which this voice alone
+    /// releases (a step hit's step), 0 for none.
     Hit {
         pad: usize,
         velocity: f32,
         pan: f32,
         pitch: f32,
         held: bool,
+        hold: u32,
     },
     /// A drum notes lane's note-off on pad `pad`.
     PadOff {
@@ -683,7 +685,10 @@ pub(super) fn song_end_beat(song: &Song) -> Result<f64, EngineError> {
     }
 }
 
-/// `clip`'s playback events, `fine` ones for a Pitch Bend lane (`audio_bridge::fine`): what the bridge plays.
+/// `clip`'s playback events, `fine` ones for a Pitch Bend lane (`audio_bridge::fine`): what the bridge plays. The top
+/// row plays the target's top ([`crate::song::points::played`]). A last point on the loop end (or past it), where a
+/// snapped point lands, would play only as the next pass starts, its own first point winning there: its value plays at
+/// the pass's last tick too, so a ramp to it ends at its value (a fade to 0 % ends silent, not a step above).
 pub(super) fn automation_clip(clip: &Clip, fine: bool) -> Result<Clip, EngineError> {
     let mut points = Vec::new();
     for event in &clip.events {
@@ -696,9 +701,10 @@ pub(super) fn automation_clip(clip: &Clip, fine: bool) -> Result<Clip, EngineErr
             if !value.is_finite() || !(0.0..=1.0).contains(value) {
                 return Err(EngineError::InvalidTiming);
             }
+            let raw = (f64::from(*value) * 65535.0).round() as u16;
             points.push(AutomationPoint {
                 tick: u64::from(*pos),
-                value: (f64::from(*value) * 65535.0).round() as u16,
+                value: crate::song::points::played(raw),
                 shape: crate::song::points::shape_at(clip, *pos),
             });
         }
@@ -723,7 +729,48 @@ pub(super) fn automation_clip(clip: &Clip, fine: bool) -> Result<Clip, EngineErr
             })
         })
         .collect::<Result<_, _>>()?;
+    end_on_last_point(&mut playback);
     Ok(playback)
+}
+
+/// The last point of `playback` (sorted) on or past its loop end also plays at the pass's last tick: a step there with
+/// its value, in place of any step the curve had on that tick.
+fn end_on_last_point(playback: &mut Clip) {
+    let Some(lp) = playback.loop_ticks() else {
+        return;
+    };
+    // The last tick a pass plays: the loop is [0, lp).
+    let last_in = lp.ceil() - 1.0;
+    let mut points = (playback.events.iter()).filter_map(|e| match *e {
+        Event::Automation {
+            pos,
+            value,
+            control: true,
+        } => Some((pos, value)),
+        _ => None,
+    });
+    let Some((pos, value)) = points.next_back() else {
+        return;
+    };
+    if last_in < 1.0 || f64::from(pos) <= last_in {
+        return;
+    }
+    let tick = last_in as u32;
+    let earlier = (playback.events.iter())
+        .any(|e| matches!(*e, Event::Automation { pos, control: true, .. } if pos <= tick));
+    if !earlier {
+        return;
+    }
+    let stray =
+        |e: &Event| matches!(*e, Event::Automation { pos, control: false, .. } if pos == tick);
+    (playback.events).retain(|e| !stray(e));
+    let at = playback.events.partition_point(|e| e.pos() <= tick);
+    let step = Event::Automation {
+        pos: tick,
+        value,
+        control: false,
+    };
+    playback.events.insert(at, step);
 }
 
 pub(super) fn beat_frame(beat: f64, sample_rate: f32, tempo_bpm: f32) -> Result<u64, EngineError> {

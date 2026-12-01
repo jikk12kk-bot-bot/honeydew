@@ -1,7 +1,7 @@
 //! Vertical and horizontal sliders.
 //! The horizontal one is the vertical one turned on its side: same strips, the track runs left to right.
 
-use eframe::egui::{Align, Align2, Painter, Pos2, Rect, Response, Ui, pos2, vec2};
+use eframe::egui::{Align, Align2, FontId, Painter, Pos2, Rect, Response, Ui, pos2, vec2};
 
 use super::{Control, Law, drag_control, growth, hovered, primary_down_on};
 use crate::ui::UiCtx;
@@ -120,6 +120,23 @@ fn slider(
     } else {
         0.0
     };
+    // A row too short even for that (a zoomed-out playlist's mini mixer): the value shrinks to fit over the resting
+    // thumb, to [`MIN_VALUE_SCALE`] at most, so the track and thumb never cover it.
+    let (value_font, value_h) = match compact {
+        true => {
+            let room = c.rect.height() - label_h - m.u(ABOVE_GAP) - 2.0 * thumb_radius(0.0, t);
+            let k = (room / value_h).clamp(MIN_VALUE_SCALE, 1.0);
+            let size = font.size * k;
+            (
+                FontId {
+                    size,
+                    ..font.clone()
+                },
+                value_h * k,
+            )
+        }
+        false => (font.clone(), value_h),
+    };
     if compact {
         let rest = thumb_radius(0.0, t);
         let want = c.rect.top() + label_h + value_h + m.u(ABOVE_GAP) + rest;
@@ -165,7 +182,16 @@ fn slider(
     if horizontal && let Some(align) = c.value_above {
         if compact {
             let top = c.rect.top() + label_h;
-            value_at(painter, cx, c, track, top + value_h, align, display(v));
+            let bottom = top + value_h;
+            value_at(
+                painter,
+                cx,
+                c,
+                track,
+                bottom,
+                align,
+                (value_font, display(v)),
+            );
         } else {
             value_above(painter, cx, c, track, label_bottom, align, display(v));
         }
@@ -187,6 +213,8 @@ fn slider(
 
 /// The gap between a value text above the thumb and the thumb's largest reach, in U.
 const ABOVE_GAP: f32 = 0.1;
+/// The least a value over the thumb shrinks to on a short row, of its font size.
+const MIN_VALUE_SCALE: f32 = 0.6;
 
 /// Honeydew change: a horizontal slider's value `text` just above its thumb ([`Control::value_above`]): its bottom
 /// [`ABOVE_GAP`] over the largest thumb's top, along `track`'s left end, centre or right end (`align`), in the label's
@@ -210,11 +238,12 @@ fn value_above(
     if bottom - galley.size().y < top {
         return;
     }
-    value_at(painter, cx, c, track, bottom, align, text);
+    let font = m.font_id(c.label_font);
+    value_at(painter, cx, c, track, bottom, align, (font, text));
 }
 
-/// A slider's value `text` with its bottom at `bottom`, along `track`'s left end, centre or right end (`align`), in
-/// the label's font and the channel colour, on whole pixels.
+/// A slider's value `text` in `font` (the label's, or smaller on a short row) with its bottom at `bottom`, along
+/// `track`'s left end, centre or right end (`align`), in the channel colour, on whole pixels.
 fn value_at(
     painter: &Painter,
     cx: &UiCtx,
@@ -222,10 +251,10 @@ fn value_at(
     track: Rect,
     bottom: f32,
     align: Align,
-    text: String,
+    (font, text): (FontId, String),
 ) {
     let m = cx.m;
-    let galley = painter.layout_no_wrap(text, m.font_id(c.label_font), c.channel);
+    let galley = painter.layout_no_wrap(text, font, c.channel);
     let (x, anchor) = match align {
         Align::Min => (track.left(), Align2::LEFT_BOTTOM),
         Align::Center => (track.center().x, Align2::CENTER_BOTTOM),
