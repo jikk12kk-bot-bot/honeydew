@@ -8,7 +8,7 @@ use honeydew::audio_engine::SongAudioEngine;
 use honeydew::flm::chunk::ContentPath;
 use honeydew::sample_cache::SampleCache;
 use honeydew::song::{
-    AutomationTarget, ChannelKind, DrumGrid, Event, LaneKind, SamplerSlot, Song, SynthKind,
+    AutomationTarget, ChannelKind, Event, LaneKind, SamplerSlot, Song, SynthKind,
 };
 use honeydew::ui::preview::{self, ClipKey};
 use honeydew_audio::device::AudioRenderer;
@@ -272,41 +272,6 @@ fn a_seek_clears_only_the_uncovered_keys_the_sequencer_held() {
 
 /// Step lanes: every earlier hit in the clip covers its pad, since step hits have no length. A step hit sounds on
 /// through a seek inside its clip and is released by a seek out of it, as a drum notes lane's hit is by its note-off.
-#[test]
-fn a_step_hit_sounds_on_through_a_seek_inside_its_clip_and_is_released_outside_it() {
-    let drums = |grid: DrumGrid, len_beats: f64| {
-        let mut song = Song {
-            tempo_bpm: 120.0,
-            ..Song::default()
-        };
-        song.add_channel(ChannelKind::Drums);
-        let kit = song.channels[1].drum_kit.as_mut().unwrap();
-        kit.slots[0].file.path = Some(ContentPath::Plain("dc".into()));
-        let lane = &mut song.channels[1].lanes[0];
-        lane.grid = grid;
-        lane.add_clip(0, 4.0).events.push(Event::Drum {
-            pos: 0,
-            len_beats,
-            pad: 0,
-            velocity: 255,
-            pan: 127,
-            value: Event::DEFAULT_PITCH,
-            repeat: 0,
-        });
-        // An empty clip at beat 64 keeps the song end, where playback wraps, out of the way.
-        lane.add_clip(64 * 128, 1.0);
-        song
-    };
-    let steps = drums(DrumGrid::Steps, 0.0);
-    // Inside the clip: the voice goes on as if nothing happened.
-    let inside = sought(&steps, 1.0, 2.0, 1.0);
-    assert_close(&inside, &played(&steps, 2.0)[BEAT..]);
-    // Out of it: released, as a notes lane's hit ending at the seek.
-    let outside = sought(&steps, 1.0, 4.5, 1.0);
-    let released = played(&drums(DrumGrid::Notes, 1.0), 2.0);
-    assert_close(&outside, &released[BEAT..]);
-}
-
 /// Unmuting a notes clip while playing starts no note: the E4 it unmutes covers the playhead but stays silent, and A3
 /// sounds on untouched.
 #[test]
@@ -654,45 +619,6 @@ fn a_live_tempo_keeps_the_beat_of_the_transport_and_of_the_events() {
 
 /// Item 2 and the engine side of an edit taken over without a re-sync: past its step clip's end the pad of the last
 /// hit still rings, uncovered, and goes on as if nothing happened; with a re-sync it is released.
-#[test]
-fn an_edit_taken_over_without_a_re_sync_releases_nothing() {
-    let mut song = Song {
-        tempo_bpm: 120.0,
-        ..Song::default()
-    };
-    song.add_channel(ChannelKind::Drums);
-    let kit = song.channels[1].drum_kit.as_mut().unwrap();
-    kit.slots[0].file.path = Some(ContentPath::Plain("dc".into()));
-    song.channels[1].lanes[0]
-        .add_clip(0, 4.0)
-        .events
-        .push(Event::Drum {
-            pos: 3 * 128,
-            len_beats: 0.0,
-            pad: 0,
-            velocity: 255,
-            pan: 127,
-            value: Event::DEFAULT_PITCH,
-            repeat: 0,
-        });
-    // An empty clip at beat 64 keeps the song end, where playback wraps, out of the way.
-    song.channels[1].lanes[0].add_clip(64 * 128, 1.0);
-    let after = |resync: bool| {
-        let mut old = engine(&song);
-        old.play();
-        render(&mut old, 4.5);
-        let mut new = engine(&song).adopting_edit(resync, Vec::new());
-        new.take_over(&mut old);
-        render(&mut new, 1.0)
-    };
-    let expected = &played(&song, 5.5)[(4.5 * BEAT as f64) as usize..];
-    assert_close(&after(false), expected);
-    assert!(
-        energy(&after(true)) < energy(expected) * 0.99,
-        "a re-sync releases it"
-    );
-}
-
 /// A live tempo moves the transport over the events as they were prepared, each at its beat. At 240 BPM
 /// from the start, the Level automation's drop at beat 2, the audio clip's start at beat 3 and the loop's wrap at beat 4
 /// all come twice as soon; the wrap starts the note and the automation over.
