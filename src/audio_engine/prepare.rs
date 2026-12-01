@@ -741,7 +741,7 @@ fn end_on_last_point(playback: &mut Clip) {
     };
     // The last tick a pass plays: the loop is [0, lp).
     let last_in = lp.ceil() - 1.0;
-    let points = (playback.events.iter()).filter_map(|e| match *e {
+    let mut points = (playback.events.iter()).filter_map(|e| match *e {
         Event::Automation {
             pos,
             value,
@@ -749,7 +749,7 @@ fn end_on_last_point(playback: &mut Clip) {
         } => Some((pos, value)),
         _ => None,
     });
-    let Some((pos, value)) = points.last() else {
+    let Some((pos, value)) = points.next_back() else {
         return;
     };
     if last_in < 1.0 || f64::from(pos) <= last_in {
