@@ -353,11 +353,11 @@ fn add_automation_track_is_signalled_and_closes_the_menu() {
 #[test]
 fn each_link_item_is_signalled_as_its_pick_and_unlink_only_when_linked() {
     use CtrlAction::*;
-    // A knob's menu: Reset, then rows 1…4.
+    // A knob's menu: Reset, Input value…, then rows 2…5.
     for (row, pick, linked) in [
-        (1.0, LinkMidiCc, false),
-        (2.0, LinkModWheel, false),
-        (3.0, UnlinkMidiCc, true),
+        (2.0, LinkMidiCc, false),
+        (3.0, LinkModWheel, false),
+        (4.0, UnlinkMidiCc, true),
     ] {
         let mut rig = Rig::new(Kind::Knob, 0.25);
         rig.linked = linked;
@@ -366,7 +366,7 @@ fn each_link_item_is_signalled_as_its_pick_and_unlink_only_when_linked() {
         let menu = rig.menu_rect().expect("menu open");
         let at = pos2(
             menu.left() + 10.0,
-            menu.top() + (row + 0.5) * menu.height() / 5.0,
+            menu.top() + (row + 0.5) * menu.height() / 6.0,
         );
         rig.click(at);
         let want = Signal {
