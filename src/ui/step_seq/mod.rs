@@ -2327,8 +2327,20 @@ fn swing_popup(
                 ..Control::new(id.with(key), at, label, ink, 0.0)
             };
             let percent = |v: f32| format!("{:.0}%", v * 100.0);
-            let swing = h_slider(ui, cx, &control("slider", rows[0], "Swing"), amount, percent);
-            let timing = h_slider(ui, cx, &control("timing", rows[1], "Timing"), timing, percent);
+            let swing = h_slider(
+                ui,
+                cx,
+                &control("slider", rows[0], "Swing"),
+                amount,
+                percent,
+            );
+            let timing = h_slider(
+                ui,
+                cx,
+                &control("timing", rows[1], "Timing"),
+                timing,
+                percent,
+            );
             !swing.dragged() && !timing.dragged()
         })
         .inner;

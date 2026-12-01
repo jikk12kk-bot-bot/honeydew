@@ -711,7 +711,11 @@ fn through(
         let key = event.pitch as u8;
         if event.kind == NoteKind::Off {
             if let Some(released) = open[usize::from(key)].pop_front() {
-                played.extend(released.into_iter().map(|pad| (event.beat, Action::PadOff { pad })));
+                played.extend(
+                    released
+                        .into_iter()
+                        .map(|pad| (event.beat, Action::PadOff { pad })),
+                );
             }
             continue;
         }

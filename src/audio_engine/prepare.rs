@@ -756,9 +756,8 @@ fn end_on_last_point(playback: &mut Clip) {
         return;
     }
     let tick = last_in as u32;
-    let earlier = (playback.events.iter()).any(|e| {
-        matches!(*e, Event::Automation { pos, control: true, .. } if pos <= tick)
-    });
+    let earlier = (playback.events.iter())
+        .any(|e| matches!(*e, Event::Automation { pos, control: true, .. } if pos <= tick));
     if !earlier {
         return;
     }

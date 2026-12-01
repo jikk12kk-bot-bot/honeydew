@@ -2177,7 +2177,10 @@ fn content_area(b: Rect, m: &Metrics) -> Rect {
     let t = m.t();
     let (top, bottom) = match roomy(b, m) {
         true => (b.top() + m.u(NAME_H), b.bottom() - CONTENT_END_T * t),
-        false => (b.top() + SHORT_MARGIN_T * t, b.bottom() - SHORT_MARGIN_T * t),
+        false => (
+            b.top() + SHORT_MARGIN_T * t,
+            b.bottom() - SHORT_MARGIN_T * t,
+        ),
     };
     Rect::from_x_y_ranges(b.x_range(), top..=bottom.max(top))
 }

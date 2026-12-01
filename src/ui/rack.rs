@@ -1024,7 +1024,9 @@ fn pad_picks(picks: &mut Vec<(KeyPick, String)>, source: i32, name: &str, pads: 
 /// A drum channel's pads as a sidechain menu offers them: (slot id, name).
 fn key_pads(channel: &Channel) -> Vec<(u32, String)> {
     let slots = channel.drum_kit.iter().flat_map(|kit| &kit.slots);
-    slots.map(|slot| (slot.file.id, slot.display_name().to_owned())).collect()
+    slots
+        .map(|slot| (slot.file.id, slot.display_name().to_owned()))
+        .collect()
 }
 
 /// What channel `channel`'s sends can name: every other channel of `song`, in song order. `Add Send` offers each send
@@ -2721,7 +2723,9 @@ impl RackPanel {
         // A pad's: its name (its channel's too when that is another).
         let pad_name = |(source, pad): (i32, u32)| {
             let named = |pads: &[(u32, String)]| {
-                pads.iter().find(|(id, _)| *id == pad).map(|(_, name)| name.clone())
+                pads.iter()
+                    .find(|(id, _)| *id == pad)
+                    .map(|(_, name)| name.clone())
             };
             match self.targets.iter().find(|t| t.id == source) {
                 Some(t) => named(&t.pads).map(|name| format!("SC: {} › {name}", t.name)),

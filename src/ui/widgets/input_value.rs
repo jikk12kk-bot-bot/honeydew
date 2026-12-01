@@ -4,7 +4,9 @@
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
-use eframe::egui::{Align, Align2, Area, Id, Key, Margin, Order, Rect, Sense, TextEdit, Ui, pos2, vec2};
+use eframe::egui::{
+    Align, Align2, Area, Id, Key, Margin, Order, Rect, Sense, TextEdit, Ui, pos2, vec2,
+};
 
 use super::button;
 use crate::metrics::FontSize;
@@ -119,7 +121,9 @@ pub(super) fn show(
                 }
             }
         });
-    let value = ok.then(|| solve(&typing.text, display, steps, current)).flatten();
+    let value = ok
+        .then(|| solve(&typing.text, display, steps, current))
+        .flatten();
     if value.is_some() || close {
         ctx.memory_mut(|mem| mem.surrender_focus(field_id));
         ui.data_mut(|d| d.remove::<Typing>(key(id)));
@@ -203,7 +207,11 @@ pub(super) fn solve(
                     hi = mid;
                 }
             }
-            v = if read(hi).is_some_and(|x| x.abs() <= a.abs()) { hi } else { lo };
+            v = if read(hi).is_some_and(|x| x.abs() <= a.abs()) {
+                hi
+            } else {
+                lo
+            };
             break;
         }
     }
@@ -229,7 +237,11 @@ mod tests {
 
     fn hz(v: f32) -> String {
         let f = 20.0 + 19_980.0 * v;
-        if f >= 1000.0 { format!("{:.1} kHz", f / 1000.0) } else { format!("{f:.0} Hz") }
+        if f >= 1000.0 {
+            format!("{:.1} kHz", f / 1000.0)
+        } else {
+            format!("{f:.0} Hz")
+        }
     }
 
     #[test]

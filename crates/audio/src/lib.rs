@@ -2605,7 +2605,11 @@ impl TapeDelayState {
 
     /// Each line's delay target: the free Time's share of a second, or synced, `steps` 1/16 notes at the tempo.
     fn retarget(&mut self) {
-        let bpm = if self.tempo_bpm > 0.0 { self.tempo_bpm } else { 120.0 };
+        let bpm = if self.tempo_bpm > 0.0 {
+            self.tempo_bpm
+        } else {
+            120.0
+        };
         let synced = self.steps * 15.0 / bpm * self.sample_rate;
         for channel in 0..2 {
             let samples = match self.synced {

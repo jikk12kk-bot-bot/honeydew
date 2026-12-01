@@ -472,7 +472,9 @@ impl SongAudioEngine {
             let key = drums::pad_key_slot(source, pad);
             kit.key_pad(pad, channel, key);
             // An effect that does not run here (a plugin's left out) keys nothing.
-            let _ = bridge.audio.set_key(channel, instance_id, key, BLOCK_FRAMES);
+            let _ = bridge
+                .audio
+                .set_key(channel, instance_id, key, BLOCK_FRAMES);
         }
         let checkpoints = Checkpoints::new(&actions, &instruments, &held, &held_pads);
         let mut engine = Self {

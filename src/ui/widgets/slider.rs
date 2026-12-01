@@ -127,7 +127,13 @@ fn slider(
             let room = c.rect.height() - label_h - m.u(ABOVE_GAP) - 2.0 * thumb_radius(0.0, t);
             let k = (room / value_h).clamp(MIN_VALUE_SCALE, 1.0);
             let size = font.size * k;
-            (FontId { size, ..font.clone() }, value_h * k)
+            (
+                FontId {
+                    size,
+                    ..font.clone()
+                },
+                value_h * k,
+            )
         }
         false => (font.clone(), value_h),
     };
@@ -177,7 +183,15 @@ fn slider(
         if compact {
             let top = c.rect.top() + label_h;
             let bottom = top + value_h;
-            value_at(painter, cx, c, track, bottom, align, (value_font, display(v)));
+            value_at(
+                painter,
+                cx,
+                c,
+                track,
+                bottom,
+                align,
+                (value_font, display(v)),
+            );
         } else {
             value_above(painter, cx, c, track, label_bottom, align, display(v));
         }

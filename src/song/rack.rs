@@ -210,13 +210,16 @@ impl ModuleInstance {
     /// The channel id of the sidechain source this module's detector reads: [`Self::sidechain`] on a module that takes a
     /// key.
     pub fn key_source(&self) -> Option<i32> {
-        self.sidechain.filter(|_| self.takes_key() && self.key_pad.is_none())
+        self.sidechain
+            .filter(|_| self.takes_key() && self.key_pad.is_none())
     }
 
     /// The drum channel id and pad slot id whose pad alone keys this module's detector ([`Self::key_pad`]), on a module
     /// that takes a key. The pads play before any channel runs, so it closes no cycle and needs no mixing order.
     pub fn pad_key(&self) -> Option<(i32, u32)> {
-        self.sidechain.zip(self.key_pad).filter(|_| self.takes_key())
+        self.sidechain
+            .zip(self.key_pad)
+            .filter(|_| self.takes_key())
     }
 
     /// Whether a sidechain can key it: a module type that [takes a key](honeydew_audio::takes_key), or a built-in plugin

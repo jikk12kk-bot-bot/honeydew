@@ -1060,7 +1060,11 @@ impl Reader {
                 b"DESc" if !seen_desc => seen_desc = true,
                 b"HDTr" if lane.kind == LaneKind::Drums => {
                     let timing = child.reader().f32().unwrap_or(0.0);
-                    lane.timing = if timing.is_finite() { timing.clamp(0.0, 1.0) } else { 0.0 };
+                    lane.timing = if timing.is_finite() {
+                        timing.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
                 }
                 // `Hide track` and `Collapse`, which Honeydew had (its own chunks): dropped.
                 b"HDHd" | b"HDCo" => {}
