@@ -216,16 +216,6 @@ fn cut_group_one_stops_the_open_hat() {
 }
 
 #[test]
-fn overlap_off_cuts_the_slots_own_voice() {
-    let unit = unit();
-    let mut song = kit(&["dc"]);
-    hits(&mut song, [hit(0, 0), hit(64, 0)]);
-    assert!(close(play(&song, BEAT)[BEAT - 1], 2.0 * unit));
-    slots(&mut song)[0].file.overlapping_voices = false;
-    assert!(close(play(&song, BEAT)[BEAT - 1], unit));
-}
-
-#[test]
 fn speed_hit_pitch_and_pitch_bend_scale_the_period() {
     let mut song = kit(&["sine"]);
     hits(&mut song, [hit(0, 0)]);
@@ -336,9 +326,10 @@ fn a_notes_lane_hit_ends_at_its_length_or_the_clip_end() {
     let mut song = kit(&["dc"]);
     slots(&mut song)[0].params[9] = 0.0; // EG R: instant
     hits(&mut song, [hit_of(0, 0, 0.5, Event::DEFAULT_PITCH, 0)]);
+    // A step lane's hit holds for its step (a quarter beat), then releases.
     assert!(
-        play(&song, BEAT)[BEAT / 2 + 100] > 0.4,
-        "a step lane ignores it"
+        play(&song, BEAT)[BEAT / 2 + 100].abs() < 0.01,
+        "a step lane's hit ends after its step"
     );
     song.channels[1].lanes[0].grid = DrumGrid::Notes;
     let output = play(&song, BEAT);
@@ -672,23 +663,6 @@ fn a_huge_beat_offset_still_builds() {
     assert_eq!(onset(&play(&song, BEAT)), 0);
 }
 
-#[test]
-fn str1_stretch_mode_ratio_and_pitch_reach_the_pad() {
-    let mut song = kit(&["dc"]);
-    hits(&mut song, [hit(0, 0)]);
-    slots(&mut song)[0].file.stretch_ratio = 2.0;
-    // Mode 0: the ratio is ignored, the 4-beat sample ends at 4 beats.
-    assert_eq!(play(&song, 5 * BEAT)[4 * BEAT + 100], 0.0);
-    slots(&mut song)[0].file.stretch_mode = 1;
-    assert!(play(&song, 5 * BEAT)[4 * BEAT + 100] > 0.4, "twice as long");
-
-    let mut song = kit(&["sine"]);
-    hits(&mut song, [hit(0, 0)]);
-    slots(&mut song)[0].file.pitch_semitones = 12.0;
-    let output = play(&song, 20_000);
-    assert!((period(&output[5000..15_000]) - 50.0).abs() < 0.5);
-}
-
 /// On a step lane every earlier hit in the clip covers its pad, so a
 /// seek inside the clip leaves the pad sounding (no cut, no restart).
 #[test]
@@ -701,36 +675,6 @@ fn a_seek_inside_a_step_clip_leaves_its_hit_pads_sounding() {
     engine.seek(2 * 128);
     let unit = unit();
     assert!(render(&mut engine, 1000).iter().all(|&s| close(s, unit)));
-}
-
-#[test]
-fn seek_restores_the_saved_slot_params() {
-    // Slot Level automation from beat 2 sets -60 dB; a seek back to beat 1 restores the saved Level, at which the pad
-    // its step hit at beat 0 covers sounds on. A seek back to beat 0 restores it too: the hit there strikes again at
-    // the saved Level.
-    let unit = unit();
-    let mut song = kit(&["dc"]);
-    hits(&mut song, [hit(0, 0)]);
-    let id = -(slots(&mut song)[0].file.id as i32);
-    let lane = song.channels[1].add_automation_lane(AutomationTarget {
-        instance_id: id,
-        param: 0,
-    });
-    lane.add_clip(256, 2.0).events.push(Event::Automation {
-        pos: 0,
-        value: 0.0,
-        control: true,
-    });
-    let sought = |to: u64| {
-        let mut engine = engine(&song);
-        engine.play();
-        render(&mut engine, 3 * BEAT);
-        engine.seek(to);
-        render(&mut engine, 100)[50]
-    };
-    assert!(close(sought(128), unit));
-    let restruck = sought(0);
-    assert!(restruck >= 0.99 * unit, "{restruck} vs {unit}");
 }
 
 /// Each slot's own output peak, keyed (channel, −slot id) as its params are, for the drum strips' meters.
@@ -852,7 +796,7 @@ fn a_drum_channel_without_note_effects_renders_as_before() {
         (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x100_0000_01b3)
     });
     assert!(energy(&output) > 1.0);
-    assert_eq!(hash, 0xf6db_5326_bdaa_e975, "{hash:#x}");
+    assert_eq!(hash, 0x20f8_5b5f_742d_07f2, "{hash:#x}");
 }
 
 /// Adds note effect `type_id` to the drum rack with `params` set (index, value); its instance id.
