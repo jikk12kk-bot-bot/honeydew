@@ -1013,6 +1013,10 @@ pub struct SendTarget {
     pub pads: Vec<(u32, String)>,
 }
 
+/// A channel in the sidechain menu ([`RackPanel::key_menu`]): its id, its name, whether the whole of it may key, and
+/// its pads (slot id, name).
+type KeySource<'a> = (i32, &'a str, bool, &'a [(u32, String)]);
+
 /// A row of the sidechain menu ([`RackPanel::key_menu`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyRow {
@@ -2491,8 +2495,7 @@ impl RackPanel {
             (Some(source), None) => KeyRow::Channel(source),
             (Some(source), Some(pad)) => KeyRow::Pad(source, pad),
         };
-        // The channels: (id, name, whether the whole of it may key, its pads).
-        let mut rows: Vec<(i32, &str, bool, &[(u32, String)])> = Vec::new();
+        let mut rows: Vec<KeySource> = Vec::new();
         if !own.2.is_empty() {
             rows.push((own.0, own.1.as_str(), false, own.2.as_slice()));
         }
