@@ -702,7 +702,8 @@ pub fn spectral_ceiling(slab: &[f32]) -> Option<(&[f32], &[f32])> {
 /// Spectral Ducker: each band's key level (dB) and each band's cut now (dB, positive), band `k` at
 /// [`crate::spectral_ducker::band_hz`]`(k)`.
 pub fn spectral_ducker(slab: &[f32]) -> Option<(&[f32], &[f32])> {
-    (slab.len() == 2 * crate::spectral_ducker::BANDS).then(|| slab.split_at(crate::spectral_ducker::BANDS))
+    (slab.len() == 2 * crate::spectral_ducker::BANDS)
+        .then(|| slab.split_at(crate::spectral_ducker::BANDS))
 }
 
 /// Spacer: the input's and the output's correlation, −1…1.

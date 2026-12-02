@@ -737,7 +737,9 @@ impl PianoRoll {
         let name = song.channels.get(self.channel).map(|c| c.name.clone());
         let plate = name.and_then(|name| name_plate(ui.painter(), grid, &name, cx));
         if let Some((plate, _)) = plate
-            && ui.interact(plate, id.with("name"), Sense::click_and_drag()).clicked()
+            && ui
+                .interact(plate, id.with("name"), Sense::click_and_drag())
+                .clicked()
             && self.menu.is_none()
         {
             self.menu = Some(Menu::Clips(plate.center()));
@@ -2953,13 +2955,24 @@ fn ghost_sources(song: &Song, ghosts: &[Ghost]) -> Vec<(GhostSource, String)> {
     let mut sources: Vec<GhostSource> = Vec::new();
     let drums = |c: usize| song.channels.get(c).is_none_or(|c| c.drum_kit.is_some());
     for g in ghosts.iter().filter(|g| !drums(g.channel)) {
-        if !sources.iter().any(|s| (s.channel, s.lane, s.clip) == (g.channel, g.lane, g.clip)) {
+        if !sources
+            .iter()
+            .any(|s| (s.channel, s.lane, s.clip) == (g.channel, g.lane, g.clip))
+        {
             let shift = g.at - g.pos;
-            sources.push(GhostSource { channel: g.channel, lane: g.lane, clip: g.clip, shift });
+            sources.push(GhostSource {
+                channel: g.channel,
+                lane: g.lane,
+                clip: g.clip,
+                shift,
+            });
         }
     }
     let start = |s: &GhostSource| {
-        let lane = song.channels.get(s.channel).and_then(|c| c.lanes.get(s.lane));
+        let lane = song
+            .channels
+            .get(s.channel)
+            .and_then(|c| c.lanes.get(s.lane));
         let clip = lane.and_then(|l| l.clips.iter().find(|c| c.id == s.clip));
         clip.map_or(0, |c| c.start_tick)
     };
@@ -2970,7 +2983,10 @@ fn ghost_sources(song: &Song, ghosts: &[Ghost]) -> Vec<(GhostSource, String)> {
             let name = song.channels.get(s.channel).map_or("", |c| c.name.as_str());
             let many = sources.iter().filter(|o| o.channel == s.channel).count() > 1;
             let label = match many {
-                true => format!("{name} · bar {}", (f64::from(start(s)) / bar_ticks).floor() as u64 + 1),
+                true => format!(
+                    "{name} · bar {}",
+                    (f64::from(start(s)) / bar_ticks).floor() as u64 + 1
+                ),
                 false => name.to_owned(),
             };
             (*s, label)

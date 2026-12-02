@@ -558,7 +558,10 @@ impl AudioEffect {
             spectral_ducker::SPECTRAL_DUCKER => {
                 let defaults = &spectral_ducker::DEFAULTS;
                 let state = spectral_ducker::SpectralDuckerState::new(defaults, sample_rate);
-                (defaults.to_vec(), Processor::SpectralDucker(Box::new(state)))
+                (
+                    defaults.to_vec(),
+                    Processor::SpectralDucker(Box::new(state)),
+                )
             }
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };

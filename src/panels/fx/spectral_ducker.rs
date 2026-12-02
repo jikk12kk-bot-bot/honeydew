@@ -67,7 +67,11 @@ fn graph(
     while db > BOTTOM_DB && h_line.width > 0.0 {
         let y = m.floor_px(y_of(db));
         let rows = y..=y + h_line.width;
-        painter.rect_filled(Rect::from_x_y_ranges(rect.x_range(), rows), 0.0, h_line.color);
+        painter.rect_filled(
+            Rect::from_x_y_ranges(rect.x_range(), rows),
+            0.0,
+            h_line.color,
+        );
         db -= GRID_DB;
     }
     for hz in [100.0, 1000.0, 10_000.0]
@@ -76,7 +80,11 @@ fn graph(
     {
         let x = m.floor_px(x_of(hz));
         let columns = x..=x + v_line.width;
-        painter.rect_filled(Rect::from_x_y_ranges(columns, rect.y_range()), 0.0, v_line.color);
+        painter.rect_filled(
+            Rect::from_x_y_ranges(columns, rect.y_range()),
+            0.0,
+            v_line.color,
+        );
     }
     // Outside Low…High nothing is touched: shaded.
     let (low, high) = range(params);
@@ -91,7 +99,13 @@ fn graph(
     if module.sidechain.is_none() {
         let font = m.font_id(FontSize::Pt8);
         let hint = text.gamma_multiply(0.6);
-        painter.text(rect.center(), Align2::CENTER_CENTER, "Set a sidechain", font, hint);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "Set a sidechain",
+            font,
+            hint,
+        );
         return Vec::new();
     }
     // While it runs, the engine's key levels and cuts.
@@ -101,7 +115,11 @@ fn graph(
         let per_db = rect.height() / (TOP_DB - BOTTOM_DB);
         let fill = ink.gamma_multiply(0.45);
         for (k, &c) in cuts.iter().enumerate().take(BANDS) {
-            let c = if running && c.is_finite() { c.max(0.0) } else { 0.0 };
+            let c = if running && c.is_finite() {
+                c.max(0.0)
+            } else {
+                0.0
+            };
             if c > 0.05 {
                 let hz = band_hz(k);
                 let (a, b) = (x_of(hz / edge), x_of(hz * edge));
@@ -115,7 +133,10 @@ fn graph(
                 pos2(x_of(band_hz(k)), y_of(l))
             })
             .collect();
-        painter.add(Shape::line(key, Stroke::new(m.u(LINE_U), text.gamma_multiply(0.6))));
+        painter.add(Shape::line(
+            key,
+            Stroke::new(m.u(LINE_U), text.gamma_multiply(0.6)),
+        ));
     }
     Vec::new()
 }
