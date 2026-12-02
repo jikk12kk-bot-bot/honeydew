@@ -380,7 +380,7 @@ fn merge_channel(
 
 fn merge_lane(b: &Lane, c: &Lane, e: &Lane, path: &str, bar: u32) -> Result<Lane, Conflict> {
     let mut out = c.clone();
-    fields!(Lane, b, c, e, out, path; kind, target, label, swing, timing, grid, file; clips, last_clip_id);
+    fields!(Lane, b, c, e, out, path; kind, target, label, swing, grid, file; clips, last_clip_id);
     out.last_clip_id = b.last_clip_id.max(c.last_clip_id).max(e.last_clip_id);
     out.clips = keyed(
         &b.clips,

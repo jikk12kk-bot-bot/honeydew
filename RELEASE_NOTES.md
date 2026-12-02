@@ -8,6 +8,9 @@
 - The Sidechain menu now has two levels. The first row is `Off`, then each channel is listed once.
 - Tapping a drum channel uses the whole drum straight away and opens a second list beside it with that drum's pads. Pick a pad to use only that pad, which closes both lists. Tapping `Off` or another channel closes the pad list, and tapping another drum switches the pad list to its pads.
 
+## Drums
+- The `Timing` slider (random early/late hits) is removed from the step sequencer's Swing popup, along with its effect on playback. Songs that used it open fine and play their hits exactly on the grid.
+
 ## New module: Spectral Ducker
 - Frequency-selective sidechain ducking (like Trackspacer). Put it on a channel (say a piano) and set its Sidechain to another channel (say the bass). The piano is turned down only at the frequencies the bass is playing at that moment, in many narrow bands: low bass notes duck the lows, higher notes duck higher, and low plus mid content ducks both. No bands are fixed.
 - Controls: `Amount` (the deepest cut, up to 30 dB), `Attack`, `Release`, and `Low`/`High` to limit the range it works in (the whole range by default). Mix is the rack's.
