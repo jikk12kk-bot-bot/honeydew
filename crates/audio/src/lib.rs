@@ -42,6 +42,7 @@ pub mod sfz;
 pub mod slicer;
 pub mod soundfont;
 pub mod spectral_ceiling;
+pub mod spectral_ducker;
 mod spreader;
 pub mod stream;
 pub mod supersaw;
@@ -114,6 +115,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         spectral_ceiling::SPECTRAL_CEILING => ("Spectral Ceiling", spectral_ceiling::PARAMS),
+        spectral_ducker::SPECTRAL_DUCKER => ("Spectral Ducker", spectral_ducker::PARAMS),
         _ => return None,
     };
     Some(EffectInfo {
@@ -124,11 +126,18 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
 }
 
 /// Whether module type `id`'s detector can read a sidechain key instead of its own input ([`AudioEffect::process_keyed`]):
-/// the Compressor, Gate, Limiter, Multiband Compressor, Lemon Limiter, Dynamic EQ and Modulator (its Envelope).
+/// the Compressor, Gate, Limiter, Multiband Compressor, Lemon Limiter, Dynamic EQ, Modulator (its Envelope) and
+/// Spectral Ducker (which does nothing without one).
 pub fn takes_key(id: u16) -> bool {
     matches!(
         id,
-        8 | 27 | 28 | 36 | lemon::LIMITER | dynamic_eq::DYNAMIC_EQ | modulator::MODULATOR
+        8 | 27
+            | 28
+            | 36
+            | lemon::LIMITER
+            | dynamic_eq::DYNAMIC_EQ
+            | modulator::MODULATOR
+            | spectral_ducker::SPECTRAL_DUCKER
     )
 }
 
@@ -545,6 +554,11 @@ impl AudioEffect {
                     defaults.to_vec(),
                     Processor::SpectralCeiling(Box::new(state)),
                 )
+            }
+            spectral_ducker::SPECTRAL_DUCKER => {
+                let defaults = &spectral_ducker::DEFAULTS;
+                let state = spectral_ducker::SpectralDuckerState::new(defaults, sample_rate);
+                (defaults.to_vec(), Processor::SpectralDucker(Box::new(state)))
             }
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
@@ -965,6 +979,7 @@ enum Processor {
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     SpectralCeiling(Box<spectral_ceiling::SpectralCeilingState>),
+    SpectralDucker(Box<spectral_ducker::SpectralDuckerState>),
     Monitor,
 }
 
@@ -1012,6 +1027,7 @@ impl Processor {
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::SpectralCeiling(state) => state.refresh(params, sample_rate),
+            Self::SpectralDucker(state) => state.refresh(params, sample_rate),
             Self::Monitor => {}
         }
     }
@@ -1094,6 +1110,8 @@ impl Processor {
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::SpectralCeiling(state) => state.process_frame(l, r),
+            // Without a sidechain it passes the audio as it is.
+            Self::SpectralDucker(state) => state.process_frame(l, r, None),
             Self::Monitor => (l, r),
         }
     }
@@ -1112,6 +1130,7 @@ impl Processor {
             Self::LemonLimiter(state) => state.keyed(l, r, Some(key)),
             Self::DynamicEq(state) => state.process_frame(l, r, key),
             Self::Modulator(state) => state.process_frame(l, r, key),
+            Self::SpectralDucker(state) => state.process_frame(l, r, Some(key)),
             _ => self.process_frame(l, r),
         }
     }
@@ -1156,6 +1175,7 @@ impl Processor {
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::SpectralCeiling(state) => state.reset(),
+            Self::SpectralDucker(state) => state.reset(),
             Self::Monitor => {}
         }
     }
@@ -1166,6 +1186,7 @@ impl Processor {
             Self::DeEsser(state) => state.reduction_db(),
             Self::Denoise(state) => state.reduction_db(),
             Self::SpectralCeiling(state) => state.reduction_db(),
+            Self::SpectralDucker(state) => state.reduction_db(),
             _ => 0.0,
         }
     }

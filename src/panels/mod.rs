@@ -478,6 +478,10 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 honeydew_audio::spectral_ceiling::SPECTRAL_CEILING,
                 fx::spectral_ceiling::panel(),
             ),
+            (
+                honeydew_audio::spectral_ducker::SPECTRAL_DUCKER,
+                fx::spectral_ducker::panel(),
+            ),
         ];
         fx.chain(inst).chain(lemon).collect()
     });

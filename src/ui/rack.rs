@@ -29,8 +29,9 @@
 //! ([`RackPanel::targets`], [`send_targets`]); `Create FX Channel` asks the host ([`create_send`]).
 //!
 //! Honeydew's own: a dynamics card (a module that [takes a key](crate::song::ModuleInstance::takes_key), Lemon
-//! Vocoder's too) has `Sidechain` in its ≡ menu, which picks the channel whose output keys its detector, or `Sidechain:
-//! Off` ([`RackPanel::key_menu`]); its header shows the source's name. A Modulator's ≡ menu adds `Modulate recent
+//! Vocoder's too) has `Sidechain` in its ≡ menu, which picks the channel whose output keys its detector, or `Off`
+//! ([`RackPanel::key_menu`]); a drum channel there opens its pads beside it, each keying it alone. Its header shows the
+//! source's name. A Modulator's ≡ menu adds `Modulate recent
 //! control` and `Clear target`, which set the param it drives ([`retarget`], a final song edit and so an undo step); its
 //! header shows the target's name.
 
@@ -173,6 +174,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::de_esser::DE_ESSER | honeydew_audio::denoise::DENOISE => 7.5,
         honeydew_audio::half_time::HALF_TIME => 6.0,
         honeydew_audio::spectral_ceiling::SPECTRAL_CEILING => 11.0,
+        honeydew_audio::spectral_ducker::SPECTRAL_DUCKER => 9.5,
         _ => return None,
     })
 }
@@ -1011,14 +1013,14 @@ pub struct SendTarget {
     pub pads: Vec<(u32, String)>,
 }
 
-/// A sidechain menu's pick: none (`Off`), or a source channel id and, keying it alone, one of its pads' slot id.
-type KeyPick = Option<(i32, Option<u32>)>;
-
-/// Channel `source`'s (named `name`) `pads` as sidechain picks, each `<name> › <pad>`, after `picks`.
-fn pad_picks(picks: &mut Vec<(KeyPick, String)>, source: i32, name: &str, pads: &[(u32, String)]) {
-    for (pad, label) in pads {
-        picks.push((Some((source, Some(*pad))), format!("{name} › {label}")));
-    }
+/// A row of the sidechain menu ([`RackPanel::key_menu`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyRow {
+    Off,
+    /// A channel, by id: the whole of it, and for a drum channel its pads beside it.
+    Channel(i32),
+    /// One pad of a drum channel, by the channel's id and the pad's slot id.
+    Pad(i32, u32),
 }
 
 /// A drum channel's pads as a sidechain menu offers them: (slot id, name).
@@ -1456,6 +1458,8 @@ pub struct RackPanel {
     out_menu: Option<Pos2>,
     /// The open sidechain menu: its card and its centre ([`Self::key_menu`]).
     key_menu: Option<(i32, Pos2)>,
+    /// The drum channel (its id) whose pads the open sidechain menu shows beside it.
+    key_drum: Option<i32>,
     /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
     drag: Option<Drag>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
@@ -2466,12 +2470,15 @@ impl RackPanel {
         }
     }
 
-    /// The open sidechain menu of a card's module, one column: `Sidechain: Off`, then each channel that may key it
-    /// ([`SendTarget::key`]) by name, the current pick shown current. A drum channel's pads follow it, each `<channel> ›
-    /// <pad>`, keying it alone ([`ModuleInstance::key_pad`]); the rack's own channel's come first. A pick is a final
-    /// edit, which rebuilds the engine.
+    /// The open sidechain menu of a card's module: `Off`, then each channel that may key it ([`SendTarget::key`]) by
+    /// name, and each drum channel whose pads may key it alone ([`ModuleInstance::key_pad`]; the rack's own channel's
+    /// first, and those are only that). A drum channel's row picks the whole of it (where it may key it) and opens its
+    /// pads in a second column beside it, from its row down, the menu's first column staying where it is; a pad picks
+    /// it alone, and `Off` or another channel closes the menu. The current pick shows current (a pad's drum too, whose
+    /// pads show as the menu opens). A pick is a final edit, which rebuilds the engine.
     fn key_menu(&mut self, ui: &Ui, cx: &UiCtx, channel: &mut Channel, actions: &mut RackActions) {
         let Some((id, at)) = self.key_menu else {
+            self.key_drum = None;
             return;
         };
         let own = (channel.id, channel.name.clone(), key_pads(channel));
@@ -2479,34 +2486,85 @@ impl RackPanel {
             self.key_menu = None;
             return;
         };
-        let current = module.sidechain.map(|source| (source, module.key_pad));
-        let mut picks: Vec<(KeyPick, String)> = vec![(None, "Sidechain: Off".to_owned())];
-        pad_picks(&mut picks, own.0, &own.1, &own.2);
+        let current = match (module.sidechain, module.key_pad) {
+            (None, _) => KeyRow::Off,
+            (Some(source), None) => KeyRow::Channel(source),
+            (Some(source), Some(pad)) => KeyRow::Pad(source, pad),
+        };
+        // The channels: (id, name, whether the whole of it may key, its pads).
+        let mut rows: Vec<(i32, &str, bool, &[(u32, String)])> = Vec::new();
+        if !own.2.is_empty() {
+            rows.push((own.0, own.1.as_str(), false, own.2.as_slice()));
+        }
         for t in &self.targets {
-            if t.key || current == Some((t.id, None)) {
-                picks.push((Some((t.id, None)), t.name.clone()));
+            let whole = t.key || current == KeyRow::Channel(t.id);
+            if whole || !t.pads.is_empty() {
+                rows.push((t.id, t.name.as_str(), whole, t.pads.as_slice()));
             }
-            pad_picks(&mut picks, t.id, &t.name, &t.pads);
         }
-        let items: Vec<_> = (picks.into_iter().enumerate())
-            .map(|(row, (pick, name))| PopupItem {
-                current: pick == current,
-                ..PopupItem::new(pick, 0, row, name)
-            })
-            .collect();
+        let drum = self.key_drum.or(match current {
+            KeyRow::Pad(source, _) => Some(source),
+            _ => None,
+        });
+        let off = PopupItem {
+            current: current == KeyRow::Off,
+            ..PopupItem::new(KeyRow::Off, 0, 0, "Off")
+        };
+        let mut items = vec![off];
+        let mut drum_row = None;
+        for (row, &(source, name, _, pads)) in rows.iter().enumerate() {
+            let row = row + 1;
+            let open = drum == Some(source) && !pads.is_empty();
+            items.push(PopupItem {
+                current: current == KeyRow::Channel(source)
+                    || matches!(current, KeyRow::Pad(s, _) if s == source),
+                keep_open: !pads.is_empty(),
+                ..PopupItem::new(KeyRow::Channel(source), 0, row, name.to_owned())
+            });
+            if open {
+                drum_row = Some(row);
+            }
+        }
         let ctx = ui.ctx();
-        let menu = ui.id().with("key menu");
-        let r = popup::show(ctx, menu, at, ctx.content_rect(), &items, cx);
-        if r.close {
-            self.key_menu = None;
-            ctx.request_repaint();
+        let bounds = ctx.content_rect();
+        let first = popup::popup_rect(ctx, &items, at, bounds, cx.m);
+        let mut center = at;
+        if let (Some(row), Some(&(source, _, _, pads))) =
+            (drum_row, rows.iter().find(|r| Some(r.0) == drum))
+        {
+            items.extend(pads.iter().enumerate().map(|(i, (pad, label))| PopupItem {
+                current: current == KeyRow::Pad(source, *pad),
+                ..PopupItem::new(KeyRow::Pad(source, *pad), 1, row + i, label.clone())
+            }));
+            // The first column where it was: the grid grows right and down from its top-left corner.
+            let both = popup::popup_rect(ctx, &items, at, bounds, cx.m);
+            center += first.min - both.min;
         }
-        if let Some(pick) = r.selected.filter(|&pick| pick != current) {
-            (module.sidechain, module.key_pad) = match pick {
-                Some((source, pad)) => (Some(source), pad),
-                None => (None, None),
+        let menu = ui.id().with("key menu");
+        let r = popup::show(ctx, menu, center, bounds, &items, cx);
+        let mut close = r.close;
+        if let Some(row) = r.selected {
+            let pick = match row {
+                KeyRow::Off => Some((None, None)),
+                KeyRow::Channel(source) => {
+                    let (_, _, whole, pads) = *rows.iter().find(|r| r.0 == source).expect("listed");
+                    self.key_drum = (!pads.is_empty()).then_some(source);
+                    close |= pads.is_empty();
+                    whole.then_some((Some(source), None))
+                }
+                KeyRow::Pad(source, pad) => {
+                    close = true;
+                    Some((Some(source), Some(pad)))
+                }
             };
-            actions.replace_song = true;
+            if let Some(pick) = pick.filter(|&p| p != (module.sidechain, module.key_pad)) {
+                (module.sidechain, module.key_pad) = pick;
+                actions.replace_song = true;
+            }
+        }
+        if close {
+            (self.key_menu, self.key_drum) = (None, None);
+            ctx.request_repaint();
         }
     }
 

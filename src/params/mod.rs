@@ -22,6 +22,7 @@ mod modulator;
 #[cfg(test)]
 mod spec_rows;
 mod spectral_ceiling;
+mod spectral_ducker;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
@@ -47,6 +48,8 @@ pub use lemon::MODULES as LEMON_MODULES;
 pub use modulator::MODULE as MODULATOR;
 /// Spectral Ceiling, Honeydew's own effect (`honeydew_audio::spectral_ceiling`).
 pub use spectral_ceiling::MODULE as SPECTRAL_CEILING;
+/// Spectral Ducker, Honeydew's own effect (`honeydew_audio::spectral_ducker`).
+pub use spectral_ducker::MODULE as SPECTRAL_DUCKER;
 
 /// What a module does with the signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,15 +318,15 @@ pub fn instruments() -> impl Iterator<Item = &'static ModuleSpec> {
 }
 
 /// The module with type id `id` (effect, note effect, instrument, a plugin module, one of Lemon Studio's effects, the
-/// Dynamic EQ, the Modulator, the De-esser, Denoise, Half Time or Spectral Ceiling), or `None` for ids that are not
-/// registered.
+/// Dynamic EQ, the Modulator, the De-esser, Denoise, Half Time, Spectral Ceiling or Spectral Ducker), or `None` for ids
+/// that are not registered.
 pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
     modules()
         .chain(instruments())
         .chain(&PLUGINS)
         .chain(&LEMON_MODULES)
         .chain([&DYNAMIC_EQ, &MODULATOR, &DE_ESSER, &DENOISE, &HALF_TIME])
-        .chain([&SPECTRAL_CEILING])
+        .chain([&SPECTRAL_CEILING, &SPECTRAL_DUCKER])
         .find(|m| m.id == id)
 }
 

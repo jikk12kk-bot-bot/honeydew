@@ -104,6 +104,8 @@ enum Kind {
     Modulator,
     /// Spectral Ceiling: each band's tilted level, then each band's reduction now, dB.
     SpectralCeiling,
+    /// Spectral Ducker: each band's key level, then each band's cut now, dB.
+    SpectralDucker,
 }
 
 impl Probe {
@@ -134,6 +136,9 @@ impl Probe {
             crate::modulator::MODULATOR => (Kind::Modulator, 1),
             crate::spectral_ceiling::SPECTRAL_CEILING => {
                 (Kind::SpectralCeiling, 2 * crate::spectral_ceiling::BANDS)
+            }
+            crate::spectral_ducker::SPECTRAL_DUCKER => {
+                (Kind::SpectralDucker, 2 * crate::spectral_ducker::BANDS)
             }
             _ => (Kind::None, 0),
         };
@@ -181,6 +186,10 @@ impl Probe {
             Kind::SpectralCeiling => {
                 let levels = &mut self.slab[..crate::spectral_ceiling::BANDS];
                 levels.fill(crate::spectral_ceiling::FLOOR_DB);
+            }
+            Kind::SpectralDucker => {
+                let levels = &mut self.slab[..crate::spectral_ducker::BANDS];
+                levels.fill(crate::spectral_ducker::FLOOR_DB);
             }
             Kind::None | Kind::Tremolo | Kind::Waveshaper | Kind::DynamicEq | Kind::Modulator => {}
         }
@@ -262,6 +271,7 @@ impl Probe {
             }
             (Kind::Modulator, Processor::Modulator(state)) => slab[0] = state.signal(),
             (Kind::SpectralCeiling, Processor::SpectralCeiling(state)) => state.view(slab),
+            (Kind::SpectralDucker, Processor::SpectralDucker(state)) => state.view(slab),
             _ => {}
         }
     }
@@ -687,6 +697,12 @@ pub fn modulator(slab: &[f32]) -> Option<f32> {
 pub fn spectral_ceiling(slab: &[f32]) -> Option<(&[f32], &[f32])> {
     (slab.len() == 2 * crate::spectral_ceiling::BANDS)
         .then(|| slab.split_at(crate::spectral_ceiling::BANDS))
+}
+
+/// Spectral Ducker: each band's key level (dB) and each band's cut now (dB, positive), band `k` at
+/// [`crate::spectral_ducker::band_hz`]`(k)`.
+pub fn spectral_ducker(slab: &[f32]) -> Option<(&[f32], &[f32])> {
+    (slab.len() == 2 * crate::spectral_ducker::BANDS).then(|| slab.split_at(crate::spectral_ducker::BANDS))
 }
 
 /// Spacer: the input's and the output's correlation, −1…1.
