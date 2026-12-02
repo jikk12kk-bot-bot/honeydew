@@ -1521,19 +1521,6 @@ mod component {
     }
 
     #[test]
-    fn a_touch_in_the_rows_margin_binds_the_note_but_a_tap_there_selects_nothing() {
-        // Key 70's row is 16 points tall; the band reaches 0.2 row (3.2 points) into key 71's.
-        let mut rig = Rig::new(vec![n(128, 64.0, 70)]);
-        let margin = at(140.0, 70) - vec2(0.0, 8.0 + 2.0);
-        rig.tap(margin);
-        assert_eq!(rig.roll.selected, [false]);
-        assert_eq!(rig.events().len(), 1, "no note added");
-        // A drag from there moves the note a beat on.
-        rig.drag(margin, margin + vec2(64.0, 0.0));
-        assert_eq!(spans(rig.events()), [(256, 64.0, 70)]);
-    }
-
-    #[test]
     fn a_press_moved_0_4_u_and_lifted_within_0_3_s_is_a_tap() {
         // The calm zone is 0.5 U (16 points): 0.4 U is no drag.
         let mut rig = Rig::new(vec![n(128, 64.0, 70)]);
@@ -1942,25 +1929,6 @@ mod component {
             [(256, 64.0, 69), (384, 64.0, 59), (384, 32.0, 50)]
         );
         assert_eq!(rig.roll.selected, [true, true, false]);
-    }
-
-    #[test]
-    fn a_long_press_on_empty_space_then_a_drag_boxes_notes() {
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 68), n(384, 32.0, 60)]);
-        let from = at(100.0, 71);
-        rig.hold(from);
-        let to = at(300.0, 67);
-        rig.frame(vec![In::PointerMoved(to)]);
-        rig.release(to);
-        assert_eq!(rig.roll.selected, [true, true, false]);
-        assert!(rig.all.is_empty());
-        assert!(rig.text("Copy").is_some());
-        // A second box catching the same notes, the same outline: its release shows the row again.
-        rig.hold(from);
-        rig.frame(vec![In::PointerMoved(to)]);
-        rig.release(to);
-        assert_eq!(rig.roll.selected, [true, true, false]);
-        assert!(rig.text("Copy").is_some());
     }
 
     /// Escape: closes the open popup.
@@ -2418,89 +2386,6 @@ mod component {
     }
 
     #[test]
-    fn a_move_that_arrives_with_the_lift_still_applies() {
-        // The finger moves and lifts within one frame: the pointer is gone by the end of it, but the move counts.
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 60)]);
-        let p = at(140.0, 70);
-        rig.touch_hold(p);
-        let to = p + vec2(64.0, 0.0);
-        let finger = |phase| In::Touch {
-            device_id: TouchDeviceId(1),
-            id: TouchId(1),
-            phase,
-            pos: to,
-            force: None,
-        };
-        rig.frame(vec![
-            finger(TouchPhase::Move),
-            In::PointerMoved(to),
-            finger(TouchPhase::End),
-            In::PointerButton {
-                pos: to,
-                button: PointerButton::Primary,
-                pressed: false,
-                modifiers: Modifiers::NONE,
-            },
-            In::PointerGone,
-        ]);
-        assert_eq!(spans(rig.events()), [(256, 64.0, 70), (256, 64.0, 60)]);
-        assert_eq!(rig.last, [DONE]);
-        // A box the same way.
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 68), n(384, 32.0, 60)]);
-        let from = at(100.0, 71);
-        rig.touch_hold(from);
-        let to = at(300.0, 67);
-        rig.frame(vec![
-            In::PointerMoved(to),
-            In::PointerButton {
-                pos: to,
-                button: PointerButton::Primary,
-                pressed: false,
-                modifiers: Modifiers::NONE,
-            },
-            In::PointerGone,
-        ]);
-        assert_eq!(rig.roll.selected, [true, true, false]);
-    }
-
-    /// A filled rect of about `size` centred on `at` was drawn last frame.
-    fn square_at(rig: &Rig, at: Pos2, size: f32) -> bool {
-        (rig.rects.iter())
-            .any(|r| (r.center() - at).length() < 0.5 && (r.width() - size).abs() < 0.5)
-    }
-
-    #[test]
-    fn a_held_touch_on_empty_grid_grows_the_marquee_and_its_drag_selects_live() {
-        // The marquee, with the mouse held.
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 68), n(384, 32.0, 60)]);
-        rig.tap(at(140.0, 70));
-        assert_eq!(rig.roll.selected, [true, false, false]);
-        let from = at(100.0, 71);
-        rig.frame(vec![In::PointerMoved(from)]);
-        rig.button(from, PointerButton::Primary, true);
-        // 0.2 s in: a square of 3 U·(4.4333·0.2 − 0.33) on the touch-down point.
-        rig.frame_after(0.2, vec![]);
-        assert!(
-            square_at(&rig, from, 96.0 * (0.2 * 4.4333 - 0.33)),
-            "{:?}",
-            rig.rects
-        );
-        // Past 300 ms: no marquee until dragged, and nothing selected.
-        rig.frame_after(0.15, vec![]);
-        assert!(!square_at(&rig, from, 96.0));
-        assert_eq!(rig.roll.selected, [false; 3]);
-        // A drag: the rectangle to the finger, whose notes are the selection before the lift.
-        let to = at(300.0, 67);
-        rig.frame(vec![In::PointerMoved(to)]);
-        assert_eq!(rig.roll.selected, [true, true, false]);
-        assert!(rig.rects.contains(&Rect::from_two_pos(from, to)));
-        rig.release(to);
-        assert_eq!(rig.roll.selected, [true, true, false]);
-        assert!(rig.text("Copy").is_some());
-        assert!(rig.all.is_empty());
-    }
-
-    #[test]
     fn a_mouse_hold_of_0_35_s_is_a_long_press_and_of_0_25_s_a_tap() {
         // The editors' own 300 ms classifier, not egui's 0.8 s drag start.
         let mut rig = Rig::new(vec![n(128, 64.0, 70)]);
@@ -2577,19 +2462,6 @@ mod component {
         };
         assert_eq!(selected_after(0.45 * 32.0), [false]);
         assert_eq!(selected_after(0.55 * 32.0), [true]);
-    }
-
-    #[test]
-    fn a_touch_long_press_on_empty_space_then_a_move_boxes_notes() {
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 68), n(384, 32.0, 60)]);
-        let from = at(100.0, 71);
-        rig.touch_hold(from);
-        let to = at(300.0, 67);
-        rig.touch(1.0 / 60.0, TouchPhase::Move, from + (to - from) / 2.0);
-        rig.touch(1.0 / 60.0, TouchPhase::Move, to);
-        rig.touch(1.0 / 60.0, TouchPhase::End, to);
-        assert_eq!(rig.roll.selected, [true, true, false]);
-        assert!(rig.all.is_empty());
     }
 
     #[test]

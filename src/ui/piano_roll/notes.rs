@@ -913,7 +913,7 @@ pub struct Ghost {
     /// Shown faintly in the graph lane (#152).
     pub velocity: u8,
     pub pan: u8,
-    /// Honeydew change (#154): where the note is, which a long press on its ghost opens: its channel, track and clip,
+    /// Honeydew change (#154): where the note is, which the clips menu opens: its channel, track and clip,
     /// and its own content tick in that clip.
     pub channel: usize,
     pub lane: usize,

@@ -57,6 +57,7 @@ pub(super) mod half_time;
 pub(super) mod lemon;
 pub(super) mod modulator;
 pub(super) mod spectral_ceiling;
+pub(super) mod spectral_ducker;
 
 modules! {
     3 => equalizer,

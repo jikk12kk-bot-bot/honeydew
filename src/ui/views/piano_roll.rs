@@ -120,7 +120,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             }
         }
     }
-    // #154 (a Honeydew change): a ghost note's long press opens its clip, in its channel's roll, at this roll's view;
+    // #154 (a Honeydew change): a clips-menu pick opens its clip, in its channel's roll, at this roll's view;
     // the clip becomes the current one, which the bottom editor follows.
     let (key, view) = ghost?;
     (state.rolls.entry(key.channel))

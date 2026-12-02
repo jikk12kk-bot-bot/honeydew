@@ -263,6 +263,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             M(7),
             M(34),
             M(honeydew_audio::spectral_ceiling::SPECTRAL_CEILING),
+            M(honeydew_audio::spectral_ducker::SPECTRAL_DUCKER),
             M(44),
             M(15),
             M(30),

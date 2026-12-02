@@ -10,7 +10,10 @@
 //! instrument range, lit by selection and sound, the shared adaptive beat marks, root lines, and black α 0.15 past the
 //! loop end ([`paint_grid`], [`paint_notes`]). With Settings `Show key names` on, a note wide enough names its key on
 //! it, `C5` or `F#4` (#154: the octave as the key column's C labels). The channel's name sits at the
-//! grid's top-left, under the ruler (#154, Honeydew's own: [`paint_name`]).
+//! grid's top-left, under the ruler (#154, Honeydew's own: [`paint_name`]). A tap on it opens the clips menu: one row
+//! per clip whose ghost notes show (its channel's name, with the bar it starts on where that channel has more than one
+//! there); a pick opens that clip in its channel's roll at this roll's zoom, scrolled so that its notes lie where
+//! their ghosts did ([`PianoRollAction::GhostClip`]).
 //!
 //! Gestures on the grid, each decided from its touch-down by the shared law ([`gesture::is_long`],
 //! [`gesture::left_calm`]): within the 0.5 U calm zone a release after ≤ 0.3 s is a tap and after > 0.3 s a long press,
@@ -41,10 +44,8 @@
 //!   While held still, copied notes offer the `Paste` insert menu over the finger's row at the snapped beat, with the
 //!   insert cursor across the keys the paste takes ([`insert::paste`]). A later tap pastes there; dragging or another
 //!   press hides it.
-//!   A Honeydew change (#154): a long press released still on a ghost note (the last drawn under the touch-down) opens
-//!   that note's clip instead, in its channel's roll at this roll's zoom, scrolled so that the note lies where its
-//!   ghost did ([`PianoRollAction::GhostClip`]): no marquee catch, no `Paste`. A pinch makes the touch no long press,
-//!   so it never switches; a tap on a ghost adds a note as anywhere.
+//!   A tap on a ghost adds a note as anywhere; a long press on one is a marquee as anywhere. The clips the ghosts come
+//!   from open from the channel's name instead (below).
 //!   Out of the calm zone on either axis (each its own 0.5 U) the touch is the scroller's ([`scroller`]): it scrolls,
 //!   never a tap or a marquee. Two fingers zoom; the wheel zooms or scrolls by zone (`Self::scroll`).
 //! - The right button ([`gesture::Erase`]): a press on a note (its drawn box)
@@ -238,9 +239,9 @@ pub enum PianoRollAction {
     Audition,
     /// The snap menu's `Ghosts` pick (#152): Settings `Enable ghost notes` becomes this.
     GhostNotes(bool),
-    /// A long press on a ghost note (#154, a Honeydew change): the editor goes to that note's clip, `clip` of track
+    /// A pick in the channel name's clips menu (#154, a Honeydew change): the editor goes to that clip, `clip` of track
     /// `lane` of `channel`, at this roll's view ([`PianoRoll::open_at`]): its zoom (a beat's width and a row's height,
-    /// in U) and its scroll, moved so that the note lies where its ghost did.
+    /// in U) and its scroll, moved so that its notes lie where their ghosts did.
     GhostClip {
         channel: usize,
         lane: usize,
@@ -370,7 +371,7 @@ pub struct PianoRoll {
     /// The `Generate` panel as it was last left: GENERATE opens it so again (its rows, its seed), not afresh. An app
     /// setting (`pianoRollGenerate`), kept over restarts (`views::piano_roll`); `Reset` brings the defaults back.
     pub(crate) generate_memory: Option<generate::Panel>,
-    /// The ghost notes the last frame drew, for a long press on one (#154, a Honeydew change).
+    /// The ghost notes the last frame drew, for the clips menu (#154, a Honeydew change).
     drawn_ghosts: Vec<Ghost>,
 }
 
@@ -441,6 +442,8 @@ enum Menu {
     },
     /// The Humanize panel ([`humanize`]).
     Humanize(humanize::Panel),
+    /// The clips menu of the ghost notes' clips, from a tap on the channel's name, centred there.
+    Clips(Pos2),
     /// The Generate panel ([`generate`], PR #87): chords and a melody for the clip.
     Generate(generate::Panel),
 }
@@ -729,6 +732,18 @@ impl PianoRoll {
         }
         let response = ui.interact(grid, id.with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, id.with("grid"), grid, crate::ui::focus::Kind::Container);
+        // The channel's name over the grid's corner takes its own touches (drags too, so none reaches the grid under
+        // it): a tap opens the clips menu.
+        let name = song.channels.get(self.channel).map(|c| c.name.clone());
+        let plate = name.and_then(|name| name_plate(ui.painter(), grid, &name, cx));
+        if let Some((plate, _)) = plate
+            && ui
+                .interact(plate, id.with("name"), Sense::click_and_drag())
+                .clicked()
+            && self.menu.is_none()
+        {
+            self.menu = Some(Menu::Clips(plate.center()));
+        }
         self.grid_input(ui, &response, grid, m, song, &mut actions);
         let g = self.geom(grid.min, u);
 
@@ -1322,30 +1337,8 @@ impl PianoRoll {
                 self.paste =
                     (!stale && !multi && !marquee.dragged && !note_clipboard(ui.ctx()).is_empty())
                         .then_some(marquee.from);
-                let ghost = (up && !stale && !marquee.dragged)
-                    .then(|| {
-                        self.drawn_ghosts
-                            .iter()
-                            .rev()
-                            .find(|gh| gh.rect(&g).contains(marquee.from))
-                            .copied()
-                    })
-                    .flatten();
                 if !up {
                     self.gesture = Gesture::Box(marquee);
-                } else if let Some(ghost) = ghost {
-                    // #154 (a Honeydew change): released still on a ghost note, its clip opens, the note where its
-                    // ghost lay.
-                    let shift = ((ghost.at - ghost.pos) / BEAT) as f32 * g.beat_w;
-                    let scroll = self.scroll.unwrap_or_default() + vec2(shift, 0.0);
-                    actions.push(PianoRollAction::GhostClip {
-                        channel: ghost.channel,
-                        lane: ghost.lane,
-                        clip: ghost.clip,
-                        view: (self.beat_u, self.row_u, scroll),
-                    });
-                    self.selected.fill(false);
-                    self.paste = None;
                 } else if let Some(p) = pos.filter(|_| self.selected.contains(&true)) {
                     // Its release shows the floating row over what it caught, whatever showed before.
                     self.row.boxed(p);
@@ -2187,6 +2180,33 @@ impl PianoRoll {
             Some(Menu::Transpose { at, offset, from }) => {
                 self.transpose(ctx, id, (at, offset, from), song, actions, cx);
             }
+            Some(Menu::Clips(at)) => {
+                let sources = ghost_sources(song, &self.drawn_ghosts);
+                let mut items: Vec<PopupItem<GhostSource>> = (sources.into_iter().enumerate())
+                    .map(|(row, (source, label))| PopupItem::new(source, 0, row, label))
+                    .collect();
+                if items.is_empty() {
+                    items.push(PopupItem::header(0, 0, "No ghost notes here"));
+                }
+                let result = popup::show(ctx, id.with("clips_menu"), at, bounds, &items, cx);
+                if let Some(s) = result.selected {
+                    // Its notes where their ghosts lay: the scroll moves by the first ghost's shift.
+                    let shift = (s.shift / BEAT) as f32 * self.beat_u * cx.m.u(1.0);
+                    let scroll = self.scroll.unwrap_or_default() + vec2(shift, 0.0);
+                    actions.push(PianoRollAction::GhostClip {
+                        channel: s.channel,
+                        lane: s.lane,
+                        clip: s.clip,
+                        view: (self.beat_u, self.row_u, scroll),
+                    });
+                    self.selected.fill(false);
+                    self.paste = None;
+                }
+                if result.close || result.selected.is_some() {
+                    self.menu = None;
+                    ctx.request_repaint();
+                }
+            }
             Some(Menu::Guess {
                 more,
                 closest,
@@ -2883,23 +2903,95 @@ fn label_font(g: &Geom, m: &crate::metrics::Metrics) -> Option<egui::FontId> {
 /// channel colour `ink` on a `background` α 0.6 plate, cut to 8 U (or half the grid) with an end ellipsis. A label
 /// only: touches go through to the grid.
 fn paint_name(painter: &egui::Painter, grid: Rect, name: &str, ink: Color32, cx: &UiCtx) {
+    let Some((plate, text)) = name_plate(painter, grid, name, cx) else {
+        return;
+    };
+    let m = cx.m;
+    let pad = vec2(m.u(NAME_PAD[0]), m.u(NAME_PAD[1]));
+    let bg = cx.theme.colors.background.to_color32();
+    painter.rect_filled(plate, 0.0, bg.gamma_multiply(NAME_ALPHA));
+    painter.galley(plate.min + pad, text, ink);
+}
+
+/// The channel's `name` plate at the `grid`'s top-left ([`paint_name`]) and its text, laid out; `None` for no name.
+fn name_plate(
+    painter: &egui::Painter,
+    grid: Rect,
+    name: &str,
+    cx: &UiCtx,
+) -> Option<(Rect, std::sync::Arc<egui::Galley>)> {
     let m = cx.m;
     let font = m.font_id(crate::metrics::FontSize::Pt10);
     let room = m.u(NAME_W).min(grid.width() / 2.0);
     let text = widgets::truncated_text(painter, name, font.clone(), room, 0);
     if text.is_empty() {
-        return;
+        return None;
     }
-    let text = painter.layout_no_wrap(text, font, ink);
+    // The colour is the painter's at drawing time (`galley`'s fallback): a placeholder here.
+    let text = painter.layout_no_wrap(text, font, Color32::PLACEHOLDER);
     let pad = vec2(m.u(NAME_PAD[0]), m.u(NAME_PAD[1]));
     let at = grid.min + vec2(m.u(NAME_INSET[0]), m.u(NAME_INSET[1]));
     let plate = Rect::from_min_size(
         pos2(m.round_px(at.x), m.round_px(at.y)),
         text.size() + 2.0 * pad,
     );
-    let bg = cx.theme.colors.background.to_color32();
-    painter.rect_filled(plate, 0.0, bg.gamma_multiply(NAME_ALPHA));
-    painter.galley(plate.min + pad, text, ink);
+    Some((plate, text))
+}
+
+/// A row of the clips menu: a clip some ghost notes come from, `clip` of track `lane` of `channel`, and the ticks from
+/// its first ghost's place in this roll to that note's own place in its clip ([`notes::Ghost::at`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GhostSource {
+    channel: usize,
+    lane: usize,
+    clip: u32,
+    shift: f64,
+}
+
+/// The clips `ghosts` come from, each once, by channel and then by start (their first ghost's shift), each labelled
+/// with its channel's name, and with the bar it starts on where its channel has more than one here. A drum channel's
+/// are left out.
+fn ghost_sources(song: &Song, ghosts: &[Ghost]) -> Vec<(GhostSource, String)> {
+    let mut sources: Vec<GhostSource> = Vec::new();
+    let drums = |c: usize| song.channels.get(c).is_none_or(|c| c.drum_kit.is_some());
+    for g in ghosts.iter().filter(|g| !drums(g.channel)) {
+        if !sources
+            .iter()
+            .any(|s| (s.channel, s.lane, s.clip) == (g.channel, g.lane, g.clip))
+        {
+            let shift = g.at - g.pos;
+            sources.push(GhostSource {
+                channel: g.channel,
+                lane: g.lane,
+                clip: g.clip,
+                shift,
+            });
+        }
+    }
+    let start = |s: &GhostSource| {
+        let lane = song
+            .channels
+            .get(s.channel)
+            .and_then(|c| c.lanes.get(s.lane));
+        let clip = lane.and_then(|l| l.clips.iter().find(|c| c.id == s.clip));
+        clip.map_or(0, |c| c.start_tick)
+    };
+    sources.sort_by_key(|s| (s.channel, start(s), s.lane, s.clip));
+    let bar_ticks = BEAT * f64::from(song.time_sig.beats_per_bar.max(1));
+    (sources.iter())
+        .map(|s| {
+            let name = song.channels.get(s.channel).map_or("", |c| c.name.as_str());
+            let many = sources.iter().filter(|o| o.channel == s.channel).count() > 1;
+            let label = match many {
+                true => format!(
+                    "{name} · bar {}",
+                    (f64::from(start(s)) / bar_ticks).floor() as u64 + 1
+                ),
+                false => name.to_owned(),
+            };
+            (*s, label)
+        })
+        .collect()
 }
 
 /// A slide note's look over its fill in `r` (#130, #102): `ink` stripes slanting up to the right, and an `ink` ▶ at its
