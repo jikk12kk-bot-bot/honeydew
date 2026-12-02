@@ -91,19 +91,12 @@ pub struct Lane {
     /// editor's swing control. Swing already moved the clip's hits when it was set, so
     /// playback must not apply it again. 0 on other lanes.
     pub swing: f64,
-    /// A drum step lane's random timing in [0, 1] (Honeydew's `HDTr` chunk): each step hit plays early or late by a
-    /// pseudo-random amount, σ = timing × [`Lane::MAX_TIMING_BEATS`], fixed per hit so every pass sounds the same.
-    /// It moves no stored tick. 0 (none) on other lanes.
-    pub timing: f32,
     /// A drum lane's grid (`DESc` @1). `Steps` on other lanes, whose @1 byte is `file.flag`.
     pub grid: DrumGrid,
     pub file: LaneFileState,
 }
 
 impl Lane {
-    /// The σ of a step lane's random timing at [`Lane::timing`] 1, in beats: the piano roll's Humanize Timing most.
-    pub const MAX_TIMING_BEATS: f64 = 0.1;
-
     /// An empty lane without a target or label.
     pub fn new(kind: LaneKind) -> Self {
         Self {
@@ -113,7 +106,6 @@ impl Lane {
             clips: Vec::new(),
             last_clip_id: 0,
             swing: 0.0,
-            timing: 0.0,
             grid: DrumGrid::Steps,
             file: LaneFileState::default(),
         }

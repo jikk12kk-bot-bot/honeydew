@@ -537,10 +537,6 @@ fn write_lane(writer: &mut ChunkWriter, lane: &Lane) -> Result<(), FlmError> {
         writer.vstr32(lane.file.custom_label.as_bytes())?;
         writer.raw(&lane.file.desc_extra)
     })?;
-    // Honeydew's step-lane random timing (`Lane::timing`), none at 0: an `HDTr` of one f32, which other readers skip.
-    if lane.kind == LaneKind::Drums && lane.timing > 0.0 {
-        writer.chunk(*b"HDTr", |writer| writer.f32(lane.timing))?;
-    }
     let mut clips: Vec<&Clip> = lane.clips.iter().collect();
     clips.sort_by_key(|clip| clip.start_tick);
     for clip in clips {

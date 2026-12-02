@@ -15,7 +15,7 @@ use super::EngineError;
 use super::prepare::{Action, ScheduledAction, add_traces, beat_frame, note_effect, note_rack};
 use crate::audio_bridge::playing_clips;
 use crate::sample_cache::SampleCache;
-use crate::song::{DrumGrid, DrumKit, Event, Lane, LaneKind, PPQ, Song};
+use crate::song::{DrumGrid, DrumKit, Event, LaneKind, PPQ, Song};
 
 /// A channel's pads as the engine plays them.
 pub(super) struct Kit {
@@ -270,8 +270,7 @@ pub(super) fn build(
 
 /// The hits of `channel`'s drum lanes as actions for its kit: velocity a/255, pan b/255, pitch from the value, at the
 /// hit's tick plus its slot's beat offset (clamped at 0, truncated to a tick); its Repeat hits; on a notes lane, the
-/// note-off its length ends at (a step lane's hit holds for its step instead, `hold`, and plays at its lane's random
-/// timing, [`Lane::timing`]); on a step lane, each pad's cover from its first hit in the clip to the clip's end, for
+/// note-off its length ends at (a step lane's hit holds for its step instead, `hold`); on a step lane, each pad's cover from its first hit in the clip to the clip's end, for
 /// A re-sync. Playback adds no swing: it already moved the stored ticks; only Repeat spacing reads it. Anything past
 /// `end_beat` (a hostile beat offset) is dropped. With note effects in the rack the hits pass them first
 /// ([`through`]), each note effect that ran leaving its trace in `traces`; without, the actions are as they always were.
@@ -332,23 +331,6 @@ fn hold_frames(hold: f64, sample_rate: f32, tempo_bpm: f32) -> u32 {
     }
 }
 
-/// A step hit's random timing at σ 1: a pseudo-random, roughly normal value (σ 1, within ±2) fixed by the clip,
-/// the hit's song tick and its pad, so every pass and every re-sync plays it at the same time.
-fn humanize(clip: u32, tick: u64, pad: usize) -> f64 {
-    let mut x = (u64::from(clip) << 40) ^ (tick << 8) ^ pad as u64;
-    // Four splitmix64 draws, summed (Irwin–Hall): mean 2, variance 1/3 → centred and scaled to σ 1.
-    let mut sum = 0.0;
-    for _ in 0..4 {
-        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = x;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        sum += (z >> 11) as f64 / (1u64 << 53) as f64;
-    }
-    ((sum - 2.0) * 3f64.sqrt()).clamp(-2.0, 2.0)
-}
-
 /// [`hits`] by beat, in the order they were made, before `end_beat` drops what is past it.
 pub(super) fn played(
     song: &Song,
@@ -380,11 +362,6 @@ pub(super) fn played(
     for lane in lanes.filter(|lane| lane.kind == LaneKind::Drums) {
         let notes_lane = lane.grid == DrumGrid::Notes;
         let swing = if notes_lane { 0.0 } else { lane.swing };
-        // A step lane's random timing, σ in beats.
-        let sigma = match notes_lane {
-            true => 0.0,
-            false => f64::from(lane.timing.clamp(0.0, 1.0)) * Lane::MAX_TIMING_BEATS,
-        };
         for clip in playing_clips(lane) {
             let clip_start = f64::from(clip.start_tick) / ppq;
             let clip_end = (f64::from(clip.start_tick) + clip.visible_ticks()) / ppq;
@@ -419,14 +396,9 @@ pub(super) fn played(
                 // A step hit lasts its (swung) step, a Repeat hit to the next one, then its pad's Release.
                 let step = sixteenth * 4.0 / f64::from(song.time_sig.steps_per_beat());
                 let gap = if r > 0.0 { sixteenth / (r + 1.0) } else { step };
-                // Random timing moves the hit and its Repeats together, by at most half a step.
-                let shift = match sigma > 0.0 {
-                    true => (humanize(clip.id, tick, pad) * sigma).clamp(-step / 2.0, step / 2.0),
-                    false => 0.0,
-                };
-                let start = (hit_tick / ppq + shift).max(clip_start);
+                let start = (hit_tick / ppq).max(clip_start);
                 let repeats: Vec<f64> = (1..=r as u32)
-                    .map(|k| (pos + shift + sixteenth * f64::from(k) / (r + 1.0)).max(clip_start))
+                    .map(|k| (pos + sixteenth * f64::from(k) / (r + 1.0)).max(clip_start))
                     .collect();
                 let hold = |beat: f64| match notes_lane || velocity == 0 {
                     true => 0.0,
