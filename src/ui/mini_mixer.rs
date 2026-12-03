@@ -298,7 +298,15 @@ pub fn show(
         }
         // A row too short for the name over its controls shows none: the clip in the playlist names the track.
         if name_fits(rect, font.size, m) && label.width() > font.size {
-            widgets::truncated(&painter, label, Align2::RIGHT_TOP, name, font, ink, NAME_TAIL);
+            widgets::truncated(
+                &painter,
+                label,
+                Align2::RIGHT_TOP,
+                name,
+                font,
+                ink,
+                NAME_TAIL,
+            );
         }
         if kind == RowKind::Sub {
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
@@ -335,7 +343,8 @@ pub fn show(
 /// The value a sub-track row's slider shows (an automation lane of a module param), as [`sub_slider`] draws it.
 fn sub_value_text(ch: &Channel, lane: usize) -> Option<String> {
     let lane = ch.lanes.get(lane)?;
-    let target = (lane.target).filter(|t| lane.kind == LaneKind::Automation && t.instance_id != 0)?;
+    let target =
+        (lane.target).filter(|t| lane.kind == LaneKind::Automation && t.instance_id != 0)?;
     let spec = crate::app::auto_record::spec(ch, target)?;
     Some(spec.display_text(ch.param(target)?))
 }

@@ -1075,8 +1075,11 @@ fn key_pads_menu(
     // Over the list and the list's blocker, so a tap on the list's place is outside the dropdown (back to the list).
     popup::raise(ctx, id);
     let again = ctx.input(|i| {
-        i.pointer.button_double_clicked(eframe::egui::PointerButton::Primary)
-            && i.pointer.interact_pos().is_some_and(|p| p.distance(tapped) < cx.m.u(1.0))
+        i.pointer
+            .button_double_clicked(eframe::egui::PointerButton::Primary)
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| p.distance(tapped) < cx.m.u(1.0))
     });
     let picked = match r.selected {
         Some(KeyRow::Pad(s, pad)) => Some((Some(s), Some(pad))),
@@ -2574,7 +2577,12 @@ impl RackPanel {
             items.push(PopupItem {
                 current: current == KeyRow::Channel(source)
                     || matches!(current, KeyRow::Pad(s, _) if s == source),
-                ..PopupItem::new(KeyRow::Channel(source), 0, row + 1, key_row_label(name, pads))
+                ..PopupItem::new(
+                    KeyRow::Channel(source),
+                    0,
+                    row + 1,
+                    key_row_label(name, pads),
+                )
             });
         }
         popup::picks(&mut items);
