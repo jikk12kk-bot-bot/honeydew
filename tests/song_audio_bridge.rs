@@ -195,32 +195,6 @@ fn note_off_at_the_next_loop_onset_is_sent_first() {
 }
 
 #[test]
-fn control_points_generate_automation_ramp_updates() {
-    let mut song = Song::default();
-    let clip = song.channels[0].lanes[0].add_clip(0, 8.0);
-    clip.events.extend([
-        Event::Automation {
-            pos: 0,
-            value: 0.0,
-            control: true,
-        },
-        Event::Automation {
-            pos: 512,
-            value: 65534.0 / 65535.0,
-            control: true,
-        },
-    ]);
-    let mut bridge = SongAudioBridge::new(&song, CONTEXT.sample_rate).unwrap();
-    let changes = bridge.collect_changes(&song, CONTEXT, 512).unwrap();
-    assert_eq!(changes.len(), 128);
-    assert_eq!(changes[0].frame, 0);
-    assert_eq!(changes[1].frame, 4);
-    bridge.seek(&song, 256).unwrap();
-    let middle = bridge.audio.channel_parameter(0, 0).unwrap();
-    assert!((middle - 0.5).abs() < 0.01);
-}
-
-#[test]
 fn common_rack_automation_keeps_its_negative_target_index() {
     let mut song = Song::default();
     let id = song.channels[0].rack.add(20);

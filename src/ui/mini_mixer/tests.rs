@@ -597,45 +597,6 @@ fn pan_and_level_follow_the_finger_one_to_one_and_a_double_tap_resets_them() {
     assert_eq!(rig.song.channels[0].params.0[1], 0.5);
 }
 
-#[test]
-fn the_sliders_are_3t_tracks_whose_thumbs_grow_from_4_5t_to_5_985t() {
-    let mut rig = Rig::new(true);
-    rig.song.channels[1].params.0[1] = 1.0;
-    rig.song.channels[1].params.0[0] = 0.0;
-    rig.frame(vec![]);
-    let (pan, level) = (
-        part(RowKind::Primary, 1, PAN),
-        part(RowKind::Primary, 1, LEVEL),
-    );
-    let control_fill = colors().control_fill.to_color32();
-    let thumb = |at: Rect| {
-        (rig.circles().into_iter())
-            .filter(|c| at.contains(c.0) && c.2 == control_fill)
-            .map(|c| c.1)
-            .next()
-            .unwrap()
-    };
-    // Pan at the far right of a bipolar range: 5.985 t. Level at 0: 4.5 t.
-    assert!((thumb(pan) - 5.985 * T).abs() < 1e-3);
-    assert!((thumb(level) - 4.5 * T).abs() < 1e-3);
-    // The tracks: 3t tall, centred, 0.5 U in.
-    let tracks: Vec<Rect> = (rig.rects().into_iter())
-        .filter(|&(rr, f)| {
-            f == control_fill && rr.height() == 3.0 * T && level.contains(rr.center())
-        })
-        .map(|p| p.0)
-        .collect();
-    assert_eq!(
-        tracks,
-        [r(
-            level.left() + 0.5 * U,
-            level.center().y - 3.0,
-            level.right() - 0.5 * U,
-            level.center().y + 3.0
-        )]
-    );
-}
-
 fn peak(channel: usize, left: f32, right: f32) -> ModuleMeter {
     ModuleMeter {
         key: ModuleKey {

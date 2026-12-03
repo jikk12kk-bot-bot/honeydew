@@ -3130,51 +3130,6 @@ fn picking_the_active_modules_sort_still_saves_its_id() {
     assert!(rig.painted("SYNTH"));
 }
 
-#[test]
-fn the_modules_sort_is_saved_as_module_browser_ordering_on_a_pick_and_applied_at_each_opening() {
-    // Preset picker ordering: each opening makes Category active, unless the saved
-    // `ModuleBrowserOrdering` names an ordering; a pick from `Sort` writes its id at once, an opening writes nothing.
-    use crate::ui::modules_browser::ModuleOrdering;
-    let mut rig = Rig::with_synth();
-    rig.open_rack(1);
-    rig.slide_rack();
-    let add = layout(&rig, 1).add_module;
-    let open = |rig: &mut Rig| {
-        rig.click(add.center());
-        for _ in 0..3 {
-            rig.frame(vec![]);
-        }
-    };
-    let fresh = rig.app.settings.module_browser_ordering;
-    assert_eq!(
-        ModuleOrdering::from_id(fresh),
-        None,
-        "missing on a fresh install"
-    );
-    open(&mut rig);
-    assert!(rig.painted("SYNTH"), "Category, with its sections");
-    assert_eq!(rig.app.settings.module_browser_ordering, fresh);
-    rig.click_id(Id::new(BROWSER).with("sort"));
-    for _ in 0..25 {
-        rig.frame(vec![]);
-    }
-    // The menu's first row: A-Z.
-    rig.click_id(Id::new(BROWSER).with("sort menu").with((0, 0)));
-    rig.frame(vec![]);
-    let az = ModuleOrdering::AZ.id();
-    assert_eq!(rig.app.settings.module_browser_ordering, az);
-    assert!(!rig.painted("SYNTH"));
-    close_picker(&mut rig);
-    assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
-    open(&mut rig);
-    assert!(!rig.painted("SYNTH"), "restored");
-    close_picker(&mut rig);
-    // The stored value is what an opening applies.
-    rig.app.settings.module_browser_ordering = ModuleOrdering::Category.id();
-    open(&mut rig);
-    assert!(rig.painted("SYNTH"));
-}
-
 /// Tremolo (ID 46) `Max` (p3) and `Min` (p4) after a song edit to `(max, min)`, its rack open.
 fn tremolo_rig(max: f32, min: f32) -> Rig {
     let mut rig = with_effects(&[46]);

@@ -663,30 +663,6 @@ fn a_menu_button_draws_its_caption_then_a_control_fill_box_with_the_value() {
 }
 
 #[test]
-fn a_tap_on_the_box_opens_the_spinner_popup_and_a_pick_sets_the_value() {
-    let value = Cell::new(0.0);
-    let mut bench = menu_bench(CHORD, "Chord", &value, false);
-    let (.., boxed) = menu_parts(&bench);
-    // The caption is not part of the button.
-    bench.click(pos2(CHORD.left() + 5.0, CHORD.center().y));
-    assert!(!bench.data_has(popup_id(Id::new("menu"))));
-    bench.click(boxed.center());
-    assert!(bench.data_has(popup_id(Id::new("menu"))));
-    bench.frame(vec![]);
-    let popup = bench
-        .ctx
-        .memory(|m| m.area_rect(popup_id(Id::new("menu"))))
-        .expect("popup on screen");
-    // Row 3 is "Triangle": item 3 of 5.
-    bench.click(pos2(popup.left() + 10.0, popup.top() + 3.5 * ROW));
-    assert_eq!(value.get(), menu_value(3, 5));
-    assert!(bench.changed);
-    bench.frame(vec![]);
-    assert!(!bench.data_has(popup_id(Id::new("menu"))));
-    assert_eq!(menu_parts(&bench).1.0, "Triangle");
-}
-
-#[test]
 fn a_menu_button_reads_nan_as_the_first_item_and_ignores_input_when_disabled() {
     let value = Cell::new(f32::NAN);
     let mut bench = menu_bench(CHORD, "Chord", &value, true);

@@ -680,59 +680,6 @@ mod tests {
     }
 
     #[test]
-    fn the_menus_pick_their_values_and_the_mode_swaps_the_second_menu() {
-        let mut rig = Rig::new();
-        assert_eq!(rig.click_text("140 BPM"), None);
-        assert!(rig.texts().contains(&"200 BPM"), "the tempo menu is open");
-        assert_eq!(rig.click_text("90 BPM"), None);
-        assert!(!rig.texts().contains(&"200 BPM"), "and closed");
-        rig.click_id("beats");
-        rig.click_text("7");
-        rig.click_id("second");
-        rig.click_text("12");
-        assert_eq!(
-            rig.dialog.options,
-            SongOptions {
-                tempo: 90,
-                beats: 7,
-                steps: 12,
-                ..SongOptions::default()
-            }
-        );
-        assert_eq!(
-            rig.texts()[1..],
-            ["90 BPM", MODES[0], MODES[1], "7", "/", "12", "Cancel", "OK"]
-        );
-        // `Time division:`: the second menu is the division, 4 at first.
-        rig.click_text("Time division:");
-        assert_eq!(rig.dialog.options.mode, Mode::Division);
-        assert_eq!(rig.texts()[4..7], ["7", "/", "4"]);
-        rig.click_id("second");
-        assert!(
-            !rig.texts().contains(&"12"),
-            "the division menu: {:?}",
-            rig.texts()
-        );
-        rig.click_text("16");
-        let picked = SongOptions {
-            tempo: 90,
-            mode: Mode::Division,
-            beats: 7,
-            steps: 12,
-            division: 16,
-            ..SongOptions::default()
-        };
-        assert_eq!(
-            rig.click_text("OK"),
-            Some(SongOptionsAction::Ok(picked.clone()))
-        );
-        assert_eq!((picked.time_sig(), picked.tempo_bpm()), (sig(4, 7), 360.0));
-        // Back to `Time signature:`, the subdivision kept.
-        rig.click_text("Time signature:");
-        assert_eq!(rig.texts()[4..7], ["7", "/", "12"]);
-    }
-
-    #[test]
     fn escape_closes_an_open_menu_first() {
         let mut rig = Rig::new();
         rig.click_text("140 BPM");

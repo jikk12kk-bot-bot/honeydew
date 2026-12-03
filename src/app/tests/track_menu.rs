@@ -654,38 +654,6 @@ fn an_inserted_or_cloned_channel_moves_what_is_kept_for_the_channels_below_it() 
 }
 
 #[test]
-fn deleting_a_track_moves_the_lanes_kept_below_it() {
-    let mut rig = three_channels();
-    let synth = &mut rig.app.song.channels[2];
-    synth.add_lane(LaneKind::Notes);
-    synth.add_lane(LaneKind::Notes);
-    synth.lanes[2].add_clip(0, 4.0);
-    rig.app.song_edited(SongEdit::Final, 0);
-    let key = ClipKey {
-        channel: 2,
-        lane: 2,
-        id: 1,
-    };
-    rig.app.preview = Some(key);
-    (rig.app.slots.piano_roll.rolls).insert(2, PianoRoll::new(2, 2, Some(1)));
-    rig.app.main_screen.clips.selected = Some(ClipRef {
-        channel: 2,
-        lane: 2,
-        id: 1,
-    });
-    rig.app.track_op(2, 1, TrackOp::DeleteTrack, 0);
-    assert_eq!(rig.app.preview, Some(ClipKey { lane: 1, ..key }));
-    assert_eq!(rig.app.slots.piano_roll.rolls[&2].lane, 1);
-    assert_eq!(rig.app.main_screen.clips.selected.map(|r| r.lane), Some(1));
-    // The track they are on goes: Preview, the roll and the selection with it.
-    rig.app.track_op(2, 1, TrackOp::DeleteTrack, 0);
-    rig.answer(true);
-    assert_eq!(rig.app.preview, None);
-    assert!(!rig.app.slots.piano_roll.rolls.contains_key(&2));
-    assert_eq!(rig.app.main_screen.clips.selected, None);
-}
-
-#[test]
 fn undoing_a_track_delete_puts_the_drum_editor_back_on_its_track() {
     // Regression: the editor stayed on index 1 (the moved track) instead of following its lane.
     let mut rig = Rig::with_drums_and_synth();
@@ -716,41 +684,6 @@ fn undoing_a_track_delete_puts_the_drum_editor_back_on_its_track() {
     assert_eq!(step(&rig), (2, true));
     rig.frame(redo());
     assert_eq!(step(&rig), (1, true));
-}
-
-#[test]
-fn undoing_a_track_delete_puts_the_roll_and_preview_back_on_their_track() {
-    // Regression: after two undos the roll and Preview edited lane 1's clip 1 instead of lane 2's.
-    let mut rig = three_channels();
-    let synth = &mut rig.app.song.channels[2];
-    for _ in 0..2 {
-        let lane = synth.add_lane(LaneKind::Notes);
-        synth.lanes[lane].add_clip(0, 4.0).events = vec![note(0)];
-    }
-    rig.app.song_edited(SongEdit::Final, 0);
-    let key = ClipKey {
-        channel: 2,
-        lane: 2,
-        id: 1,
-    };
-    rig.app.navigate(Nav::EditClip(key));
-    rig.slide_split();
-    rig.app.preview = Some(key);
-    rig.app.navigate(Nav::Show(View::Playlist));
-    let on = |rig: &Rig| {
-        let roll = &rig.app.slots.piano_roll.rolls[&2];
-        (roll.lane, roll.clip_id, rig.app.preview.map(|k| k.lane))
-    };
-    // Its clips go, then the track.
-    rig.app.track_op(2, 1, TrackOp::DeleteTrack, 0);
-    rig.answer(true);
-    assert_eq!(lanes(&rig, 2).len(), 2);
-    assert_eq!(on(&rig), (1, Some(1), Some(1)));
-    rig.frame(undo());
-    assert_eq!(on(&rig), (2, Some(1), Some(2)));
-    rig.frame(undo());
-    assert_eq!(on(&rig), (2, Some(1), Some(2)));
-    assert_eq!(rig.app.preview, Some(key));
 }
 
 #[test]

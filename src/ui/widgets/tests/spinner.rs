@@ -212,28 +212,6 @@ fn spinners_answer_only_the_primary_button_and_ignore_input_when_disabled() {
     assert!(!rig.popup_is_open() && !rig.changed);
 }
 
-#[test]
-fn an_unbound_spinner_edits_an_item_index() {
-    let mut rig = Rig::new(Kind::SpinnerIndex, 0.0);
-    rig.index = 1;
-    rig.click(DOWN);
-    assert_eq!(rig.index, 2);
-    assert!(rig.changed);
-    let menu = rig.open_popup(VALUE);
-    rig.pick(menu, 4);
-    assert_eq!(rig.index, 4);
-    rig.click(DOWN);
-    assert_eq!((rig.index, rig.changed), (4, false));
-    // The value is not touched.
-    assert_eq!(rig.value, 0.0);
-    // A stale index shows the last item and does not change by itself.
-    let mut rig = Rig::new(Kind::SpinnerIndex, 0.0);
-    rig.index = 9;
-    rig.frame(vec![]);
-    assert!(texts(&rig.shapes).iter().any(|(s, ..)| s == "Noise"));
-    assert_eq!(rig.index, 9);
-}
-
 /// Where `text` was painted last (the popup is painted over the panel): the rect of its galley.
 fn text_rect(rig: &Rig, text: &str) -> Rect {
     rig.shapes

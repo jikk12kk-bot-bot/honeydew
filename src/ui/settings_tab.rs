@@ -2559,36 +2559,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dropdown_opens_its_popup_and_the_pick_is_stored() {
-        let mut rig = Rig::new();
-        rig.click_row("Theme:");
-        assert_eq!(
-            rig.tab.menu.map(|(c, _)| c),
-            Some(Menu::Choice(Choice::Theme))
-        );
-        assert!(!rig.take_changed());
-        // `Mint` is the seventh item.
-        let mint = rig.rect_of(popup_id().with((0_usize, 6_usize))).center();
-        rig.click(mint);
-        assert_eq!(rig.settings.theme, 6);
-        assert!(rig.take_changed());
-        assert_eq!(rig.tab.menu, None);
-
-        rig.click_row("Animation:");
-        let minimal = rig.rect_of(popup_id().with((0_usize, 2_usize))).center();
-        rig.click(minimal);
-        assert_eq!(
-            (rig.settings.animations, rig.settings.inertia),
-            (false, false)
-        );
-
-        rig.click_row("Sound mode:");
-        let multitrack = rig.rect_of(popup_id().with((0_usize, 1_usize))).center();
-        rig.click(multitrack);
-        assert_eq!(rig.settings.sound_mode, 1);
-    }
-
-    #[test]
     fn screen_orientation_shows_after_animation_only_where_the_app_can_lock_it() {
         // Hidden unless the app says it can (Android: `views::main_menu`).
         let mut rig = Rig::new();

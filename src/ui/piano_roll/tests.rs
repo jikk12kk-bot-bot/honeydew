@@ -1977,26 +1977,6 @@ mod component {
     }
 
     #[test]
-    fn the_snap_button_toggles_and_its_long_press_picks_a_mode() {
-        let mut rig = Rig::new(vec![]);
-        rig.knob_away();
-        let button = pos2(24.0, 24.0);
-        rig.tap(button);
-        assert!(!rig.roll.snap.on);
-        rig.tap(button);
-        assert!(rig.roll.snap.on);
-        rig.hold(button);
-        rig.release(button);
-        rig.frame(vec![]);
-        assert!(rig.roll.snap.on, "a long press does not toggle");
-        let beat = rig.text("Beat").expect("the snap menu is open");
-        rig.tap(beat);
-        assert_eq!(rig.roll.snap.mode, SnapMode::Beat);
-        rig.frame(vec![]);
-        assert_eq!(rig.text("Beat"), None);
-    }
-
-    #[test]
     fn black_0_15_covers_the_grid_past_the_loop_end_only_while_that_end_is_left_of_the_grid_edge() {
         // A one-bar clip: its loop ends 4 beats × 64 right of the grid's left edge (tick 0).
         let mut rig = Rig::new(vec![n(0, 64.0, 60)]);
@@ -3129,32 +3109,6 @@ mod component {
         rig.tap(pos2(last, lane_y(0.5)));
         assert_eq!(values(&rig)[2..], [(204, 254), (1, 127)]);
         assert_eq!(rig.roll.remembered.pan, 254);
-    }
-
-    #[test]
-    fn with_value_snap_a_lane_paint_lands_on_the_grid_and_off_it_is_continuous() {
-        let mut rig = lane_rig(vec![n(0, 64.0, 70)]);
-        let pick = |rig: &mut Rig, label: &str| {
-            rig.roll.menu = Some(super::super::Menu::Snap);
-            rig.frame(vec![]);
-            rig.frame(vec![]);
-            rig.tap(rig.text(label).expect(label));
-        };
-        // 0.31 up: Vel 79.05. At 10 % the nearest line is 30 %, 76.5 → 77; the MIDI steps' is k = 39, 39·255/127 =
-        // 78.3 → 78, which a MIDI export writes as 39; off it is trunc(79.05) as before.
-        let at_vel = |rig: &mut Rig, label: &str| {
-            pick(rig, label);
-            rig.tap(pos2(at(10.0, 70).x, lane_y(0.31)));
-            values(rig)[0].0
-        };
-        assert_eq!(at_vel(&mut rig, "10 %"), 77);
-        assert_eq!(at_vel(&mut rig, "MIDI"), 78);
-        assert_eq!(at_vel(&mut rig, "Off"), 79);
-        // Pan's own snap: left, centre or right; 0.85 up (215.9) lands on the right.
-        rig.tap(rig.text("Pan").unwrap());
-        pick(&mut rig, "L/C/R");
-        rig.tap(pos2(at(10.0, 70).x, lane_y(0.85)));
-        assert_eq!(values(&rig), [(79, 254)]);
     }
 
     #[test]

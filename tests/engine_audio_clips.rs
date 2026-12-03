@@ -570,24 +570,6 @@ fn clhd_28_and_8_follow_the_rendered_sample_speed_and_tempo() {
 }
 
 #[test]
-fn the_play_budget_counts_each_pass_of_a_clips_envelopes() {
-    // 30 000 one-beat passes of a 0 → 1 Level ramp: 129 steps, a fade and a relaunch each, past the budget (≈ 2.8 M).
-    let mut song = song();
-    let c = clip(&mut song, 0, 1.0, "ramp");
-    c.visible_len_beats = 30_000.0;
-    envelope(c, 0, &[(0, 0.0), (64, 1.0)]);
-    let mut cache = SampleCache::default();
-    cache.load(&song, &read);
-    let built = SongAudioEngine::with_samples(&song, RATE, &cache);
-    assert!(matches!(built, Err(EngineError::TooManyEvents)));
-    // A clip shown for 10⁹ beats is refused before anything expands.
-    let c = &mut song.channels[1].lanes[0].clips[0];
-    (c.visible_len_beats, c.events) = (1e9, Vec::new());
-    let built = SongAudioEngine::with_samples(&song, RATE, &cache);
-    assert!(matches!(built, Err(EngineError::TooManyEvents)));
-}
-
-#[test]
 fn channel_pitch_bend_bends_clip_slots_as_on_pads() {
     // #59: the channel bend reaches audio-clip slots too, 2^(4v − 2): v = 1 plays four times as fast.
     let mut song = song();

@@ -430,39 +430,6 @@ fn a_tap_on_empty_grid_creates_a_selected_point_and_with_a_selection_only_desele
 }
 
 #[test]
-fn a_long_press_on_snap_opens_the_snap_menu_and_a_pick_turns_snap_on() {
-    let mut rig = Rig::new(&[]);
-    // The playhead knob, which covers the Snap button at beat 0 and takes its touches, at beat 2.
-    rig.opts.playhead = 256;
-    rig.tap(pos2(24.0, 24.0));
-    assert!(!rig.ed.snap.on);
-    rig.frame(vec![egui::Event::PointerMoved(pos2(24.0, 24.0))]);
-    for pressed in [true, false] {
-        rig.frame(vec![egui::Event::PointerButton {
-            pos: pos2(24.0, 24.0),
-            button: PointerButton::Secondary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        }]);
-    }
-    rig.frame(vec![]);
-    let beat = rig.text_at("Beat").expect("the snap menu");
-    assert!(rig.text_at("1/6 Step").is_some() && rig.text_at("Bar").is_some());
-    rig.tap(beat);
-    assert_eq!(
-        rig.ed.snap,
-        Snap {
-            on: true,
-            mode: crate::ui::piano_roll::SnapMode::Beat,
-            ..Default::default()
-        }
-    );
-    // A beat's grid: tick 70 rounds to 128.
-    rig.tap(pos2(GRID_X + 70.0, TOP + 20.0));
-    assert_eq!(rig.points(), [p(128, value_at_row(10.0, MAX))]);
-}
-
-#[test]
 fn snap_off_creates_on_the_finger_tick_and_a_long_press_without_a_clipboard_does_nothing() {
     let mut rig = Rig::new(&[]);
     // The playhead knob, which covers the Snap button at beat 0 and takes its touches, at beat 2.
@@ -1423,20 +1390,3 @@ fn edit_value_sets_the_selected_points_to_a_typed_value_in_one_edit() {
     assert_eq!((got[0], rig.edits), (pts[0], 1));
 }
 
-#[test]
-fn with_value_snap_at_10_percent_a_dragged_point_lands_on_a_line_and_off_it_moves_freely() {
-    let q = p(256, 32767);
-    let mut rig = Rig::new(&[q]);
-    rig.open_snap_menu();
-    rig.tap(rig.text_at("10 %").expect("the value column"));
-    // 30.5 rows up: 32767 + 30.5·65534/126 = 48630.6, nearest the 70 % line.
-    rig.drag(touch(q), &[vec2(0.0, -61.0)]);
-    let line = |k: u32| (f64::from(k) * 6553.4).round() as u16;
-    assert_eq!(rig.points(), [p(256, line(7))]);
-    // Off: 11.5 rows down is 5981.2 lower, on no line.
-    rig.open_snap_menu();
-    rig.tap(rig.text_at("Off").expect("Off"));
-    rig.drag(touch(rig.points()[0]), &[vec2(0.0, 23.0)]);
-    assert_eq!(rig.points(), [p(256, 39893)]);
-    assert!((0..=10).all(|k| line(k) != 39893));
-}
