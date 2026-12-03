@@ -202,6 +202,26 @@ pub(crate) fn show_on_box<T: Copy>(
     )
 }
 
+/// The selectable item of a popup of `items` centred on `center` inside `bounds` under `pos`, if any: for a tap that
+/// another popup over it took (a tap outside that one, on this one, acting here too).
+pub(crate) fn item_at<T: Copy>(
+    ctx: &Context,
+    items: &[PopupItem<T>],
+    (center, bounds): (Pos2, Rect),
+    pos: Pos2,
+    m: &Metrics,
+) -> Option<T> {
+    let (_, cells) = geometry(ctx, items, center, bounds, m);
+    (items.iter().zip(&cells))
+        .filter(|(item, cell)| !item.disabled && cell.contains(pos))
+        .find_map(|(item, _)| item.id)
+}
+
+/// The text font of a popup's items (not a header's).
+pub(crate) fn item_font(m: &Metrics) -> egui::FontId {
+    m.font_id(FontSize::Pt10)
+}
+
 /// The rect a popup of `items` centred on `center` takes inside `bounds`.
 pub(crate) fn popup_rect<T>(
     ctx: &Context,
@@ -408,11 +428,10 @@ impl Sweep {
 }
 
 fn font<T>(item: &PopupItem<T>, m: &Metrics) -> egui::FontId {
-    m.font_id(if item.is_header() {
-        FontSize::Pt12
-    } else {
-        FontSize::Pt10
-    })
+    match item.is_header() {
+        true => m.font_id(FontSize::Pt12),
+        false => item_font(m),
+    }
 }
 
 fn darken(color: Color32, factor: f32) -> Color32 {
