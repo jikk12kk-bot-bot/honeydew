@@ -820,6 +820,7 @@ fn the_strip_value_laws() {
 
 impl Rig {
     /// Every text shape: text, centre, font size (px) and colour.
+    #[allow(dead_code)]
     fn text_shapes(&self) -> Vec<(String, Pos2, f32, Color32)> {
         (self.shapes.iter())
             .filter_map(|c| match &c.shape {
@@ -835,6 +836,7 @@ impl Rig {
     }
 
     /// The text shapes centred inside `rect`.
+    #[allow(dead_code)]
     fn texts_in(&self, rect: Rect) -> Vec<(String, Pos2, f32, Color32)> {
         let shapes = self.text_shapes().into_iter();
         shapes.filter(|t| rect.contains(t.1)).collect()

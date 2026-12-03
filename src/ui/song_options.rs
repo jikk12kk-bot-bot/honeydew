@@ -605,6 +605,7 @@ mod tests {
             self.click(self.find(text).center())
         }
 
+        #[allow(dead_code)]
         fn click_id(&mut self, part: &str) -> Option<SongOptionsAction> {
             let id = Id::new(ID).with(part);
             let rect = self.screen.ctx.read_response(id).expect("drawn").rect;

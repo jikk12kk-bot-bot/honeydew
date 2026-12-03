@@ -3,8 +3,7 @@
 use eframe::egui::Shape;
 
 use super::*;
-use crate::song::TimeSig;
-use crate::ui::song_options::{ID, TITLE};
+use crate::ui::song_options::ID;
 
 /// Clicks the dialog's widget `part`, then lets a popup it opens show.
 fn click_part(rig: &mut Rig, part: &str) {
@@ -13,6 +12,7 @@ fn click_part(rig: &mut Rig, part: &str) {
 }
 
 /// Clicks where the last frame painted `text` last (a popup item over what it covers).
+#[allow(dead_code)]
 fn click_painted(rig: &mut Rig, text: &str) {
     let at = (rig.out.shapes.iter().rev())
         .find_map(|s| match &s.shape {

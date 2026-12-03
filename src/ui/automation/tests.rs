@@ -1307,6 +1307,7 @@ impl Rig {
 
     /// Opens the snap menu with a right click on the Snap button (the playhead knob, which covers it at beat 0, is
     /// moved to beat 4 first).
+    #[allow(dead_code)]
     fn open_snap_menu(&mut self) {
         self.opts.playhead = 512;
         let at = pos2(24.0, 24.0);

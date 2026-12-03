@@ -2,7 +2,7 @@
 //! through `AudioRenderer` with samples the tests make. The `ramp` sample holds x[i] = i/2^20, so the output reads
 //! back the play position.
 
-use honeydew::audio_engine::{EngineError, SongAudioEngine, fit_audio_clip, source_beats};
+use honeydew::audio_engine::{SongAudioEngine, fit_audio_clip, source_beats};
 use honeydew::flm::chunk::ContentPath;
 use honeydew::sample_cache::SampleCache;
 use honeydew::song::{ChannelKind, Clip, Event, LaneKind, SamplerSlot, Song, SynthKind};

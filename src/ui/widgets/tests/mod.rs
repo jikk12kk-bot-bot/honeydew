@@ -29,6 +29,7 @@ enum Kind {
     HSlider,
     Toggle,
     Spinner,
+    #[allow(dead_code)]
     SpinnerIndex,
     List(Bar),
     ListIndex(Bar),
