@@ -9,8 +9,9 @@
 //! - **Expanded** (c = 1 exactly, no fade): a horizontal stack over the row: header (flex) | mute 1.5 U | `Solo` 1.5 U
 //!   | pan 2.75 U | level 6 U + a 0.25 U right margin. The master has no mute or `Solo`: `Unsolo All` takes their 3 U
 //!   (1.25 U tall at most, centred), so its pan and level line up with the others'. A sub-track row is header (flex) |
-//!   slider 8.75 U + 0.25 U. Behind the stack the row's name (8 pt, right and top, channel colour, middle-truncated
-//!   keeping 5 characters), in a row tall enough for it over the controls ([`name_fits`]; zoomed out, none).
+//!   slider 8.75 U + 0.25 U. Behind the stack the row's name (8 pt, right and top, channel colour), in a row tall
+//!   enough for it over the controls ([`name_fits`]; zoomed out, none). It keeps right of the level's (a sub-track's
+//!   slider's) value: a longer name is middle-truncated there, keeping its last [`NAME_TAIL`] characters.
 //! - **Bindings** (the mixer strip's): level param 0 (reset 0.85312), pan 1 (reset 0.5), mute 2 (the inverted pill: dot
 //!   up in the channel colour while audible), `Solo` 3 (two-state tap, then smart solo: [`mixer::smart_solo`]);
 //!   `Unsolo All` is [`mixer::unsolo_all`]; the sliders take the drag law of
@@ -30,7 +31,7 @@ use crate::icons::{draw_icon, icon_edge};
 use crate::metrics::{FontSize, Metrics};
 use crate::midi::links;
 use crate::params::CHANNEL_PARAMS;
-use crate::song::{AutomationTarget, ChannelKind, LaneKind, Song};
+use crate::song::{AutomationTarget, Channel, ChannelKind, LaneKind, Song};
 use crate::theme::channel_color;
 use crate::ui::UiCtx;
 use crate::ui::ctrl_menu::Touch;
@@ -63,6 +64,9 @@ const SUB_SLIDER_W: f32 = 8.75;
 const UNSOLO_H: f32 = 1.25;
 /// The level slider's (and the sub-track slider's) right margin.
 const END_MARGIN: f32 = 0.25;
+/// The characters a middle-truncated row name keeps of its end (`prince-of-dar…_140bpm`).
+const NAME_TAIL: usize = 7;
+
 /// The name label's inset from the row's left and right edges (and t from its top and bottom).
 const LABEL_INSET: f32 = 0.5;
 /// The current sub-track's triangle: its height's half and its depth.
@@ -277,12 +281,24 @@ pub fn show(
             RowKind::Sub => ch.lanes[row.lane].label.as_str(),
             _ => display_name(&ch.name, ch.kind),
         };
-        let label = rect.shrink2(vec2(m.u(LABEL_INSET), m.t()));
+        let mut label = rect.shrink2(vec2(m.u(LABEL_INSET), m.t()));
         let font = m.font_id(FontSize::Pt8);
         let placed = parts(kind, rect, true, m);
+        // The name stays right of the level's (a sub-track's slider's) value, over that slider's left end: a long name
+        // is cut there, keeping its end, never drawn over the number.
+        let value = match kind {
+            RowKind::Sub => sub_value_text(ch, row.lane),
+            _ => Some(CHANNEL_PARAMS[0].display_text(ch.params.0[0])),
+        };
+        let slider = (placed.iter()).find(|p| p.0 == LEVEL || p.0 == SLIDER);
+        if let (Some(text), Some(&(_, slider))) = (value, slider) {
+            let w = painter.layout_no_wrap(text, font.clone(), ink).size().x;
+            // Past the track's inset from the slider's left edge, and a gap.
+            label.min.x = label.min.x.max(slider.left() + w + m.u(2.0 * LABEL_INSET));
+        }
         // A row too short for the name over its controls shows none: the clip in the playlist names the track.
-        if name_fits(rect, font.size, m) {
-            widgets::truncated(&painter, label, Align2::RIGHT_TOP, name, font, ink, 5);
+        if name_fits(rect, font.size, m) && label.width() > font.size {
+            widgets::truncated(&painter, label, Align2::RIGHT_TOP, name, font, ink, NAME_TAIL);
         }
         if kind == RowKind::Sub {
             sub_slider(&mut ui, cx, song, row, &placed, ink, &mut out);
@@ -314,6 +330,14 @@ pub fn show(
         out.changes.extend(cleared.map(|c| (c, target, 0.0)));
     }
     out
+}
+
+/// The value a sub-track row's slider shows (an automation lane of a module param), as [`sub_slider`] draws it.
+fn sub_value_text(ch: &Channel, lane: usize) -> Option<String> {
+    let lane = ch.lanes.get(lane)?;
+    let target = (lane.target).filter(|t| lane.kind == LaneKind::Automation && t.instance_id != 0)?;
+    let spec = crate::app::auto_record::spec(ch, target)?;
+    Some(spec.display_text(ch.param(target)?))
 }
 
 /// Whether a row `row` tall has room for its name (`font_size` tall, t from the top) over its controls, which reach 6 t
