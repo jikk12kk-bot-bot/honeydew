@@ -12,11 +12,15 @@
 //! While the song plays, the controls show what the automation and the Modulators set
 //! ([`HoneydewApp::show_automation`]).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use honeydew_audio::device::Modulated;
 
 use super::HoneydewApp;
 use super::tracks::LaneShift;
-use crate::audio_bridge::playing_clips;
+use crate::audio_bridge::{playback_clip, playing_clips};
 use crate::audio_engine::strip_param;
 use crate::midi::links;
 use crate::song::{AutomationTarget, Channel, Clip, Event, Lane, LaneKind, PPQ, Song};
@@ -109,12 +113,42 @@ fn reach(clip: &Clip, tick: u64) -> u64 {
     (tick + 1).min(end.saturating_add(1))
 }
 
+/// The most clips [`played`] keeps the curve of; past it, it starts over.
+const PLAYED_CAP: usize = 256;
+
+thread_local! {
+    /// [`played`]'s curves: by the clip's address, the clip they were built from and the curve.
+    static PLAYED: RefCell<HashMap<usize, (Clip, Rc<Clip>)>> = RefCell::new(HashMap::new());
+}
+
+/// The curve the engine plays of automation clip `clip` ([`playback_clip`]: the fine ramps between its points, the top
+/// at the param's top, a point on the cut end held there), kept while the clip is unchanged so it is not rebuilt each
+/// frame. A clip it cannot build plays as saved.
+fn played(clip: &Clip) -> Rc<Clip> {
+    let key = std::ptr::from_ref(clip) as usize;
+    PLAYED.with_borrow_mut(|cache| {
+        if let Some((saved, curve)) = cache.get(&key)
+            && saved == clip
+        {
+            return Rc::clone(curve);
+        }
+        if cache.len() >= PLAYED_CAP {
+            cache.clear();
+        }
+        let curve = Rc::new(playback_clip(clip).unwrap_or_else(|_| clip.clone()));
+        cache.insert(key, (clip.clone(), Rc::clone(&curve)));
+        curve
+    })
+}
+
 /// The last play of an automation event of `clip` at or before song tick `tick`, as (song tick, value): past the clip's
-/// end, its last one. The loop's worth of plays before [`reach`] holds it.
+/// end, its last one. The loop's worth of plays before [`reach`] holds it. It reads the curve the engine plays
+/// ([`played`]), not the saved points, so the controls show the value that sounds.
 fn last_play(clip: &Clip, tick: u64) -> Option<(u64, f32)> {
     let to = reach(clip, tick);
     let from = to.saturating_sub(clip.loop_ticks()?.ceil() as u64 + 1);
-    let plays = clip.events_in_song_range(from.max(clip.start_tick.into()), to);
+    let curve = played(clip);
+    let plays = curve.events_in_song_range(from.max(clip.start_tick.into()), to);
     let values = plays.filter_map(|(at, e)| match *e {
         Event::Automation { value, .. } => Some((at, value)),
         _ => None,

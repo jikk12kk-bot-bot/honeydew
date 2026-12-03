@@ -5,7 +5,7 @@
 //! 2. a `menuFill` baseline, ceil(1.5·q) px tall, q above the bottom, across the full width ([`baseline_top`]);
 //! 3. the range, if any ([`RangeSelect`]);
 //! 4. `menuFill` ticks q wide standing on the baseline, spaced by the mark law ([`next`], [`spacings`], [`marks`]):
-//!    0.85 of the height above the baseline for the labelled (top-level) marks, 0.35 for mid marks, 0.25 for fine ones;
+//!    0.85 of the height above the baseline for the labelled (top-level) marks, 0.425 for mid marks, 0.15 for fine ones;
 //! 5. on each top-level mark the 1-based bar number in 8 pt `text` at α 0.8, left-aligned 0.15 U right of the bar line,
 //!    its top 0.15·(h − 2q) below the ruler top; none for a bar line left of the marks' left edge (the playlist's
 //!    header column is not part of it). A beat's mark reads `bar.beat`, a step's `bar.beat.step` ([`label`]);
@@ -43,10 +43,10 @@ use crate::ui::{UiCtx, anim, gesture, pinch_press, popup, primary_down_live, wid
 pub const RULER_H: f32 = 1.65;
 /// The marks are never closer than this, in U.
 const MARK_U: f32 = 0.6;
-/// Tick heights, in shares of the ruler top to the baseline: labelled, mid and fine marks.
+/// Tick heights, in shares of the ruler top to the baseline: labelled, mid (half the labelled) and fine marks.
 const TOP_TICK: f32 = 0.85;
-const MID_TICK: f32 = 0.35;
-const FINE_TICK: f32 = 0.25;
+const MID_TICK: f32 = TOP_TICK / 2.0;
+const FINE_TICK: f32 = 0.15;
 /// A bar label's left inset from its bar line, in U, and its top, in shares of h − 2q below the ruler top.
 const LABEL_X: f32 = 0.15;
 const LABEL_Y: f32 = 0.15;

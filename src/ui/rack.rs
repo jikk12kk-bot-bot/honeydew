@@ -30,8 +30,8 @@
 //!
 //! Honeydew's own: a dynamics card (a module that [takes a key](crate::song::ModuleInstance::takes_key), Lemon
 //! Vocoder's too) has `Sidechain` in its ≡ menu, which picks the channel whose output keys its detector, or `Off`
-//! ([`RackPanel::key_menu`]); a drum channel there opens its pads beside it, each keying it alone. Its header shows the
-//! source's name. A Modulator's ≡ menu adds `Modulate recent
+//! ([`RackPanel::key_menu`]); a drum channel there opens a dropdown of its pads, each keying it alone. Its header shows
+//! the source's name. A Modulator's ≡ menu adds `Modulate recent
 //! control` and `Clear target`, which set the param it drives ([`retarget`], a final song edit and so an undo step); its
 //! header shows the target's name.
 
@@ -1035,6 +1035,60 @@ fn key_row_label(name: &str, pads: &[(u32, String)]) -> String {
     }
 }
 
+/// A sidechain pick: the source channel's id (`None` for `Off`) and the pad's slot id (`None` for the whole channel).
+type KeyPick = (Option<i32>, Option<u32>);
+
+/// The sidechain menu's pads dropdown: at most this many pads to a column, then the next column.
+const KEY_PAD_ROWS: usize = 8;
+
+/// The sidechain menu's dropdown of drum channel `source`'s `pads` (slot id, name), over popup `menu`'s list at `list`
+/// inside `bounds`: its top-left at the list's top-right (kept inside the bounds), the pads from its top down,
+/// [`KEY_PAD_ROWS`] to a column. Every pad is a pick ([`popup::picks`]), the `current` one shown current. Returns the pad
+/// picked (as (source, pad)), whether it closed alone (a tap outside it or Escape: back to the list), and whether
+/// everything closes: a double tap on a pad, or the drum row's own double tap, whose second tap (near `tapped`, where
+/// the first opened this) lands on the dropdown or around it.
+fn key_pads_menu(
+    ctx: &eframe::egui::Context,
+    cx: &UiCtx,
+    menu: Id,
+    (list, bounds): (Rect, Rect),
+    (source, pads): (i32, &[(u32, String)]),
+    current: KeyRow,
+    tapped: Pos2,
+) -> (Option<KeyPick>, bool, bool) {
+    let mut items: Vec<_> = (pads.iter().enumerate())
+        .map(|(i, (pad, label))| PopupItem {
+            current: current == KeyRow::Pad(source, *pad),
+            ..PopupItem::new(
+                KeyRow::Pad(source, *pad),
+                i / KEY_PAD_ROWS,
+                i % KEY_PAD_ROWS,
+                label.clone(),
+            )
+        })
+        .collect();
+    popup::picks(&mut items);
+    let probe = popup::popup_rect(ctx, &items, list.center(), bounds, cx.m);
+    let center = list.center() + (list.right_top() - probe.min);
+    let id = menu.with("pads");
+    let r = popup::show(ctx, id, center, bounds, &items, cx);
+    // Over the list and the list's blocker, so a tap on the list's place is outside the dropdown (back to the list).
+    popup::raise(ctx, id);
+    let again = ctx.input(|i| {
+        i.pointer
+            .button_double_clicked(eframe::egui::PointerButton::Primary)
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| p.distance(tapped) < cx.m.u(1.0))
+    });
+    let picked = match r.selected {
+        Some(KeyRow::Pad(s, pad)) => Some((Some(s), Some(pad))),
+        _ => None,
+    };
+    let all = (r.close && picked.is_some()) || again;
+    (picked, r.close && !all, all)
+}
+
 /// A drum channel's pads as a sidechain menu offers them: (slot id, name).
 fn key_pads(channel: &Channel) -> Vec<(u32, String)> {
     let slots = channel.drum_kit.iter().flat_map(|kit| &kit.slots);
@@ -1470,8 +1524,8 @@ pub struct RackPanel {
     out_menu: Option<Pos2>,
     /// The open sidechain menu: its card and its centre ([`Self::key_menu`]).
     key_menu: Option<(i32, Pos2)>,
-    /// The drum channel (its id) whose pads the open sidechain menu shows beside it.
-    key_drum: Option<i32>,
+    /// The drum channel (its id) whose pads dropdown the open sidechain menu shows, and where the tap that opened it was.
+    key_drum: Option<(i32, Pos2)>,
     /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
     drag: Option<Drag>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
@@ -2457,13 +2511,12 @@ impl RackPanel {
         let current = slot.file.send_target;
         let offered = (self.targets.iter()).filter(|t| t.id != 0 && (t.offered || t.id == current));
         let picks = std::iter::once((-1, name)).chain(offered.map(|t| (t.id, t.name.clone())));
-        let mut items: Vec<_> = (picks.enumerate())
+        let items: Vec<_> = (picks.enumerate())
             .map(|(row, (id, name))| PopupItem {
                 current: id == current || (id == -1 && current < 0),
                 ..PopupItem::new(id, 0, row, name)
             })
             .collect();
-        popup::picks(&mut items);
         let ctx = ui.ctx();
         let r = popup::show(
             ctx,
@@ -2485,11 +2538,11 @@ impl RackPanel {
 
     /// The open sidechain menu of a card's module: `Off`, then each channel that may key it ([`SendTarget::key`]) by
     /// name, and each drum channel whose pads may key it alone ([`ModuleInstance::key_pad`]; the rack's own channel's
-    /// first, and those are only that). A drum channel's row (marked `›`) picks the whole of it (where it may key it)
-    /// and opens its pads in a second column beside it, from its row down, the menu's first column staying where it
-    /// is; a pad picks it alone. Every row is a pick ([`popup::picks`]): a tap picks and keeps the menu open, a double
-    /// tap picks and closes it. The current pick shows current (a pad's drum too, whose pads show as the menu opens). A
-    /// pick is a final edit, which rebuilds the engine.
+    /// first, and those are only that). Every row is a pick ([`popup::picks`]): a tap picks and keeps the menu open, a
+    /// double tap picks and closes it, a tap outside closes it. A drum channel's row (marked `›`) picks the whole of it
+    /// (where it may key it) and opens a dropdown of its pads beside the list, from its top, [`KEY_PAD_ROWS`] to a
+    /// column ([`key_pads_menu`]). The current pick shows current (a pad's drum too). A pick is a final edit,
+    /// which rebuilds the engine.
     fn key_menu(&mut self, ui: &Ui, cx: &UiCtx, channel: &mut Channel, actions: &mut RackActions) {
         let Some((id, at)) = self.key_menu else {
             self.key_drum = None;
@@ -2515,61 +2568,66 @@ impl RackPanel {
                 rows.push((t.id, t.name.as_str(), whole, t.pads.as_slice()));
             }
         }
-        let drum = self.key_drum.or(match current {
-            KeyRow::Pad(source, _) => Some(source),
-            _ => None,
-        });
         let off = PopupItem {
             current: current == KeyRow::Off,
             ..PopupItem::new(KeyRow::Off, 0, 0, "Off")
         };
         let mut items = vec![off];
-        let mut drum_row = None;
         for (row, &(source, name, _, pads)) in rows.iter().enumerate() {
-            let row = row + 1;
-            let open = drum == Some(source) && !pads.is_empty();
             items.push(PopupItem {
                 current: current == KeyRow::Channel(source)
                     || matches!(current, KeyRow::Pad(s, _) if s == source),
-                ..PopupItem::new(KeyRow::Channel(source), 0, row, key_row_label(name, pads))
+                ..PopupItem::new(
+                    KeyRow::Channel(source),
+                    0,
+                    row + 1,
+                    key_row_label(name, pads),
+                )
             });
-            if open {
-                drum_row = Some(row);
-            }
-        }
-        let ctx = ui.ctx();
-        let bounds = ctx.content_rect();
-        let first = popup::popup_rect(ctx, &items, at, bounds, cx.m);
-        let mut center = at;
-        if let (Some(row), Some(&(source, _, _, pads))) =
-            (drum_row, rows.iter().find(|r| Some(r.0) == drum))
-        {
-            items.extend(pads.iter().enumerate().map(|(i, (pad, label))| PopupItem {
-                current: current == KeyRow::Pad(source, *pad),
-                ..PopupItem::new(KeyRow::Pad(source, *pad), 1, row + i, label.clone())
-            }));
-            // The first column where it was: the grid grows right and down from its top-left corner.
-            let both = popup::popup_rect(ctx, &items, at, bounds, cx.m);
-            center += first.min - both.min;
         }
         popup::picks(&mut items);
+        let ctx = ui.ctx();
+        let bounds = ctx.content_rect();
+        let list = popup::popup_rect(ctx, &items, at, bounds, cx.m);
         let menu = ui.id().with("key menu");
-        let r = popup::show(ctx, menu, center, bounds, &items, cx);
-        let close = r.close;
-        if let Some(row) = r.selected {
-            let pick = match row {
-                KeyRow::Off => Some((None, None)),
-                KeyRow::Channel(source) => {
-                    let (_, _, whole, pads) = *rows.iter().find(|r| r.0 == source).expect("listed");
-                    self.key_drum = (!pads.is_empty()).then_some(source);
-                    whole.then_some((Some(source), None))
+        let pads = self.key_drum.and_then(|(drum, tapped)| {
+            let &(source, _, _, pads) = rows.iter().find(|r| r.0 == drum && !r.3.is_empty())?;
+            Some((source, pads, tapped))
+        });
+        // With the pads' dropdown open, Escape closes only it, back to the list.
+        let escape = pads.is_some() && crate::ui::close_pressed(ctx);
+        // The list first (it dims the screen under itself), then the pads' dropdown over it.
+        let r = popup::show(ctx, menu, at, bounds, &items, cx);
+        let mut pick = None;
+        let mut close = r.close;
+        match pads {
+            Some((source, pads, tapped)) => {
+                let shown = (source, pads);
+                let (picked, back, all) =
+                    key_pads_menu(ctx, cx, menu, (list, bounds), shown, current, tapped);
+                pick = picked;
+                close |= all;
+                if back || escape {
+                    self.key_drum = None;
                 }
-                KeyRow::Pad(source, pad) => Some((Some(source), Some(pad))),
-            };
-            if let Some(pick) = pick.filter(|&p| p != (module.sidechain, module.key_pad)) {
-                (module.sidechain, module.key_pad) = pick;
-                actions.replace_song = true;
             }
+            None => self.key_drum = None,
+        }
+        match r.selected {
+            Some(KeyRow::Off) => pick = Some((None, None)),
+            Some(KeyRow::Channel(source)) => {
+                let (_, _, whole, pads) = *rows.iter().find(|r| r.0 == source).expect("listed");
+                let tapped = ctx.input(|i| i.pointer.interact_pos()).unwrap_or(at);
+                self.key_drum = (!pads.is_empty()).then_some((source, tapped));
+                if whole {
+                    pick = Some((Some(source), None));
+                }
+            }
+            Some(KeyRow::Pad(..)) | None => {}
+        }
+        if let Some(pick) = pick.filter(|&p| p != (module.sidechain, module.key_pad)) {
+            (module.sidechain, module.key_pad) = pick;
+            actions.replace_song = true;
         }
         if close {
             (self.key_menu, self.key_drum) = (None, None);

@@ -338,8 +338,7 @@ impl SongOptionsDialog {
         }
         // The open menu, over the band; it takes Escape first.
         if let Some((menu, at)) = self.menu {
-            let mut items = items(menu, &self.options);
-            popup::picks(&mut items);
+            let items = items(menu, &self.options);
             let result = popup::show(ui.ctx(), id.with("menu"), at, screen, &items, cx);
             if let Some(v) = result.selected {
                 let o = &mut self.options;

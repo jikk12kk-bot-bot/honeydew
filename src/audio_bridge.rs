@@ -391,7 +391,7 @@ fn valid_value(value: f32) -> Result<(), SongAudioError> {
 /// `clip`'s playback events: its points and the steps between them, fine ones ([`AutomationClip::fine`]: a step a
 /// tick wherever the value changes, not 128 levels), as every lane plays its curves. The editor's top row plays the
 /// target's top ([`crate::song::points::played`]), and the clip's end plays its last point ([`end_on_last_point`]).
-fn playback_clip(clip: &Clip) -> Result<Clip, SongAudioError> {
+pub(crate) fn playback_clip(clip: &Clip) -> Result<Clip, SongAudioError> {
     validate_clip(clip)?;
     let mut points = Vec::new();
     for event in &clip.events {

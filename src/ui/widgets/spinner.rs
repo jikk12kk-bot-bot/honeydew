@@ -94,8 +94,7 @@ fn grid_popup(
 ) -> Option<usize> {
     let menu_id = popup_id(id);
     let at = popup_anchor(ui, menu_id)?;
-    let mut rows = rows();
-    crate::ui::popup::picks(&mut rows);
+    let rows = rows();
     // Modal over its control's own panel too (the Generate panel, a dialog, #107): a press on the panel would raise it
     // over the popup, and open another dropdown there.
     let result = crate::ui::preset_picker::modal(ui.ctx(), cx, menu_id, at, &rows);

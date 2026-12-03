@@ -1,22 +1,18 @@
-# Honeydew 0.0.18: smooth automation, pick menus, compact drum mixer
+# Honeydew 0.0.19: true automation numbers, Sidechain pads dropdown, tidier ruler
 
 ## Automation
-- Every automation lane now moves smoothly, the way Pitch Bend already did, instead of stepping through 128 levels. Filter sweeps and fades no longer step.
-- A point on the top row now plays the real top of the range (for example 20171.1 Hz rather than 20168.9 Hz on a filter's cutoff).
-- A last point placed exactly at a clip's cut end now plays its value, so a ramp ends on that value (20171.1 Hz, not 18039.9 Hz). Points at the loop end still work as before.
+- While the song plays, a slider driven by automation now shows the value that actually plays. A clip at the top shows 20171.1 Hz (not 20168.9 Hz), and a last point placed on a clip's cut end shows its own value after the clip ends, instead of a value from just before it.
 
 ## Menus
-- In value and setting menus, one tap picks an item and leaves the menu open so you can try another. A double tap picks it and closes the menu, and tapping outside closes it too. This covers the snap menus, the Sidechain menu, the OUT menu, sort menus, spinner lists, Settings choices, Song Options, and the instrument builder's roles.
-- Command menus (≡, the track menu's Delete/Rename/Clone/Paste, and so on) still close after one tap.
-- Sidechain: drum rows that have pads show `›`. One tap on a drum uses the whole drum and opens its pads, and a double tap picks it and closes the menu. Pads work the same way.
+- Menus close after one tap again: snap menus, the OUT menu, sort menus, spinner lists, Settings choices, Song Options, and the instrument builder's roles.
+- Only the Sidechain menu keeps the pick behaviour. One tap picks and leaves it open, a double tap picks and closes it, and tapping outside closes it.
 
-## Deleting
-- Delete Track on a track with clips removes the clips and keeps the empty track. The "Delete empty tracks?" question is gone.
-- Deleting clips in the playlist no longer asks whether to delete the tracks or channels it left empty. They stay. `Delete channel?` still asks.
+## Sidechain
+- Tapping a drum channel picks the whole drum and opens a separate dropdown next to the list with just that drum's pads. The pads fill from the top, 8 to a column, and wrap into more columns.
+- Tap a pad to key from that pad alone, or double tap it to pick it and close everything. Tapping outside the pads dropdown, or pressing Back/Escape, returns to the channel list.
 
-## Mixers
-- The drum editor's Mixer page is now compact, like the playlist's mixer when zoomed out: a smaller Mute pill and Solo disc, slimmer bars, and the dB number above the Level bar on the left at the same 8 pt size.
-- No slider thumb covers a value number any more: drum dB and pan, the playlist mixer's pan, and automation rows such as the master's Filter (`Hz`, `%`).
+## Mini mixer
+- A long channel name no longer runs into the dB (or a sub-track's value) number. It is cut to the space to the right of the number and keeps its end, like `prince-of-dar…_140bpm`.
 
-## Spectral Ducker
-- `Amount` now goes up to 60 dB. The default is still 15 dB. Songs saved with 0.0.17 open with their Amount doubled (a 10 dB setting opens as 20 dB).
+## Ruler
+- Labelled bar marks keep their full height. Middle marks are now half that height, and the small marks are shorter.

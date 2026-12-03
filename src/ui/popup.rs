@@ -41,7 +41,7 @@ pub struct PopupItem<T> {
     pub dot: bool,
     /// Selecting the item does not close the popup.
     pub keep_open: bool,
-    /// A value or setting ([`picks`]): a tap selects it and the popup stays open, showing it current; a double tap
+    /// A pick ([`picks`]): a tap selects it and the popup stays open, showing it current; a double tap
     /// selects it and closes the popup. Over `keep_open`.
     pub pick: bool,
     /// The value the menu stands for: drawn as a `background` bar with a `text` label.
@@ -75,8 +75,9 @@ impl<T> PopupItem<T> {
     }
 }
 
-/// Makes every selectable item of a value or setting menu a pick ([`PopupItem::pick`]): one tap selects and keeps the
-/// menu open, a double tap selects and closes it, a tap outside closes it. Command menus close at a tap, as before.
+/// Makes every selectable item of a menu a pick ([`PopupItem::pick`]): one tap selects and keeps the menu open, a double
+/// tap selects and closes it, a tap outside closes it. Only the Sidechain menu picks so; every other menu closes at a
+/// tap.
 pub fn picks<T>(items: &mut [PopupItem<T>]) {
     for item in items.iter_mut().filter(|i| !i.is_header()) {
         item.pick = true;
@@ -163,6 +164,17 @@ pub(crate) const ORDER: Order = Order::Tooltip;
 /// The layer popup `id` draws in (its items, its dim).
 pub(crate) fn layer(id: Id) -> LayerId {
     LayerId::new(ORDER, id)
+}
+
+/// Puts popup `id` (shown this pass) and the blocker that takes the taps outside it over every other popup: for a
+/// popup opened from another one, whose layers egui would otherwise keep in the order they were last raised in.
+pub(crate) fn raise(ctx: &Context, id: Id) {
+    let blocker = LayerId::new(ORDER, id.with("popup blocker"));
+    ctx.memory_mut(|m| {
+        let areas = m.areas_mut();
+        areas.move_to_top(blocker);
+        areas.set_sublayer(blocker, layer(id));
+    });
 }
 
 /// A message box's items (`views::message`), in its own look: `text` labels on the `background` box the caller paints

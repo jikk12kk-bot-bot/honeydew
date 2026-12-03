@@ -1118,8 +1118,7 @@ impl SongsTab {
                     result.close
                 }
                 Popup::Sort => {
-                    let mut items = sort_menu(self.sort);
-                    popup::picks(&mut items);
+                    let items = sort_menu(self.sort);
                     let result = popup::show(&ctx, id.with("sort"), at, area, &items, cx);
                     if let Some(sort) = result.selected {
                         self.set_sort(sort);
