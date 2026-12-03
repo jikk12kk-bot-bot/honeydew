@@ -1050,7 +1050,13 @@ const KEY_NAME_TAIL: usize = 7;
 
 /// `name` as the Sidechain menu draws it: at most [`KEY_NAME_W`] wide, cut in its middle past that.
 fn key_name(painter: &Painter, name: &str, m: &Metrics) -> String {
-    widgets::truncated_text(painter, name, popup::item_font(m), m.u(KEY_NAME_W), KEY_NAME_TAIL)
+    widgets::truncated_text(
+        painter,
+        name,
+        popup::item_font(m),
+        m.u(KEY_NAME_W),
+        KEY_NAME_TAIL,
+    )
 }
 
 /// The Sidechain pads dropdown's items: drum channel `source`'s `pads` (slot id, name, already cut to fit) from the top
@@ -2619,7 +2625,11 @@ impl RackPanel {
         // The list moves aside, if it must, so that the dropdown fits beside it.
         let list = popup::popup_rect(ctx, &items, at, bounds, cx.m);
         let (shift, pads_min) = match &pads {
-            Some(p) => key_layout(list, popup::popup_rect(ctx, p, at, bounds, cx.m).size(), bounds),
+            Some(p) => key_layout(
+                list,
+                popup::popup_rect(ctx, p, at, bounds, cx.m).size(),
+                bounds,
+            ),
             None => (0.0, list.right_top()),
         };
         let (at, list) = (at + vec2(shift, 0.0), list.translate(vec2(shift, 0.0)));
@@ -2638,7 +2648,9 @@ impl RackPanel {
                     self.key_drum = None;
                 }
                 // A tap on the list (outside the dropdown) acts there too: a row picks, a double tap closes.
-                let tap = ctx.input(|i| i.pointer.interact_pos()).filter(|&q| list.contains(q));
+                let tap = ctx
+                    .input(|i| i.pointer.interact_pos())
+                    .filter(|&q| list.contains(q));
                 if let (true, false, Some(tap)) = (back, escape, tap) {
                     selected = popup::item_at(ctx, &items, (at, bounds), tap, cx.m);
                     let double = ctx.input(|i| {
