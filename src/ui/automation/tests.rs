@@ -1389,4 +1389,3 @@ fn edit_value_sets_the_selected_points_to_a_typed_value_in_one_edit() {
     assert_eq!((got[1].value, level.as_str()), (got[2].value, "-6.0 dB"));
     assert_eq!((got[0], rig.edits), (pts[0], 1));
 }
-
