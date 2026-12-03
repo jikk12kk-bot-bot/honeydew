@@ -143,7 +143,10 @@ fn slider(
         let rest = thumb_radius(0.0, t);
         let want = value_bottom + m.u(ABOVE_GAP) + rest;
         let clear = value_bottom + m.u(ABOVE_GAP) + track.height() / 2.0;
-        let y = want.min(c.rect.bottom() - rest).max(clear).max(track.center().y);
+        let y = want
+            .min(c.rect.bottom() - rest)
+            .max(clear)
+            .max(track.center().y);
         track = track.translate(vec2(0.0, y - track.center().y));
         body = c.rect.with_min_y(c.rect.top() + label_h);
     }

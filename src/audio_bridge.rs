@@ -456,7 +456,9 @@ pub(crate) fn end_on_last_point(playback: &mut Clip) {
         let after = points.find(|&(pos, _)| f64::from(pos) > last_in);
         after.filter(|&(pos, _)| f64::from(pos) <= last_in + 1.0)
     } else {
-        points.next_back().filter(|&(pos, _)| f64::from(pos) > last_in)
+        points
+            .next_back()
+            .filter(|&(pos, _)| f64::from(pos) > last_in)
     };
     let Some((_, value)) = found else {
         return;
