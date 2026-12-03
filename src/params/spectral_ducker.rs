@@ -19,7 +19,7 @@ static PARAM_SPECS: [P; PARAMS] = {
     p[AMOUNT] = P::cont(
         "Amount",
         DEFAULTS[AMOUNT],
-        Display::linear(0.0, 30.0, 1, " dB"),
+        Display::linear(0.0, 60.0, 1, " dB"),
     );
     p[ATTACK] = P::cont(
         "Attack",

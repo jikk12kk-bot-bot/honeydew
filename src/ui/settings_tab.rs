@@ -1417,6 +1417,10 @@ impl SettingsTab {
                 item.label = shown.into();
             }
         }
+        // A setting's choices pick ([`popup::picks`]); the theme's stay one tap, its warning waiting for the close.
+        if matches!(menu, Menu::Choice(c) if c != Choice::Theme) {
+            popup::picks(&mut items);
+        }
         let result = popup::show(ctx, popup_id(), at, ctx.content_rect(), &items, cx);
         match (menu, result.selected) {
             (Menu::Choice(Choice::Theme), Some(value)) if self.creator_unsaved => {

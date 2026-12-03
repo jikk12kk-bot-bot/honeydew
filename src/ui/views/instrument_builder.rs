@@ -147,7 +147,9 @@ pub fn show(
         }
         Some(Popup::Role(at, pos)) => {
             let current = state.roles.get(at).copied().unwrap_or(Role::Ignore);
-            let result = modal(&ctx, cx, id.with("roles"), pos, &role_items(current));
+            let mut items = role_items(current);
+            crate::ui::popup::picks(&mut items);
+            let result = modal(&ctx, cx, id.with("roles"), pos, &items);
             if let Some(role) = result.selected {
                 state
                     .roles

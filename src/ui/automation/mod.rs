@@ -1371,7 +1371,8 @@ impl AutomationEditor {
         let ctx = ui.ctx();
         let grids = (ValueGrid::ALL.into_iter()).filter(|&g| discrete || g != ValueGrid::Steps);
         let grids = grids.map(|g| (g, g.label()));
-        let items = value::snap_items(self.snap, (self.value_snap, "Value"), grids);
+        let mut items = value::snap_items(self.snap, (self.value_snap, "Value"), grids);
+        popup::picks(&mut items);
         let result = popup::show(
             ctx,
             id().with("snap menu"),

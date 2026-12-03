@@ -5,7 +5,7 @@
 //!
 //! **Params**, normalized, in this order (the saved one): 0 Enable, [`AMOUNT`], [`ATTACK`], [`RELEASE`], [`LOW`],
 //! [`HIGH`]. Post Gain, Mix and Wet Pan are the rack's (`CommonModule`). The laws from `v`:
-//! - Amount `30v` dB, the most a band comes down: where the key reads [`FULL_DB`] or more in a band, that band comes
+//! - Amount `60v` dB, the most a band comes down: where the key reads [`FULL_DB`] or more in a band, that band comes
 //!   down by all of it; under [`QUIET_DB`] not at all; in between in proportion (dB for dB).
 //! - Attack `100^v` ms (1–100), Release `10·100^v` ms (10–1000), each band's cut's ballistics.
 //! - Low and High `20·1000^v` Hz, the range it works in (by default the whole range); outside it nothing is touched.
@@ -39,7 +39,7 @@ pub const HIGH: usize = 5;
 pub const PARAMS: usize = 6;
 
 /// A new module's params: Amount 15 dB, Attack 5 ms (`ln 5/ln 100`), Release 100 ms, Low 20 Hz, High 20 kHz.
-pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.5, 0.349_485, 0.5, 0.0, 1.0];
+pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.25, 0.349_485, 0.5, 0.0, 1.0];
 
 /// A band's key level, dB, from which it is cut by all of Amount, and under which not at all.
 pub const FULL_DB: f32 = -12.0;
@@ -206,7 +206,7 @@ impl SpectralDuckerState {
                 DEFAULTS[i]
             }
         };
-        self.amount = 30.0 * v(AMOUNT);
+        self.amount = 60.0 * v(AMOUNT);
         let ms = |ms: f32| f64::from(ms) * 1e-3 * f64::from(sample_rate);
         let coefficient = |samples: f64| 1.0 - (-(TICK as f64) / samples.max(1.0)).exp();
         self.attack = coefficient(ms(100f32.powf(v(ATTACK))));
