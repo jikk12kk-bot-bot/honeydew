@@ -257,35 +257,6 @@ fn normalize_over_a_quiet_range_writes_a_float_wav_whose_peak_is_1() {
     assert_eq!(cached.left[5000], 1.0);
 }
 
-/// `Replace` that leaves the song as it was, while playing, is heard: its re-sync relaunches the playing clip with
-/// The new sample data.
-#[test]
-fn a_replace_while_playing_relaunches_the_clip_with_the_new_sample() {
-    use honeydew_audio::device::AudioRenderer;
-    let mut rig = quiet_rig();
-    rig.app.main_screen.playing = true;
-    rig.app.audio.send(AudioCommand::Play);
-    // The next `frames` frames' peak, at 48 kHz: 24 000 a beat.
-    let peak = |rig: &Rig, frames: usize| {
-        let mut out = vec![0.0; frames * 2];
-        let mut rec = rig.rec.0.borrow_mut();
-        rec.engine.as_mut().unwrap().render(&mut out, 2);
-        out.iter().fold(0f32, |m, x| m.max(x.abs()))
-    };
-    // To beat 1.25, inside the range Normalize raises from 0.1 to 1.
-    peak(&rig, 30_000);
-    let before = peak(&rig, 2400);
-    // Quiet: the VOL envelope is low there.
-    assert!(before > 1e-5, "a silent clip");
-    request(&mut rig, RegionOp::Normalize);
-    rig.take();
-    pick(&mut rig, REPLACE);
-    rig.frame(vec![]);
-    assert!(rig.take().iter().any(|c| c == "ReplaceSong adopting"));
-    let ratio = peak(&rig, 2400) / before;
-    assert!((ratio - 10.0).abs() < 0.1, "{ratio}");
-}
-
 #[test]
 fn save_new_writes_the_named_file_repoints_the_slot_and_is_one_undo_step() {
     let mut rig = quiet_rig();

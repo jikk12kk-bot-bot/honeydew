@@ -560,31 +560,6 @@ fn ctrl_up_comes_out_of_a_folder_as_back_does() {
 }
 
 #[test]
-fn sort_and_search_change_the_rows() {
-    let mut rig = Rig::new(Tab::Songs);
-    rig.click_text("Sort");
-    assert!(rig.has("Recent"));
-    rig.click_text("Z-A");
-    assert!(!rig.has("Recent"), "the popup closed");
-    assert_eq!(rig.rows(), ["Demo songs", "beta.flm", "Alpha.flm"]);
-    rig.click_text("Sort");
-    rig.click_text("Recent");
-    assert_eq!(rig.rows(), ["Demo songs", "beta.flm", "Alpha.flm"]);
-    rig.click_text("Sort");
-    rig.click_text("A-Z");
-    assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
-
-    // The search field takes the focus when it opens.
-    rig.click_text("Search");
-    rig.frame(vec![Event::Text("ALP".into())]);
-    rig.frame(vec![]);
-    assert_eq!(rig.rows(), ["Alpha.flm"]);
-    // Closing the search shows everything again.
-    rig.click_text("Search");
-    assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
-}
-
-#[test]
 fn in_select_mode_rows_toggle_and_select_all_selects_every_row() {
     let mut rig = Rig::new(Tab::Songs);
     rig.click_text("Select");

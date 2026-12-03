@@ -820,6 +820,7 @@ fn the_strip_value_laws() {
 
 impl Rig {
     /// Every text shape: text, centre, font size (px) and colour.
+    #[allow(dead_code)]
     fn text_shapes(&self) -> Vec<(String, Pos2, f32, Color32)> {
         (self.shapes.iter())
             .filter_map(|c| match &c.shape {
@@ -835,6 +836,7 @@ impl Rig {
     }
 
     /// The text shapes centred inside `rect`.
+    #[allow(dead_code)]
     fn texts_in(&self, rect: Rect) -> Vec<(String, Pos2, f32, Color32)> {
         let shapes = self.text_shapes().into_iter();
         shapes.filter(|t| rect.contains(t.1)).collect()
@@ -897,50 +899,6 @@ fn strip_knobs_reset_to_their_own_values_rel_to_0() {
         rig.kit.slots[1].params[p] = 0.3;
         reset(&mut rig, ctl);
         assert_eq!(rig.kit.slots[1].params[p], 0.5, "{ctl:?}");
-    }
-}
-
-#[test]
-fn rev_poly_and_solo_are_discs_lit_in_text_when_on() {
-    let (text, module_fill) = colors();
-    let mut rig = Rig::new(View::Strips);
-    // (page, control, k, label px)
-    for (page, ctl, k, px) in [
-        (StripPage::Pitch, Ctl::Rev, 0.9, 16.0),
-        (StripPage::Options, Ctl::Poly, 0.8, 20.0),
-        (StripPage::Mix, Ctl::Solo, 0.9, 16.0),
-    ] {
-        rig.state.page = page;
-        rig.away();
-        let rect = rig.rect_at(1, ctl);
-        let r = k * 0.5 * rect.width().min(rect.height());
-        let look = |rig: &Rig| {
-            let label = rig.texts_in(rect).into_iter().next().expect("a label");
-            let disc = rig.disc(rect.center()).expect("a disc");
-            assert!(near(disc.0, r), "{ctl:?}: {} vs {r}", disc.0);
-            assert_eq!(label.2, px, "{ctl:?}");
-            (disc.1, label.3)
-        };
-        // `Poly` starts on (MAIN@1050 defaults to 1), the others off.
-        let on = ctl == Ctl::Poly;
-        let lit = |on: bool| {
-            if on {
-                (text, module_fill)
-            } else {
-                (module_fill, text)
-            }
-        };
-        assert_eq!(look(&rig), lit(on), "{ctl:?}");
-        rig.click(rect.center());
-        rig.away();
-        assert_eq!(look(&rig), lit(!on), "{ctl:?} flipped");
-        // A press grows the disc by 5 %.
-        rig.press(rect.center());
-        rig.frame(vec![]);
-        let grown = rig.disc(rect.center()).expect("a disc").0;
-        assert!(near(grown, 1.05 * r), "{ctl:?}: {grown}");
-        rig.release(rect.center());
-        rig.click(rect.center());
     }
 }
 

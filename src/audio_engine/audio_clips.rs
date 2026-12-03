@@ -136,13 +136,10 @@ fn envelope(clip: &Clip, env_param: i16) -> Result<Clip, EngineError> {
             _ => None,
         })
         .collect();
-    automation_clip(
-        &Clip {
-            events,
-            ..clip.clone()
-        },
-        false,
-    )
+    automation_clip(&Clip {
+        events,
+        ..clip.clone()
+    })
 }
 
 /// The actions one loop pass of an audio clip adds, at most: its envelope steps, and a repetition's fade and start.

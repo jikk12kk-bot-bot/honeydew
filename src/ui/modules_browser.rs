@@ -766,12 +766,13 @@ pub(crate) fn sort_menu<T: Copy + PartialEq>(
     orderings: &[(T, &'static str)],
     current: T,
 ) -> PopupResult<T> {
-    let items: Vec<_> = (orderings.iter().enumerate())
+    let mut items: Vec<_> = (orderings.iter().enumerate())
         .map(|(row, &(sort, label))| PopupItem {
             current: sort == current,
             ..PopupItem::new(sort, 0, row, label)
         })
         .collect();
+    crate::ui::popup::picks(&mut items);
     modal(ctx, cx, id.with("sort menu"), at, &items)
 }
 

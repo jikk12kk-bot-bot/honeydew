@@ -41,6 +41,9 @@ pub struct PopupItem<T> {
     pub dot: bool,
     /// Selecting the item does not close the popup.
     pub keep_open: bool,
+    /// A value or setting ([`picks`]): a tap selects it and the popup stays open, showing it current; a double tap
+    /// selects it and closes the popup. Over `keep_open`.
+    pub pick: bool,
     /// The value the menu stands for: drawn as a `background` bar with a `text` label.
     pub current: bool,
 }
@@ -62,12 +65,21 @@ impl<T> PopupItem<T> {
             disabled: false,
             dot: false,
             keep_open: false,
+            pick: false,
             current: false,
         }
     }
 
     pub fn is_header(&self) -> bool {
         self.id.is_none()
+    }
+}
+
+/// Makes every selectable item of a value or setting menu a pick ([`PopupItem::pick`]): one tap selects and keeps the
+/// menu open, a double tap selects and closes it, a tap outside closes it. Command menus close at a tap, as before.
+pub fn picks<T>(items: &mut [PopupItem<T>]) {
+    for item in items.iter_mut().filter(|i| !i.is_header()) {
+        item.pick = true;
     }
 }
 
@@ -281,7 +293,10 @@ fn show_as<T: Copy>(
                 }
                 if response.clicked() {
                     result.selected = Some(value);
-                    result.close |= !item.keep_open;
+                    result.close |= match item.pick {
+                        true => response.double_clicked(),
+                        false => !item.keep_open,
+                    };
                 }
             }
             // The current item inverts: a `background` bar under a `text` label. Only `disabled` dims: the item is

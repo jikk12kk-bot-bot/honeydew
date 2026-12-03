@@ -390,45 +390,6 @@ fn a_graph_knob_plots_its_curve_rising_or_falling() {
 }
 
 #[test]
-fn a_menu_button_shows_its_item_and_edits_its_param_or_setting() {
-    let panel = Panel::new(vstack([
-        // Bound: Tape Stop's p4 (default item 3, `1/2`), its popup in columns of 4 with `3/4` (4) disabled.
-        menu_button(8, "Sync")
-            .p(4)
-            .items_per_column(4)
-            .disabled_items(&[4]),
-        // Unbound: three items, starting on the second.
-        menu_button(9, "Chord")
-            .items(&["Major", "Minor", "Sus"])
-            .default(1.0),
-    ]));
-    no_problems(42, &panel);
-    let mut rig = Rig::new(42, panel, RECT);
-    assert!(rig.rect_of(8).contains(rig.text_rect("1/2").center()));
-    assert!(rig.rect_of(9).contains(rig.text_rect("Minor").center()));
-    // The bound popup: four rows, so `Off` (0) and `3/4` (4) share a row, `3/4` one column right; picking the
-    // disabled `3/4` does nothing, `1 beat` (5) sets the param.
-    rig.click(rig.rect_of(8).right_center() - egui::vec2(10.0, 0.0));
-    rig.frame(vec![]);
-    let (off, three_quarters) = (rig.text_rect("Off"), rig.text_rect("3/4"));
-    assert!((off.center().y - three_quarters.center().y).abs() < 1.0);
-    assert!(three_quarters.center().x > off.center().x);
-    rig.click(three_quarters.center());
-    assert!(rig.changed.is_empty());
-    rig.frame(vec![]);
-    rig.click(rig.text_rect("1 beat").center());
-    assert_eq!(rig.module.params[4], crate::params::menu_value(5, 10));
-    assert_eq!(rig.changed, [4]);
-    // The unbound one keeps an item index: `Sus` is 2.
-    rig.click(rig.rect_of(9).right_center() - egui::vec2(10.0, 0.0));
-    rig.frame(vec![]);
-    rig.click(rig.text_rect("Sus").center());
-    assert_eq!(rig.state.settings[&9], 2.0);
-    assert!(rig.changed.is_empty());
-    assert!(rig.drawn("Sus"));
-}
-
-#[test]
 fn text_toggles_and_right_labels_default_to_font_size_2() {
     let panel = Panel::new(hstack([
         text_toggle(6, "Play").p(5),

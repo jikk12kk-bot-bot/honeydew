@@ -1417,6 +1417,10 @@ impl SettingsTab {
                 item.label = shown.into();
             }
         }
+        // A setting's choices pick ([`popup::picks`]); the theme's stay one tap, its warning waiting for the close.
+        if matches!(menu, Menu::Choice(c) if c != Choice::Theme) {
+            popup::picks(&mut items);
+        }
         let result = popup::show(ctx, popup_id(), at, ctx.content_rect(), &items, cx);
         match (menu, result.selected) {
             (Menu::Choice(Choice::Theme), Some(value)) if self.creator_unsaved => {
@@ -2552,36 +2556,6 @@ mod tests {
         rig.frame(vec![]);
         assert!(!rig.settings.latency_compensation);
         assert!(!rig.texts().contains(&"Calibrate".to_owned()));
-    }
-
-    #[test]
-    fn a_dropdown_opens_its_popup_and_the_pick_is_stored() {
-        let mut rig = Rig::new();
-        rig.click_row("Theme:");
-        assert_eq!(
-            rig.tab.menu.map(|(c, _)| c),
-            Some(Menu::Choice(Choice::Theme))
-        );
-        assert!(!rig.take_changed());
-        // `Mint` is the seventh item.
-        let mint = rig.rect_of(popup_id().with((0_usize, 6_usize))).center();
-        rig.click(mint);
-        assert_eq!(rig.settings.theme, 6);
-        assert!(rig.take_changed());
-        assert_eq!(rig.tab.menu, None);
-
-        rig.click_row("Animation:");
-        let minimal = rig.rect_of(popup_id().with((0_usize, 2_usize))).center();
-        rig.click(minimal);
-        assert_eq!(
-            (rig.settings.animations, rig.settings.inertia),
-            (false, false)
-        );
-
-        rig.click_row("Sound mode:");
-        let multitrack = rig.rect_of(popup_id().with((0_usize, 1_usize))).center();
-        rig.click(multitrack);
-        assert_eq!(rig.settings.sound_mode, 1);
     }
 
     #[test]

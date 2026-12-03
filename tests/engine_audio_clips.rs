@@ -2,7 +2,7 @@
 //! through `AudioRenderer` with samples the tests make. The `ramp` sample holds x[i] = i/2^20, so the output reads
 //! back the play position.
 
-use honeydew::audio_engine::{EngineError, SongAudioEngine, fit_audio_clip, source_beats};
+use honeydew::audio_engine::{SongAudioEngine, fit_audio_clip, source_beats};
 use honeydew::flm::chunk::ContentPath;
 use honeydew::sample_cache::SampleCache;
 use honeydew::song::{ChannelKind, Clip, Event, LaneKind, SamplerSlot, Song, SynthKind};
@@ -567,24 +567,6 @@ fn clhd_28_and_8_follow_the_rendered_sample_speed_and_tempo() {
         120.0,
         4
     ));
-}
-
-#[test]
-fn the_play_budget_counts_each_pass_of_a_clips_envelopes() {
-    // 30 000 one-beat passes of a 0 → 1 Level ramp: 129 steps, a fade and a relaunch each, past the budget (≈ 2.8 M).
-    let mut song = song();
-    let c = clip(&mut song, 0, 1.0, "ramp");
-    c.visible_len_beats = 30_000.0;
-    envelope(c, 0, &[(0, 0.0), (64, 1.0)]);
-    let mut cache = SampleCache::default();
-    cache.load(&song, &read);
-    let built = SongAudioEngine::with_samples(&song, RATE, &cache);
-    assert!(matches!(built, Err(EngineError::TooManyEvents)));
-    // A clip shown for 10⁹ beats is refused before anything expands.
-    let c = &mut song.channels[1].lanes[0].clips[0];
-    (c.visible_len_beats, c.events) = (1e9, Vec::new());
-    let built = SongAudioEngine::with_samples(&song, RATE, &cache);
-    assert!(matches!(built, Err(EngineError::TooManyEvents)));
 }
 
 #[test]

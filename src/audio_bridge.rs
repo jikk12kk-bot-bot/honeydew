@@ -154,7 +154,7 @@ impl SongAudioBridge {
                     let lookback = (clip.loop_len_beats * f64::from(PPQ)).ceil() as u64;
                     let lookback = lookback.saturating_add(1);
                     let from = song_tick.saturating_sub(lookback).max(clip_start);
-                    let playback = playback_clip(clip, fine(lane))?;
+                    let playback = playback_clip(clip)?;
                     for (tick, event) in playback.events_in_song_range(from, end_tick) {
                         if let Event::Automation { value, .. } = event {
                             valid_value(*value)?;
@@ -222,7 +222,7 @@ impl SongAudioBridge {
                 };
                 for clip in playing_clips(lane) {
                     validate_clip(clip)?;
-                    let playback = playback_clip(clip, fine(lane))?;
+                    let playback = playback_clip(clip)?;
                     for (tick, event) in playback.events_in_song_range(start_tick, end_tick as u64)
                     {
                         if let Event::Automation { value, .. } = event {
@@ -388,13 +388,10 @@ fn valid_value(value: f32) -> Result<(), SongAudioError> {
     }
 }
 
-/// Whether `lane` plays its curves finely ([`AutomationClip::fine`]): a channel's Pitch Bend.
-pub(crate) fn fine(lane: &Lane) -> bool {
-    lane.target == Some(SongTarget::PITCH_BEND)
-}
-
-/// `clip`'s playback events: its points and the steps between them, [`fine`] ones if so.
-fn playback_clip(clip: &Clip, fine: bool) -> Result<Clip, SongAudioError> {
+/// `clip`'s playback events: its points and the steps between them, fine ones ([`AutomationClip::fine`]: a step a
+/// tick wherever the value changes, not 128 levels), as every lane plays its curves. The editor's top row plays the
+/// target's top ([`crate::song::points::played`]), and the clip's end plays its last point ([`end_on_last_point`]).
+fn playback_clip(clip: &Clip) -> Result<Clip, SongAudioError> {
     validate_clip(clip)?;
     let mut points = Vec::new();
     for event in &clip.events {
@@ -407,7 +404,7 @@ fn playback_clip(clip: &Clip, fine: bool) -> Result<Clip, SongAudioError> {
             valid_value(*value)?;
             points.push(AutomationPoint {
                 tick: u64::from(*pos),
-                value: (f64::from(*value) * 65535.0).round() as u16,
+                value: crate::song::points::played((f64::from(*value) * 65535.0).round() as u16),
                 shape: crate::song::points::shape_at(clip, *pos),
             });
         }
@@ -415,11 +412,9 @@ fn playback_clip(clip: &Clip, fine: bool) -> Result<Clip, SongAudioError> {
     if points.is_empty() {
         return Ok(clip.clone());
     }
-    let mut generated =
-        AutomationClip::new(0, 1, 1, 0, 1, points).map_err(|_| SongAudioError::InvalidValue)?;
-    if fine {
-        generated = generated.fine();
-    }
+    let generated = AutomationClip::new(0, 1, 1, 0, 1, points)
+        .map_err(|_| SongAudioError::InvalidValue)?
+        .fine();
     let mut playback = clip.clone();
     playback.events = generated
         .events()
@@ -432,7 +427,61 @@ fn playback_clip(clip: &Clip, fine: bool) -> Result<Clip, SongAudioError> {
             })
         })
         .collect::<Result<_, _>>()?;
+    end_on_last_point(&mut playback);
     Ok(playback)
+}
+
+/// The last point of `playback` (sorted) on or past the end of its last pass also plays at that pass's last tick: a step
+/// there with its value, in place of any step the curve had on that tick. A point there would play only as the next
+/// pass starts (its own first point winning there) or, past a cut, never: so a ramp to it ends at its value (a fade to
+/// 0 % ends silent, not a step above). The end is the loop's, or a clip cut inside its first pass (no offset) the cut's,
+/// where only a point right on it counts (one past it is hidden, the curve goes on there).
+pub(crate) fn end_on_last_point(playback: &mut Clip) {
+    let Some(lp) = playback.loop_ticks() else {
+        return;
+    };
+    let visible = playback.visible_ticks();
+    let cut = (playback.offset_beats * f64::from(PPQ)).rem_euclid(lp) == 0.0 && visible < lp;
+    // The last tick a pass plays: the loop (or the cut pass) is [0, end).
+    let last_in = if cut { visible } else { lp }.ceil() - 1.0;
+    let mut points = (playback.events.iter()).filter_map(|e| match *e {
+        Event::Automation {
+            pos,
+            value,
+            control: true,
+        } => Some((pos, value)),
+        _ => None,
+    });
+    let found = if cut {
+        let after = points.find(|&(pos, _)| f64::from(pos) > last_in);
+        after.filter(|&(pos, _)| f64::from(pos) <= last_in + 1.0)
+    } else {
+        points
+            .next_back()
+            .filter(|&(pos, _)| f64::from(pos) > last_in)
+    };
+    let Some((_, value)) = found else {
+        return;
+    };
+    if last_in < 1.0 {
+        return;
+    }
+    let tick = last_in as u32;
+    let earlier = (playback.events.iter())
+        .any(|e| matches!(*e, Event::Automation { pos, control: true, .. } if pos <= tick));
+    if !earlier {
+        return;
+    }
+    let stray =
+        |e: &Event| matches!(*e, Event::Automation { pos, control: false, .. } if pos == tick);
+    (playback.events).retain(|e| !stray(e));
+    let at = playback.events.partition_point(|e| e.pos() <= tick);
+    let step = Event::Automation {
+        pos: tick,
+        value,
+        control: false,
+    };
+    playback.events.insert(at, step);
 }
 
 /// The clip's visible length in beats ([`Clip::visible_ticks`]: a length ≤ 0 shows the source, else the loop).

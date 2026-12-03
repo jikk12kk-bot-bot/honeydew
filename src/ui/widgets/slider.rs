@@ -137,10 +137,16 @@ fn slider(
         }
         false => (font.clone(), value_h),
     };
+    // In the compact layout, the value's bottom: the thumb and the track stay below it, never over the number.
+    let value_bottom = c.rect.top() + label_h + value_h;
     if compact {
         let rest = thumb_radius(0.0, t);
-        let want = c.rect.top() + label_h + value_h + m.u(ABOVE_GAP) + rest;
-        let y = want.min(c.rect.bottom() - rest).max(track.center().y);
+        let want = value_bottom + m.u(ABOVE_GAP) + rest;
+        let clear = value_bottom + m.u(ABOVE_GAP) + track.height() / 2.0;
+        let y = want
+            .min(c.rect.bottom() - rest)
+            .max(clear)
+            .max(track.center().y);
         track = track.translate(vec2(0.0, y - track.center().y));
         body = c.rect.with_min_y(c.rect.top() + label_h);
     }
@@ -181,14 +187,12 @@ fn slider(
     }
     if horizontal && let Some(align) = c.value_above {
         if compact {
-            let top = c.rect.top() + label_h;
-            let bottom = top + value_h;
             value_at(
                 painter,
                 cx,
                 c,
                 track,
-                bottom,
+                value_bottom,
                 align,
                 (value_font, display(v)),
             );
@@ -199,8 +203,10 @@ fn slider(
     painter.rect_filled(track, 0.0, body_ink);
     painter.rect_filled(fill(track, horizontal, v, c.bipolar), 0.0, ink);
     let (center, r) = thumb(track, horizontal, v, c.bipolar, t);
+    // Compact, the thumb grows no higher than the value's bottom (a gap under it): no thumb covers the number.
     let r = if compact {
-        r.min(c.rect.bottom() - center.y).max(0.0)
+        let under_value = center.y - value_bottom - m.u(ABOVE_GAP);
+        r.min(c.rect.bottom() - center.y).min(under_value).max(0.0)
     } else {
         fitted_radius(r, body)
     };

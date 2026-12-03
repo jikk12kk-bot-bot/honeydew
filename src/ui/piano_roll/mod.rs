@@ -2147,6 +2147,7 @@ impl PianoRoll {
                     ..PopupItem::new(Pick::Ghosts(on), 3, 9 + usize::from(!on), label)
                 });
                 items.extend([PopupItem::header(3, 8, "Ghosts")].into_iter().chain(shown));
+                popup::picks(&mut items);
                 let result =
                     popup::show(ctx, id.with("snap_menu"), snap_center, bounds, &items, cx);
                 match result.selected {

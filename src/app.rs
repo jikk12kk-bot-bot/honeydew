@@ -2983,8 +2983,6 @@ impl HoneydewApp {
             Some(edit) => self.song_edited(edit, tick),
             None => {}
         }
-        // After its step: a playlist delete asks whether what it emptied goes too (`app/tracks.rs`).
-        self.ask_emptied();
         // `Replace sample...`'s closed picker asks before it replaces (`app/tracks.rs`).
         self.ask_replace();
         // Removing a drum row clears the undo history, the removal's step too.
