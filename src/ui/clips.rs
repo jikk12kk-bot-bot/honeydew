@@ -41,7 +41,7 @@ use crate::metrics::{FontSize, Metrics};
 use crate::project_files::ProjectFiles;
 use crate::sample_cache::{self, SampleCache, Waveform};
 use crate::song::{
-    Channel, ChannelKind, Clip, DrumGrid, Event, Lane, LaneKind, MAX_PLAYS_A_PIXEL, PPQ, Song,
+    Channel, Clip, DrumGrid, Event, Lane, LaneKind, MAX_PLAYS_A_PIXEL, PPQ, Song,
     TimeSig,
 };
 use crate::theme::{Rgba, Theme, ThemeColors, channel_color};

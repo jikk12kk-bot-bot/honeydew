@@ -104,6 +104,25 @@ impl Rig {
         self.click_id(item(at.0, at.1));
         self.frame(vec![]);
     }
+
+    /// Answers the open message: `Yes` (row `lines`) or `No` (the row after).
+    fn answer(&mut self, yes: bool) {
+        let Some(Overlay::Message { lines, .. }) = self.overlays().last().cloned() else {
+            panic!("no message: {:?}", self.overlays());
+        };
+        let row = lines.len() + usize::from(!yes);
+        self.frame(vec![]);
+        self.click_id(Id::new("message").with((0_usize, row)));
+        self.frame(vec![]);
+    }
+
+    /// The open message's lines.
+    fn message(&self) -> Vec<String> {
+        match self.overlays().last() {
+            Some(Overlay::Message { lines, .. }) => lines.clone(),
+            other => panic!("no message: {other:?}"),
+        }
+    }
 }
 
 #[test]

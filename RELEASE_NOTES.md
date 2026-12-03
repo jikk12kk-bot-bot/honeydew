@@ -1,18 +1,22 @@
-# Honeydew 0.0.17: piano roll clips menu, two-level Sidechain menu, Spectral Ducker
+# Honeydew 0.0.18: smooth automation, pick menus, compact drum mixer
 
-## Piano roll
-- Tap the channel name at the top-left of the grid to open a clips menu. It lists only the clips whose ghost notes you can see right now, each by its channel name (plus `· bar N` when a channel has more than one there). Pick one to switch to that clip at the same zoom and position. Drum channels are not listed.
-- Long-pressing a ghost note no longer switches clips. It now selects with a box, the same as anywhere else on the grid.
+## Automation
+- Every automation lane now moves smoothly, the way Pitch Bend already did, instead of stepping through 128 levels. Filter sweeps and fades no longer step.
+- A point on the top row now plays the real top of the range (for example 20171.1 Hz rather than 20168.9 Hz on a filter's cutoff).
+- A last point placed exactly at a clip's cut end now plays its value, so a ramp ends on that value (20171.1 Hz, not 18039.9 Hz). Points at the loop end still work as before.
 
-## Sidechain
-- The Sidechain menu now has two levels. The first row is `Off`, then each channel is listed once.
-- Tapping a drum channel uses the whole drum straight away and opens a second list beside it with that drum's pads. Pick a pad to use only that pad, which closes both lists. Tapping `Off` or another channel closes the pad list, and tapping another drum switches the pad list to its pads.
+## Menus
+- In value and setting menus, one tap picks an item and leaves the menu open so you can try another. A double tap picks it and closes the menu, and tapping outside closes it too. This covers the snap menus, the Sidechain menu, the OUT menu, sort menus, spinner lists, Settings choices, Song Options, and the instrument builder's roles.
+- Command menus (≡, the track menu's Delete/Rename/Clone/Paste, and so on) still close after one tap.
+- Sidechain: drum rows that have pads show `›`. One tap on a drum uses the whole drum and opens its pads, and a double tap picks it and closes the menu. Pads work the same way.
 
-## Drums
-- The `Timing` slider (random early/late hits) is removed from the step sequencer's Swing popup, along with its effect on playback. Songs that used it open fine and play their hits exactly on the grid.
+## Deleting
+- Delete Track on a track with clips removes the clips and keeps the empty track. The "Delete empty tracks?" question is gone.
+- Deleting clips in the playlist no longer asks whether to delete the tracks or channels it left empty. They stay. `Delete channel?` still asks.
 
-## New module: Spectral Ducker
-- Frequency-selective sidechain ducking (like Trackspacer). Put it on a channel (say a piano) and set its Sidechain to another channel (say the bass). The piano is turned down only at the frequencies the bass is playing at that moment, in many narrow bands: low bass notes duck the lows, higher notes duck higher, and low plus mid content ducks both. No bands are fixed.
-- Controls: `Amount` (the deepest cut, up to 30 dB), `Attack`, `Release`, and `Low`/`High` to limit the range it works in (the whole range by default). Mix is the rack's.
-- It adds no latency. With no sidechain set, it passes the audio through unchanged.
-- It is listed under FILTER in the Modules browser. Its display shows the sidechain's spectrum and how much each band is cut.
+## Mixers
+- The drum editor's Mixer page is now compact, like the playlist's mixer when zoomed out: a smaller Mute pill and Solo disc, slimmer bars, and the dB number above the Level bar on the left at the same 8 pt size.
+- No slider thumb covers a value number any more: drum dB and pan, the playlist mixer's pan, and automation rows such as the master's Filter (`Hz`, `%`).
+
+## Spectral Ducker
+- `Amount` now goes up to 60 dB. The default is still 15 dB. Songs saved with 0.0.17 open with their Amount doubled (a 10 dB setting opens as 20 dB).

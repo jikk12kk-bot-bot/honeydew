@@ -219,13 +219,21 @@ pub const CONTROLS_H: f32 = 75.0;
 /// What a double click or `Reset` sets the strip's Level slider to.
 const LEVEL_RESET: f32 = 0.90909;
 
-/// `Solo` and `REV`: k 0.9, 8 pt; `Poly`: k 0.8, 10 pt.
+/// `REV`: k 0.9, 8 pt; `Poly`: k 0.8, 10 pt.
 const SOLO_REV: Kind = Kind::Disc(0.9, FontSize::Pt8);
 const POLY: Kind = Kind::Disc(0.8, FontSize::Pt10);
 
+/// The Mixer page's `Solo`: the playlist mixer's disc, k 0.8, 8 pt.
+const MIX_SOLO: Kind = Kind::Disc(0.8, FontSize::Pt8);
+/// The Mixer page's controls at most this tall (U), centred in the page row: the playlist mixer's zoomed-out row, so
+/// the pill, the disc and the bars stay small, and each bar's value sits above it (the level's from the left).
+const MIX_H: f32 = 1.75;
+/// The Mixer page's `Mute` and `Solo` cells at most this wide (U), as the playlist mixer's.
+const MIX_CELL_W: f32 = 1.5;
+
 const MIX: [Spec; 4] = [
     spec(Ctl::Mute, Kind::Pill, "", Some(3), 1.0, 0.0),
-    spec(Ctl::Solo, SOLO_REV, "Solo", Some(4), 1.0, 0.0),
+    spec(Ctl::Solo, MIX_SOLO, "Solo", Some(4), 1.0, 0.0),
     spec(Ctl::Pan, Kind::HSlider, "", Some(1), 2.0, 0.0),
     spec(Ctl::Level, Kind::HSlider, "", Some(0), 4.0, 0.0),
 ];
@@ -276,6 +284,17 @@ const OPTIONS: [Spec; 4] = [
         0.0,
     ),
 ];
+
+/// A Mixer page control's drawn rect in its page cell `rect` (points, `u` per U): at most [`MIX_H`] tall and, for
+/// `Mute` and `Solo`, [`MIX_CELL_W`] wide, centred. Every other control keeps its cell.
+fn mix_rect(ctl: Ctl, rect: Rect, u: f32) -> Rect {
+    let w = match ctl {
+        Ctl::Mute | Ctl::Solo => rect.width().min(MIX_CELL_W * u),
+        Ctl::Pan | Ctl::Level => rect.width(),
+        _ => return rect,
+    };
+    Rect::from_center_size(rect.center(), vec2(w, rect.height().min(MIX_H * u)))
+}
 
 fn page_specs(page: StripPage) -> &'static [Spec] {
     match page {
@@ -708,6 +727,7 @@ fn control(
     channel: Color32,
 ) -> Option<DrumsAction> {
     let colors = &cx.theme.colors;
+    let rect = mix_rect(spec.ctl, rect, cx.m.u(1.0));
     let pspec = spec.param.map(|p| DRUM_SLOT_PARAMS[p]);
     // Unbound knobs rest at the middle: both are ± adjustments.
     let default = pspec.map_or(0.5, |p| p.default);
