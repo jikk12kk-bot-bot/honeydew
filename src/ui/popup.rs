@@ -41,8 +41,8 @@ pub struct PopupItem<T> {
     pub dot: bool,
     /// Selecting the item does not close the popup.
     pub keep_open: bool,
-    /// A pick ([`picks`]): a tap selects it and the popup stays open, showing it current; a double tap
-    /// selects it and closes the popup. Over `keep_open`.
+    /// A pick ([`picks`]): a tap selects it and the popup stays open, showing it current; the caller closes it (the
+    /// Sidechain menu at a second tap on the same item). Over `keep_open`.
     pub pick: bool,
     /// The value the menu stands for: drawn as a `background` bar with a `text` label.
     pub current: bool,
@@ -75,9 +75,9 @@ impl<T> PopupItem<T> {
     }
 }
 
-/// Makes every selectable item of a menu a pick ([`PopupItem::pick`]): one tap selects and keeps the menu open, a double
-/// tap selects and closes it, a tap outside closes it. Only the Sidechain menu picks so; every other menu closes at a
-/// tap.
+/// Makes every selectable item of a menu a pick ([`PopupItem::pick`]): a tap selects and keeps the menu open, a tap
+/// outside closes it, and the caller decides when a pick closes it. Only the Sidechain menu picks so (a double tap on
+/// one item closes it); every other menu closes at a tap.
 pub fn picks<T>(items: &mut [PopupItem<T>]) {
     for item in items.iter_mut().filter(|i| !i.is_header()) {
         item.pick = true;
@@ -325,10 +325,7 @@ fn show_as<T: Copy>(
                 }
                 if response.clicked() {
                     result.selected = Some(value);
-                    result.close |= match item.pick {
-                        true => response.double_clicked(),
-                        false => !item.keep_open,
-                    };
+                    result.close |= !item.pick && !item.keep_open;
                 }
             }
             // The current item inverts: a `background` bar under a `text` label. Only `disabled` dims: the item is

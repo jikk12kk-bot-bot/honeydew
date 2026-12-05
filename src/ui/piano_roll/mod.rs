@@ -152,7 +152,7 @@ use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines, mark_spacing};
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
 use crate::ui::insert;
-use crate::ui::keyboard::{key_name, octave_label};
+use crate::ui::keyboard::key_name;
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y, Zones};
@@ -3018,10 +3018,10 @@ fn paint_slide(painter: &egui::Painter, r: Rect, ink: Color32, m: &crate::metric
 /// key in `whiteKey` or `blackKey` while the key is in the project scale `(root, mask)` (every key under Chromatic),
 /// else in `whiteKeyDisabled` or `blackKeyDisabled`, and a 1 px `background` α 0.3 line where two white keys meet
 /// (under each C and F). Each row of the scale's root has a channel-colour bar down its left edge (the root marker, as
-/// the keyboard marks the root); each C has its octave label in `blackKeyDisabled` (as a root white key's label),
-/// left-aligned after the bar's room and centred on the row. With
+/// the keyboard marks the root) and its name with its octave (`C4`, `D4` with root D; as the keyboard labels the root)
+/// in `blackKeyDisabled`, left-aligned after the bar's room and centred on the row. With
 /// `key_names` every other in-scale key's name (no octave) sits there too, but no black key's under Chromatic, in the
-/// C labels' `blackKeyDisabled` (the keyboard's `whiteKeyDisabled` on a white key read too faint at row size, #77).
+/// root labels' `blackKeyDisabled` (the keyboard's `whiteKeyDisabled` on a white key read too faint at row size, #77).
 fn paint_keys(
     painter: &egui::Painter,
     keys: Rect,
@@ -3056,12 +3056,10 @@ fn paint_keys(
     let chromatic = mask == SCALE_MASKS[CHROMATIC];
     for key in rows {
         let r = row(key);
-        // The root marker sits on the scale's root, as the keyboard marks it; the octave labels stay on C.
-        if key % 12 == root % 12 {
+        // The root marker and the octave labels sit on the scale's root, as the keyboard marks them (`D4` with root D).
+        let text = if key % 12 == root % 12 {
             painter.rect_filled(r.with_max_x(r.left() + bar), 0.0, color.to_color32());
-        }
-        let text = if key % 12 == 0 {
-            octave_label(key, middle_c_is_c4)
+            key_name(key, true, middle_c_is_c4)
         } else if key_names && in_scale(key, root, mask) && !(black(key) && chromatic) {
             key_name(key, false, middle_c_is_c4)
         } else {

@@ -56,60 +56,15 @@ fn spinner_texts_are_drawn_in_full_centred_on_caption_and_value() {
 }
 
 #[test]
-fn the_chevrons_step_one_item_and_stop_at_the_ends() {
-    let mut rig = Rig::new(Kind::Spinner, 0.5);
-    // `^` goes up the list (item 2 → 1), `v` down it.
-    rig.click(UP);
-    assert_eq!(rig.value, 0.25);
-    assert!(rig.changed && !rig.popup_is_open());
-    rig.click(UP);
-    assert_eq!(rig.value, 0.0);
-    // Clamped, not wrapped, and nothing is reported.
-    rig.click(UP);
-    assert_eq!(rig.value, 0.0);
-    assert!(!rig.changed);
-    for want in [0.25, 0.5, 0.75, 1.0] {
-        rig.click(DOWN);
-        assert_eq!(rig.value, want);
-    }
-    rig.click(DOWN);
-    assert_eq!(rig.value, 1.0);
-    assert!(!rig.changed && !rig.popup_is_open());
-}
-
-#[test]
-fn stepping_walks_every_item_for_any_item_count() {
-    for n in [1, 2, 3, 5, 8, 12] {
-        let mut rig = Rig::new(Kind::Spinner, 0.0);
-        rig.items = &ITEMS[..n];
+fn a_tap_on_a_chevron_opens_the_popup_and_steps_nothing() {
+    for at in [UP, DOWN] {
+        let mut rig = Rig::new(Kind::Spinner, 0.5);
+        rig.click(at);
+        assert_eq!(rig.value, 0.5);
+        assert!(!rig.changed);
         rig.frame(vec![]);
-        for (k, name) in ITEMS.iter().take(n).enumerate() {
-            assert_eq!(rig.value, menu_value(k, n), "{k} of {n}");
-            let shown = texts(&rig.shapes);
-            assert!(shown.iter().any(|(s, ..)| s == name), "{k} of {n}");
-            rig.click(DOWN);
-        }
-        // Past the last item: it stays.
-        assert_eq!(rig.value, menu_value(n - 1, n));
+        assert!(rig.popup_is_open(), "{at:?}");
     }
-}
-
-#[test]
-fn stepping_from_an_off_grid_value_snaps_to_the_next_item() {
-    // 0.3 on five items reads item 1; one step down is item 2 (0.5), one up is item 0.
-    let mut rig = Rig::new(Kind::Spinner, 0.3);
-    rig.click(DOWN);
-    assert_eq!(rig.value, 0.5);
-    let mut rig = Rig::new(Kind::Spinner, 0.3);
-    rig.click(UP);
-    assert_eq!(rig.value, 0.0);
-    // Garbage in reads as the first item.
-    let mut rig = Rig::new(Kind::Spinner, f32::NAN);
-    assert!(texts(&rig.shapes).iter().any(|(s, ..)| s == "Sine"));
-    rig.click(DOWN);
-    assert_eq!(rig.value, 0.25);
-    let rig = Rig::new(Kind::Spinner, 7.0);
-    assert!(texts(&rig.shapes).iter().any(|(s, ..)| s == "Noise"));
 }
 
 #[test]
@@ -244,7 +199,7 @@ fn a_multi_column_popup_fills_its_columns_top_to_bottom() {
 }
 
 #[test]
-fn a_disabled_item_cannot_be_picked_and_the_chevrons_skip_it() {
+fn a_disabled_item_cannot_be_picked() {
     // The Scale's `Custom` (its last item) shows but cannot be picked.
     let mut rig = Rig::new(Kind::Spinner, menu_value(1, 5));
     rig.disabled_items = &[2, 4];
@@ -252,18 +207,6 @@ fn a_disabled_item_cannot_be_picked_and_the_chevrons_skip_it() {
     rig.pick(menu, 2);
     assert_eq!(rig.value, menu_value(1, 5));
     assert!(!rig.changed);
-    rig.frame(vec![]);
-    if rig.popup_is_open() {
-        rig.click(pos2(0.0, 0.0));
-    }
-    // `v` from item 1 jumps over item 2 to item 3, and stays there: item 4 is disabled too.
-    rig.click(DOWN);
-    assert_eq!(rig.value, menu_value(3, 5));
-    rig.click(DOWN);
-    assert_eq!(rig.value, menu_value(3, 5));
-    assert!(!rig.changed);
-    rig.click(UP);
-    assert_eq!(rig.value, menu_value(1, 5));
 }
 
 #[test]

@@ -1437,27 +1437,10 @@ fn the_header_row_follows_section_3_3() {
             r(1600.0, 88.0, 1700.0, 222.0)
         ]
     );
-    // The preset button is the name's 10 pt width + 0.4 U, at most 4.5 U.
+    // The preset button is the name's 10 pt width + 0.4 U, at most 6.5 U.
     assert_eq!(preset_width(150.0, 100.0), 1.9);
     assert_eq!(preset_width(400.0, 100.0), 4.4);
-    assert_eq!(preset_width(900.0, 100.0), 4.5);
-    // The ▶ (0.175 U wide, 0.35 U tall), 0.175 U past the button's edge: ▶ in its cell, ◀ mirrored.
-    assert_eq!(
-        step_triangle(next, 100.0, true),
-        [
-            pos2(1617.5, 137.5),
-            pos2(1617.5, 172.5),
-            pos2(1635.0, 155.0)
-        ]
-    );
-    assert_eq!(
-        step_triangle(previous, 100.0, false),
-        [
-            pos2(1382.5, 172.5),
-            pos2(1382.5, 137.5),
-            pos2(1365.0, 155.0)
-        ]
-    );
+    assert_eq!(preset_width(900.0, 100.0), 6.5);
 }
 
 #[test]
