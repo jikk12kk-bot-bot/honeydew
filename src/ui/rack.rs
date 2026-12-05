@@ -2816,15 +2816,8 @@ impl RackPanel {
             (_, name) => name.to_owned(),
         };
         let preset_w = preset_width(text_width(ui, &preset, m.font_id(FontSize::Pt10)), m.u(1.0));
-        let [
-            toggle,
-            icon,
-            name,
-            preset_rect,
-            menu,
-            popout,
-            ..
-        ] = header_row(card * ppp, u, preset_w, false, has_popout).map(|r| r / ppp);
+        let [toggle, icon, name, preset_rect, menu, popout, ..] =
+            header_row(card * ppp, u, preset_w, false, has_popout).map(|r| r / ppp);
         // The module-name label (its cell in the header row) takes the card's own gestures, not the header's buttons.
         let header_id = base.with("header");
         let mut held = ui.interact(name, header_id, Sense::click());
