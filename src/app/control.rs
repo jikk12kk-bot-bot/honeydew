@@ -32,7 +32,7 @@ use super::HoneydewApp;
 
 mod edits;
 
-const MAX_REQUEST: u64 = 256 * 1024;
+const MAX_REQUEST: u64 = 8 * 1024 * 1024;
 /// An HTTP request's head, at most.
 const MAX_HEAD: usize = 16 * 1024;
 /// Connections served at once; more wait in the listen queue.
@@ -50,8 +50,13 @@ const CLIENT_TIME_MS: u64 = 5 * 60 * 1000;
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS: &str = "Read get_song before edits; channels, modules and clips are named by their IDs. \
 Notes: apply_arrangement adds or replaces clips (one undo step, up to 256 bars); get_clip reads one, edit_notes edits \
-its notes, edit_clip moves, duplicates, resizes or mutes it, delete_clip removes it; add_automation draws automation. \
-set_song sets tempo, time signature, key, scale and loop. undo and redo are Honeydew's own Undo and Redo buttons. \
+its notes (pan, slide, a drum hit's pitch and repeat too), edit_clip moves, duplicates, resizes, offsets or mutes it, \
+split_clip slices it, delete_clip removes it; add_automation draws automation (channel, send, module, drum pad or \
+tempo), edit_automation edits its points, delete_automation_track removes a track. set_song sets title, tempo, time \
+signature, key, scale and loop; edit_channel renames, recolours and reorders channels. undo and redo are Honeydew's \
+own Undo and Redo buttons. Drums: get_drum_pads, list_samples and edit_drum_pads add, clone, remove, move and set \
+pads. Files: save_song, list_songs, open_song, new_song, export_song (audio, video, MIDI, archives) and save_preset \
+(a module, rack or drum kit); Honeydew asks the user before anything unsaved is discarded or a file overwritten. \
 Sound design: list_modules shows what a rack can take; add_module, remove_module and move_module build a channel's \
 rack (the signal runs top to bottom: note effects, the instrument, then effects; a drum pad has its own rack too), so \
 you can make your own synth or effect chain; get_module_params then set_module_params dial each module in, by \
@@ -857,7 +862,7 @@ mod tests {
     use super::*;
 
     /// The tools listed: `get_instrument_params` and `set_instrument_params` are only kept for older adapters.
-    const TOOL_COUNT: usize = 32;
+    const TOOL_COUNT: usize = 45;
 
     #[test]
     fn every_tool_has_a_schema_annotations_and_an_action() {

@@ -29,11 +29,18 @@ use crate::ui::modules_browser::{
 use crate::ui::views::SongEdit;
 
 mod more;
+mod reach;
 
 type Answer = Result<Value, String>;
 
 /// How many sound edits `revert_sound_edit` can take back.
 const SOUND_STEPS: usize = 64;
+/// The most tracks one `apply_arrangement` writes.
+const MAX_TRACKS: usize = 64;
+/// The most notes one `apply_arrangement` writes, all tracks together.
+const MAX_ARRANGED_NOTES: usize = 65_536;
+/// The most parameter changes one `set_module_params` (or `add_module`) makes.
+const MAX_PARAM_CHANGES: usize = 512;
 const NOTE_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
@@ -47,7 +54,7 @@ seek still work)";
 const READ_ONLY: &str = "Edits are turned off in Honeydew (Settings, MCP: Allow edits): you can read the song and \
 drive the transport only";
 /// The actions that change nothing: answered in the background and with `Allow edits` off too.
-const READS: [&str; 13] = [
+const READS: [&str; 16] = [
     "song",
     "get_transport",
     "instruments",
@@ -58,6 +65,9 @@ const READS: [&str; 13] = [
     "mixer",
     "get_clip",
     "list_presets",
+    "get_drum_pads",
+    "list_samples",
+    "list_songs",
     "play",
     "stop",
     "seek",
@@ -593,6 +603,14 @@ struct Note {
     /// MIDI key for a pitched instrument; drum pad index for a drum kit.
     key: u8,
     velocity: u8,
+    /// −1 (left) … 1 (right), 0 the centre (the default).
+    pan: Option<f64>,
+    /// A slide note (pitched tracks only): the notes sounding glide to it.
+    slide: Option<bool>,
+    /// A drum hit's own pitch, −12 … 12 semitones (drum tracks only).
+    pitch_semitones: Option<f64>,
+    /// A drum hit's repeat count, 0–7 (drum tracks only).
+    repeat: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -687,8 +705,8 @@ fn clip_end(clip: &Clip) -> f64 {
 
 /// Mutates only a clone. If any track is invalid, the caller's song stays untouched.
 fn arrange(song: &Song, request: Arrangement) -> Result<(Song, Vec<Value>), String> {
-    if request.tracks.is_empty() || request.tracks.len() > 16 {
-        return Err("provide 1–16 tracks".into());
+    if request.tracks.is_empty() || request.tracks.len() > MAX_TRACKS {
+        return Err(format!("provide 1–{MAX_TRACKS} tracks"));
     }
     let mut result = song.clone();
     if let Some(bpm) = request.tempo_bpm {
@@ -707,12 +725,17 @@ fn arrange(song: &Song, request: Arrangement) -> Result<(Song, Vec<Value>), Stri
                 more::MAX_BARS
             ));
         }
-        if pattern.notes.len() > 4096 {
-            return Err("at most 4096 notes per track: add more with edit_notes".into());
+        if pattern.notes.len() > more::MAX_CLIP_NOTES {
+            return Err(format!(
+                "at most {} notes per track: add more with edit_notes",
+                more::MAX_CLIP_NOTES
+            ));
         }
         event_count += pattern.notes.len();
-        if event_count > 8192 {
-            return Err("at most 8192 notes per arrangement".into());
+        if event_count > MAX_ARRANGED_NOTES {
+            return Err(format!(
+                "at most {MAX_ARRANGED_NOTES} notes per arrangement"
+            ));
         }
         let (index, replace) = match pattern.target {
             Target::Existing {
@@ -731,9 +754,9 @@ fn arrange(song: &Song, request: Arrangement) -> Result<(Song, Vec<Value>), Stri
                 (index, None)
             }
         };
-        let channel = &mut result.channels[index];
-        let lane = channel.lanes.first_mut().ok_or("channel has no track")?;
-        if !matches!(lane.kind, LaneKind::Notes | LaneKind::Drums) {
+        let channel = &result.channels[index];
+        let kind = channel.lanes.first().ok_or("channel has no track")?.kind;
+        if !matches!(kind, LaneKind::Notes | LaneKind::Drums) {
             return Err(format!(
                 "channel {} is not a note or drum track",
                 channel.id
@@ -744,54 +767,11 @@ fn arrange(song: &Song, request: Arrangement) -> Result<(Song, Vec<Value>), Stri
         let length = f64::from(pattern.bars) * bar_beats;
         let max_ticks = length * f64::from(PPQ);
         let mut events = Vec::with_capacity(pattern.notes.len());
-        for note in pattern.notes {
-            if !note.beat.is_finite()
-                || !note.length_beats.is_finite()
-                || note.beat < 0.0
-                || note.length_beats <= 0.0
-                || (note.beat + note.length_beats) * f64::from(PPQ) > max_ticks
-                || note.velocity == 0
-            {
-                return Err(
-                    "note beat/length must fit in the clip and velocity must be 1–255".into(),
-                );
-            }
-            let pos = (note.beat * f64::from(PPQ)).round() as u32;
-            let event = if lane.kind == LaneKind::Drums {
-                if channel
-                    .drum_kit
-                    .as_ref()
-                    .is_none_or(|kit| kit.pad_note(note.key as usize).is_none())
-                {
-                    return Err(format!(
-                        "drum pad {} is not present on channel {}",
-                        note.key, channel.id
-                    ));
-                }
-                Event::Drum {
-                    pos,
-                    len_beats: note.length_beats,
-                    pad: note.key,
-                    velocity: note.velocity,
-                    pan: Event::DEFAULT_PAN,
-                    value: Event::DEFAULT_PITCH,
-                    repeat: 0,
-                }
-            } else {
-                if note.key > 127 {
-                    return Err("MIDI keys must be 0–127".into());
-                }
-                Event::Note {
-                    pos,
-                    len_beats: note.length_beats,
-                    key: note.key,
-                    velocity: note.velocity,
-                    pan: Event::DEFAULT_PAN,
-                    slide: false,
-                }
-            };
-            events.push(event);
+        for note in &pattern.notes {
+            events.push(more::note_event(channel, kind, note, max_ticks)?);
         }
+        let channel = &mut result.channels[index];
+        let lane = channel.lanes.first_mut().expect("checked above");
         events.sort_by_key(Event::pos);
         // No clip may overlap another on the track (the replaced one aside).
         let end = f64::from(start_tick) + max_ticks;
@@ -866,6 +846,8 @@ fn parse_scale(text: &str) -> Option<usize> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SongSettings {
+    /// The song's title, which a save names its file after.
+    title: Option<String>,
     tempo_bpm: Option<f64>,
     beats_per_bar: Option<u8>,
     steps_per_beat: Option<u8>,
@@ -923,7 +905,12 @@ fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>
             Some(Some((a.round() as u32, b.round() as u32)))
         }
     };
+    let title = settings.title.as_deref().map(valid_name).transpose()?;
     let mut set = Vec::new();
+    if let Some(title) = title {
+        song.title = title;
+        set.push("title");
+    }
     if let Some(bpm) = tempo {
         song.set_tempo(bpm);
         set.push("tempo_bpm");
@@ -950,7 +937,7 @@ fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>
     }
     if set.is_empty() {
         return Err(
-            "give tempo_bpm, beats_per_bar, steps_per_beat, key, scale, loop bars or clear_loop"
+            "give title, tempo_bpm, beats_per_bar, steps_per_beat, key, scale, loop bars or clear_loop"
                 .into(),
         );
     }
@@ -973,6 +960,22 @@ fn find_clip(
                 channel.id
             )
         })
+}
+
+/// [`find_clip`], or an automation clip: a note or drum clip first when no `lane` is given (each track numbers its
+/// own clips).
+fn find_any_clip(
+    channel: &Channel,
+    clip_id: u32,
+    lane: Option<usize>,
+) -> Result<(usize, &Clip), String> {
+    find_clip(channel, clip_id, lane).or_else(|err| {
+        (channel.lanes.iter().enumerate())
+            .filter(|(i, _)| lane.is_none_or(|n| n == *i))
+            .filter(|(_, l)| l.kind == LaneKind::Automation)
+            .find_map(|(i, l)| Some((i, l.clips.iter().find(|c| c.id == clip_id)?)))
+            .ok_or(err)
+    })
 }
 
 #[derive(Deserialize)]
@@ -1162,6 +1165,19 @@ impl HoneydewApp {
             Some("set_sidechain") => self.control_set_sidechain(&args, tick),
             Some("edit_notes") => self.control_edit_notes(&args, tick),
             Some("edit_clip") => self.control_edit_clip(&args, tick),
+            Some("edit_automation") => self.control_edit_automation(&args, tick),
+            Some("delete_automation_track") => self.control_delete_automation_track(&args, tick),
+            Some("get_drum_pads") => self.control_drum_pads(&args),
+            Some("list_samples") => self.control_list_samples(&args),
+            Some("edit_drum_pads") => self.control_edit_drum_pads(&args, tick),
+            Some("split_clip") => self.control_split_clip(&args, tick),
+            Some("edit_channel") => self.control_edit_channel(&args, tick),
+            Some("save_preset") => self.control_save_preset(&args),
+            Some("list_songs") => self.control_list_songs(&args),
+            Some("save_song") => self.control_save_song(&args, tick),
+            Some("open_song") => self.control_open_song(&args),
+            Some("new_song") => self.control_new_song(),
+            Some("export_song") => self.control_export_song(&args),
             Some("play") => {
                 self.main_screen.playing = true;
                 Ok(json!({"playing": true}))
@@ -1241,6 +1257,27 @@ impl HoneydewApp {
                     .map(|(index, slot)| json!({"index": index, "name": slot.display_name()}))
                     .collect::<Vec<_>>()
             });
+            let automation: Vec<Value> = (ch.lanes.iter().enumerate())
+                .filter(|(_, l)| l.kind == LaneKind::Automation)
+                .map(|(lane, l)| {
+                    let clips: Vec<Value> = (l.clips.iter())
+                        .map(|c| {
+                            json!({
+                                "id": c.id,
+                                "start_bar": f64::from(c.start_tick) / f64::from(PPQ) / bar_beats,
+                                "bars": c.loop_len_beats / bar_beats,
+                                "length_bars": c.visible_ticks() / f64::from(PPQ) / bar_beats,
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "lane": lane,
+                        "label": l.label,
+                        "target": l.target.map(|t| json!({"module_id": t.instance_id, "parameter": t.param})),
+                        "clips": clips,
+                    })
+                })
+                .collect();
             json!({
                 "id": ch.id,
                 "name": ch.name,
@@ -1250,10 +1287,14 @@ impl HoneydewApp {
                 "module_count": ch.rack.modules.len(),
                 "drum_pads": pads,
                 "clips": clips,
+                "automation": automation,
+                "color_hue": ch.hue,
             })
         };
         let mut answer = self.control_song_settings(tick);
-        answer["master"] = json!({"id": 0, "module_count": song.master().rack.modules.len()});
+        answer["master"] = channel(song.master());
+        answer["file"] = (self.files.song_file()).map(|p| p.to_string_lossy().into_owned()).into();
+        answer["unsaved_changes"] = self.files.modified().into();
         answer["channels"] = song.channels.iter().skip(1).map(channel).collect();
         answer
     }
@@ -1559,7 +1600,7 @@ impl HoneydewApp {
             .expect("just added");
         let changes = match request.changes.is_empty() {
             true => Ok(Vec::new()),
-            false => resolve_changes(module, &request.changes, 64),
+            false => resolve_changes(module, &request.changes, MAX_PARAM_CHANGES),
         };
         let changes = match changes {
             Ok(changes) => changes,
@@ -1698,7 +1739,7 @@ impl HoneydewApp {
         let module = (self.song.channels[index].rack.get(module_id)).ok_or_else(|| {
             format!("module {module_id} is not on channel {channel_id}: see get_rack")
         })?;
-        let changes = resolve_changes(module, &request.changes, 64)?;
+        let changes = resolve_changes(module, &request.changes, MAX_PARAM_CHANGES)?;
         let before = Dial::of(module);
         let done = format!(
             "set {} of {} on {}",
@@ -1881,9 +1922,33 @@ impl HoneydewApp {
     fn control_clip(&self, args: &Value) -> Answer {
         let request: ClipArgs = parse(args)?;
         let ch = &self.song.channels[channel_index(&self.song, request.channel_id)?];
-        let (lane, clip) = find_clip(ch, request.clip_id, request.lane)?;
+        let (lane, clip) = find_any_clip(ch, request.clip_id, request.lane)?;
         let bar_beats = f64::from(self.song.time_sig.bar_beats());
         let ppq = f64::from(PPQ);
+        let track = &ch.lanes[lane];
+        let mut answer = json!({
+            "channel_id": ch.id,
+            "clip_id": clip.id,
+            "lane": lane,
+            "kind": format!("{:?}", track.kind).to_lowercase(),
+            "start_bar": f64::from(clip.start_tick) / ppq / bar_beats,
+            "bars": clip.loop_len_beats / bar_beats,
+            "length_bars": clip.visible_ticks() / ppq / bar_beats,
+            "offset_beats": clip.offset_beats,
+            "muted": clip.muted,
+        });
+        if track.kind == LaneKind::Automation {
+            use crate::song::points::{PointKey, points, unit};
+            let points: Vec<Value> = (points(clip, PointKey::Automation).iter())
+                .map(|p| json!({"beat": f64::from(p.tick) / ppq, "value": unit(p.value)}))
+                .collect();
+            answer["label"] = track.label.clone().into();
+            answer["target"] = track.target.map_or(Value::Null, |t| {
+                json!({"module_id": t.instance_id, "parameter": t.param})
+            });
+            answer["points"] = points.into();
+            return Ok(answer);
+        }
         let notes: Vec<Value> = (clip.events.iter())
             .filter_map(|event| match *event {
                 Event::Note {
@@ -1891,34 +1956,38 @@ impl HoneydewApp {
                     len_beats,
                     key,
                     velocity,
-                    ..
-                }
-                | Event::Drum {
-                    pos,
-                    len_beats,
-                    pad: key,
-                    velocity,
-                    ..
+                    pan,
+                    slide,
                 } => Some(json!({
                     "beat": f64::from(pos) / ppq,
                     "length_beats": len_beats,
                     "key": key,
                     "velocity": velocity,
+                    "pan": more::pan_of(pan),
+                    "slide": slide,
+                })),
+                Event::Drum {
+                    pos,
+                    len_beats,
+                    pad,
+                    velocity,
+                    pan,
+                    value,
+                    repeat,
+                } => Some(json!({
+                    "beat": f64::from(pos) / ppq,
+                    "length_beats": len_beats,
+                    "key": pad,
+                    "velocity": velocity,
+                    "pan": more::pan_of(pan),
+                    "pitch_semitones": more::pitch_of(value),
+                    "repeat": repeat,
                 })),
                 _ => None,
             })
             .collect();
-        Ok(json!({
-            "channel_id": ch.id,
-            "clip_id": clip.id,
-            "lane": lane,
-            "kind": format!("{:?}", ch.lanes[lane].kind).to_lowercase(),
-            "start_bar": f64::from(clip.start_tick) / ppq / bar_beats,
-            "bars": clip.loop_len_beats / bar_beats,
-            "length_bars": clip.visible_ticks() / ppq / bar_beats,
-            "muted": clip.muted,
-            "notes": notes,
-        }))
+        answer["notes"] = notes.into();
+        Ok(answer)
     }
 
     fn control_arrange(&mut self, value: &Value, tick: u64) -> Answer {
@@ -1944,7 +2013,7 @@ impl HoneydewApp {
     fn control_delete_clip(&mut self, args: &Value, tick: u64) -> Answer {
         let request: ClipArgs = parse(args)?;
         let index = channel_index(&self.song, request.channel_id)?;
-        let (lane, _) = find_clip(&self.song.channels[index], request.clip_id, request.lane)?;
+        let (lane, _) = find_any_clip(&self.song.channels[index], request.clip_id, request.lane)?;
         crate::ui::clips::delete_clip(&mut self.song.channels[index].lanes[lane], request.clip_id);
         self.song_edited(SongEdit::Final, tick);
         let done = format!("deleted a clip on {}", self.song.channels[index].name);

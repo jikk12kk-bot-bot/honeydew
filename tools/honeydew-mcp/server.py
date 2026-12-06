@@ -74,8 +74,8 @@ def honeydew(action, **fields):
         )
     request = {"token": token, "action": action}
     request.update(fields)
-    with socket.create_connection(("127.0.0.1", port()), timeout=6) as conn:
-        conn.settimeout(6)
+    with socket.create_connection(("127.0.0.1", port()), timeout=20) as conn:
+        conn.settimeout(20)
         conn.sendall(json.dumps(request, separators=(",", ":")).encode())
         conn.shutdown(socket.SHUT_WR)
         chunks = []

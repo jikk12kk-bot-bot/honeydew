@@ -1008,6 +1008,12 @@ impl ProjectFiles {
         self.quick_save(song);
     }
 
+    /// An assistant's save (MCP's `save_song`): [`Self::quick_save`], which never asks and never writes over another
+    /// song.
+    pub(crate) fn save_quietly(&mut self, song: &Song) {
+        self.quick_save(song);
+    }
+
     /// Every quick save writes here, never asking: into the song's
     /// folder if it is inside the songs folder, else the one open in SONGS (if inside), else the songs folder, so a
     /// file opened from elsewhere is never written over. The name is the title (or, when that is no song file name,
@@ -1843,6 +1849,22 @@ fn accepts(path: &Path, accept: &[&str]) -> bool {
 fn accept_attr(accept: &[&str]) -> String {
     let dotted: Vec<_> = accept.iter().map(|ext| format!(".{ext}")).collect();
     dotted.join(",")
+}
+
+/// An assistant's file name `name` for a `.ext` file, without that ending (any case). `Err` says why it makes none;
+/// unlike [`ProjectFiles::typed_name`], no message shows.
+pub(crate) fn plain_name(name: &str, ext: &str) -> Result<String, String> {
+    let name = strip_ext(name.trim(), ext).to_owned();
+    if name.is_empty() {
+        return Err("give a name".into());
+    }
+    if let Some(c) = name.chars().find(|&c| FORBIDDEN.contains(c)) {
+        return Err(format!("symbol '{c}' is not allowed in a file name"));
+    }
+    if check_folder_name(&format!("{name}.{ext}")).is_err() {
+        return Err(format!("'{name}' is not allowed as a file name"));
+    }
+    Ok(name)
 }
 
 /// `name` without a `.ext` ending, in any case.

@@ -1890,6 +1890,17 @@ pub(crate) fn preset_files(
             roots.extend(user.as_ref().map(|u| u.join(DRUMSETS_FOLDER)));
         }
     }
+    files_under(files, roots, exts, max)
+}
+
+/// The `exts` files under `roots` in the user folder and our own (an assistant's lists: [`preset_files`],
+/// [`super::sample_picker::sample_files`]), depth first, at most `max`. Hidden files and `Recently Deleted` are left out.
+pub(crate) fn files_under(
+    files: &mut ProjectFiles,
+    roots: Vec<PathBuf>,
+    exts: &[&'static str],
+    max: usize,
+) -> Vec<PathBuf> {
     let wanted = |path: &Path| {
         (path.extension()).is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
     };

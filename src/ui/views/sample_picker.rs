@@ -594,6 +594,17 @@ pub fn show(
     landed(state, app.audio)
 }
 
+/// The sample files an assistant may give a drum pad (MCP's `list_samples`): ours, imported content's `Drum Samples`
+/// and the user's `My Samples` and `My Recordings`, depth first, at most `max`.
+pub(crate) fn sample_files(files: &mut ProjectFiles, max: usize) -> Vec<PathBuf> {
+    let mut roots = vec![Path::new(ROOT).join(SAMPLES)];
+    roots.extend(files.content_folder(DRUM_SAMPLES));
+    let user = files.user_dir().map(Path::to_owned);
+    let mine = [SAMPLES_FOLDER, crate::project_files::RECORDINGS_FOLDER];
+    roots.extend(mine.iter().filter_map(|f| Some(user.as_ref()?.join(f))));
+    super::preset_picker::files_under(files, roots, &SAMPLE_EXTS, max)
+}
+
 /// The factory file a `@R@Built-in/<rel>` shorthand names, `<built-in>/<rel>` ([`content_path`]'s inverse), so a pick of
 /// ours reopens at its folder. `None` for any other path.
 fn factory_file(path: &ContentPath) -> Option<PathBuf> {

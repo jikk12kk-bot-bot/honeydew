@@ -337,6 +337,33 @@ impl ProjectFiles {
         }
     }
 
+    /// An assistant's save (MCP's `save_preset`): `source`, from the channel with id `channel`, written as `name` in its
+    /// folder with no dialog, as the dialog's `SAVE` writes it. A name that is taken is refused unless `replace`.
+    /// Returns the file's path; the write lands as the dialog's does.
+    pub(crate) fn save_preset_now(
+        &mut self,
+        source: PresetSource,
+        channel: i32,
+        name: &str,
+        replace: bool,
+    ) -> Result<PathBuf, String> {
+        if self.preset.is_some() {
+            return Err("Honeydew's preset dialog is open: ask the user to close it first".into());
+        }
+        let ext = source.kind().ext();
+        let name = super::plain_name(name, ext)?;
+        let dir = self.dir_of(&source).ok_or("there is no user folder to save presets in")?;
+        let path = dir.join(format!("{name}.{ext}"));
+        if !replace && self.taken(&path) {
+            return Err(format!(
+                "a preset named {name} is already there: give another name, or replace: true"
+            ));
+        }
+        self.preset = Some((source, channel));
+        self.write_preset(&dir, name);
+        Ok(path)
+    }
+
     /// The preset dialog has something to save: it is open, or about to open.
     pub fn preset_open(&self) -> bool {
         self.preset.is_some()
