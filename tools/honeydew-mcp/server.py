@@ -1,15 +1,33 @@
 #!/usr/bin/env python3
-"""Dependency-free local MCP adapter for Honeydew's opt-in control socket.
+"""Dependency-free stdio MCP adapter for Honeydew's opt-in control server.
+
+Honeydew (0.0.23 and later) is an MCP server itself; this adapter only carries
+stdio MCP messages to it, for clients that start a local command instead of
+connecting over HTTP. Every JSON-RPC message goes to the app as it is
+(`{"action": "mcp", "message": ...}`), so the tools, their schemas, the
+protocol version and the server version are always the running app's own.
 
 The adapter reads the desktop token file automatically. HONEYDEW_CONTROL_TOKEN
-remains supported as an override for compatibility. Only JSON-RPC MCP messages
-go to stdout; diagnostic errors go to stderr.
+remains supported as an override, HONEYDEW_TOKEN_FILE names another token file
+and HONEYDEW_CONTROL_PORT another port. Only JSON-RPC MCP messages go to
+stdout; diagnostic errors go to stderr.
 """
 
 import json
 import os
 import socket
 import sys
+
+DEFAULT_PORT = 57831
+MAX_RESPONSE = 4 * 1024 * 1024
+# What the adapter answers an `initialize` with while Honeydew is not running, so the client still starts; the
+# tools appear once the app runs (the client lists them again on its next session).
+FALLBACK_PROTOCOL = "2025-06-18"
+NOT_RUNNING = (
+    "Honeydew is not reachable: open Honeydew, turn on Settings > MCP > Enable MCP control, "
+    "and check the port (HONEYDEW_CONTROL_PORT)"
+)
+TOO_OLD = "This Honeydew is too old for this adapter: update Honeydew to 0.0.23 or later"
 
 
 def token_path():
@@ -29,7 +47,7 @@ def token_path():
 def load_token():
     token = os.environ.get("HONEYDEW_CONTROL_TOKEN")
     if token:
-        return token
+        return token.strip()
     path = token_path()
     if not path:
         return ""
@@ -40,253 +58,107 @@ def load_token():
         return ""
 
 
-TOOLS = [
-    {
-        "name": "get_song",
-        "description": "Inspect Honeydew's currently open song, channel IDs, configured instruments/VSTs, drum pad indices, and clip IDs. Read this before composing or replacing a clip.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "list_instruments",
-        "description": "List Honeydew's built-in synths and installed instrument plugins. Existing configured plugin tracks should be reused by channel ID; creating new external plugin instances is not supported yet.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "get_instrument_params",
-        "description": "Read built-in synth modules and their parameter IDs, names, normalized values (0-1), defaults and display text on an existing channel. Call get_song first. External plugin state is not exposed.",
-        "inputSchema": {"type": "object", "properties": {
-            "channel_id": {"type": "integer"}
-        }, "required": ["channel_id"], "additionalProperties": False},
-    },
-    {
-        "name": "set_instrument_params",
-        "description": "Adjust 1-32 normalized parameters of one existing built-in synth module. Call get_instrument_params first for its module_id and indexes. Values must be 0-1. All changes validate before applying; they update live audio and song state. Honeydew's existing synth knob edits are not individually undoable. Does not edit external VST/CLAP presets.",
-        "inputSchema": {"type": "object", "properties": {
-            "channel_id": {"type": "integer"}, "module_id": {"type": "integer"},
-            "changes": {"type": "array", "minItems": 1, "maxItems": 32,
-                        "items": {"type": "object", "properties": {
-                            "index": {"type": "integer", "minimum": 0},
-                            "value": {"type": "number", "minimum": 0, "maximum": 1}
-                        }, "required": ["index", "value"], "additionalProperties": False}}
-        }, "required": ["channel_id", "module_id", "changes"], "additionalProperties": False},
-    },
-    {
-        "name": "apply_arrangement",
-        "description": "Add or replace 1-16 note/drum clips and optionally set tempo in Honeydew's open song as one undoable edit. Use an existing channel ID to preserve its configured VST sound; use a new built-in synth or Drums for a new channel. Call get_song first. Bars are zero-based; note beats are quarter-note positions relative to each clip. For drums, key is the pad index returned by get_song. To revise a clip, pass replace_clip_id and the existing start_bar/bars. Does not change plugin presets or render audio.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "tempo_bpm": {"type": "number", "minimum": 1, "maximum": 999},
-                "tracks": {
-                    "type": "array", "minItems": 1, "maxItems": 16,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "target": {
-                                "oneOf": [
-                                    {"type": "object", "properties": {
-                                        "kind": {"const": "existing"}, "channel_id": {"type": "integer"},
-                                        "replace_clip_id": {"type": "integer", "minimum": 1}
-                                    }, "required": ["kind", "channel_id"], "additionalProperties": False},
-                                    {"type": "object", "properties": {
-                                        "kind": {"const": "new"}, "instrument": {"type": "string"},
-                                        "name": {"type": "string"}
-                                    }, "required": ["kind", "instrument"], "additionalProperties": False},
-                                ]
-                            },
-                            "start_bar": {"type": "integer", "minimum": 0, "maximum": 4095},
-                            "bars": {"type": "integer", "minimum": 1, "maximum": 16},
-                            "notes": {
-                                "type": "array", "maxItems": 512,
-                                "items": {"type": "object", "properties": {
-                                    "beat": {"type": "number", "minimum": 0},
-                                    "length_beats": {"type": "number", "exclusiveMinimum": 0},
-                                    "key": {"type": "integer", "minimum": 0, "maximum": 127},
-                                    "velocity": {"type": "integer", "minimum": 1, "maximum": 255}
-                                }, "required": ["beat", "length_beats", "key", "velocity"],
-                                    "additionalProperties": False}
-                            }
-                        }, "required": ["target", "start_bar", "bars", "notes"],
-                        "additionalProperties": False
-                    }
-                }
-            }, "required": ["tracks"], "additionalProperties": False
-        },
-    },
-    {
-        "name": "play",
-        "description": "Start Honeydew's playback from the current song position (as the Play button does).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "stop",
-        "description": "Stop Honeydew's playback (as the Stop button does); the position stays where it is.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "seek",
-        "description": "Move the song position to a zero-based bar (fractions allowed: 1.5 is half way through the second bar). Playback continues from there if it is playing.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "bar": {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 4096
-                }
-            },
-            "required": [
-                "bar"
-            ],
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "get_mixer",
-        "description": "Read the mixer: each channel's ID (0 is the master), name, level and pan (normalized 0-1, with their display text), mute and solo.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "set_mixer",
-        "description": "Set 1-32 mixer changes: per channel ID (0 is the master), any of level (0-1, the default 0.8531 is 0 dB), pan (0-1, 0.5 centred), mute and solo. All changes validate before applying. Not individually undoable, as mixer moves are not.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "changes": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 32,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "channel_id": {
-                                "type": "integer"
-                            },
-                            "level": {
-                                "type": "number",
-                                "minimum": 0,
-                                "maximum": 1
-                            },
-                            "pan": {
-                                "type": "number",
-                                "minimum": 0,
-                                "maximum": 1
-                            },
-                            "mute": {
-                                "type": "boolean"
-                            },
-                            "solo": {
-                                "type": "boolean"
-                            }
-                        },
-                        "required": [
-                            "channel_id"
-                        ],
-                        "additionalProperties": False
-                    }
-                }
-            },
-            "required": [
-                "changes"
-            ],
-            "additionalProperties": False
-        }
-    },
-]
+def port():
+    try:
+        return int(os.environ.get("HONEYDEW_CONTROL_PORT", str(DEFAULT_PORT)))
+    except ValueError:
+        return DEFAULT_PORT
 
 
-def honeydew(action, payload=None, channel_id=None, extra=None):
+def honeydew(action, **fields):
+    """One raw request to the app (`{"token", "action", ...}`): its JSON answer."""
     token = load_token()
     if len(token) < 24:
-        raise RuntimeError("Honeydew MCP token file is missing or invalid; generate a token in Honeydew Settings")
-    port = int(os.environ.get("HONEYDEW_CONTROL_PORT", "57831"))
+        raise RuntimeError(
+            "Honeydew MCP token file is missing or invalid; generate a token in Honeydew Settings"
+        )
     request = {"token": token, "action": action}
-    if payload is not None:
-        request["arrangement" if action == "arrange" else "edit"] = payload
-    if channel_id is not None:
-        request["channel_id"] = channel_id
-    if extra:
-        request.update(extra)
-    with socket.create_connection(("127.0.0.1", port), timeout=4) as conn:
-        conn.settimeout(4)
+    request.update(fields)
+    with socket.create_connection(("127.0.0.1", port()), timeout=6) as conn:
+        conn.settimeout(6)
         conn.sendall(json.dumps(request, separators=(",", ":")).encode())
         conn.shutdown(socket.SHUT_WR)
         chunks = []
+        size = 0
         while True:
             chunk = conn.recv(65536)
             if not chunk:
                 break
             chunks.append(chunk)
-            if sum(map(len, chunks)) > 1_048_576:
+            size += len(chunk)
+            if size > MAX_RESPONSE:
                 raise RuntimeError("Honeydew response too large")
     return json.loads(b"".join(chunks))
 
 
-def handle(message):
+def forward(message):
+    """`message` as the app answers it: a JSON-RPC response, or None for a notification."""
+    answer = honeydew("mcp", message=message)
+    if isinstance(answer, dict) and answer.get("error") == "unknown action":
+        raise RuntimeError(TOO_OLD)
+    if isinstance(answer, dict) and "jsonrpc" not in answer and "error" in answer:
+        # The raw protocol's own error (authentication, a bad request), not a JSON-RPC answer.
+        raise RuntimeError(f"Honeydew: {answer['error']}")
+    return answer
+
+
+def tools():
+    """The running app's tools and version (`{"tools": [...], "version": "..."}`)."""
+    answer = honeydew("tools")
+    if "error" in answer:
+        raise RuntimeError(TOO_OLD if answer["error"] == "unknown action" else answer["error"])
+    return answer["result"]
+
+
+def local_answer(message, why):
+    """The answer to `message` while Honeydew cannot be reached (`why`), or None for a notification."""
+    if "id" not in message:
+        return None
     method = message.get("method")
+    response = {"jsonrpc": "2.0", "id": message["id"]}
     if method == "initialize":
-        return {"protocolVersion": message.get("params", {}).get("protocolVersion", "2025-03-26"),
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "honeydew", "version": "0.1.0"},
-                "instructions": "Use get_song before edits. Reuse existing configured VST channels by ID. apply_arrangement changes the open song and is one undo step. For built-in synth sound design, use get_instrument_params before set_instrument_params; these knob changes are not individually undoable. play, stop and seek drive the transport; get_mixer and set_mixer read and set the channels' level, pan, mute and solo. Do not claim to have auditioned the result; ask the user to listen and give feedback."}
-    if method == "ping":
-        return {}
-    if method == "tools/list":
-        return {"tools": TOOLS}
-    if method == "tools/call":
-        params = message.get("params", {})
-        name = params.get("name")
-        args = params.get("arguments", {})
-        action = {"get_song": "song", "list_instruments": "instruments",
-                  "get_instrument_params": "instrument_params",
-                  "set_instrument_params": "set_instrument_params",
-                  "apply_arrangement": "arrange",
-                  "play": "play", "stop": "stop", "seek": "seek",
-                  "get_mixer": "mixer", "set_mixer": "set_mixer"}.get(name)
-        if action is None:
-            return {"content": [{"type": "text", "text": f"Unknown tool: {name}"}], "isError": True}
-        try:
-            extra = {"seek": {"bar": args.get("bar")},
-                     "set_mixer": {"changes": args.get("changes")}}.get(action)
-            kwargs = {"extra": extra} if extra else {}
-            response = honeydew(action, args if action in ("arrange", "set_instrument_params") else None,
-                                channel_id=args.get("channel_id") if action == "instrument_params" else None,
-                                **kwargs)
-            error = response.get("error")
-            return {"content": [{"type": "text", "text": json.dumps(response.get("result") if not error else {"error": error})}],
-                    "isError": bool(error)}
-        except (OSError, ValueError, RuntimeError) as exc:
-            return {"content": [{"type": "text", "text": str(exc)}], "isError": True}
-    return None
+        asked = (message.get("params") or {}).get("protocolVersion")
+        response["result"] = {
+            "protocolVersion": asked or FALLBACK_PROTOCOL,
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "honeydew", "title": "Honeydew", "version": "not running"},
+            "instructions": why,
+        }
+    elif method == "ping":
+        response["result"] = {}
+    elif method == "tools/call":
+        response["result"] = {"content": [{"type": "text", "text": why}], "isError": True}
+    else:
+        response["error"] = {"code": -32603, "message": why}
+    return response
+
+
+def handle(message):
+    """One stdio JSON-RPC message (or batch): the response to write, or None."""
+    try:
+        return forward(message)
+    except (OSError, ValueError, RuntimeError) as exc:
+        why = NOT_RUNNING if isinstance(exc, OSError) else str(exc)
+        print(f"honeydew-mcp: {why}", file=sys.stderr)
+        if isinstance(message, list):
+            answers = [a for a in (local_answer(m, why) for m in message if isinstance(m, dict)) if a]
+            return answers or None
+        return local_answer(message, why) if isinstance(message, dict) else None
 
 
 def main():
     for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
         try:
             message = json.loads(line)
-            if "id" not in message:
-                continue
-            result = handle(message)
-            response = {"jsonrpc": "2.0", "id": message["id"]}
-            if result is None:
-                response["error"] = {"code": -32601, "message": "Method not found"}
-            else:
-                response["result"] = result
-        except (ValueError, TypeError, KeyError) as exc:
-            response = {"jsonrpc": "2.0", "id": None,
-                        "error": {"code": -32700, "message": str(exc)}}
+        except ValueError as exc:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}
+        else:
+            response = handle(message)
+        if response is None:
+            continue
         sys.stdout.write(json.dumps(response, separators=(",", ":")) + "\n")
         sys.stdout.flush()
 
