@@ -821,7 +821,7 @@ fn arrange(song: &Song, request: Arrangement) -> Result<(Song, Vec<Value>), Stri
 fn parse_key(text: &str) -> Option<i32> {
     let mut chars = text.trim().chars();
     let base = match chars.next()?.to_ascii_uppercase() {
-        'C' => 0,
+        'C' => 0_i32,
         'D' => 2,
         'E' => 4,
         'F' => 5,
