@@ -1,0 +1,1833 @@
+//! What the MCP tools do to the app, on the egui thread ([`HoneydewApp::control_call`]). Each tool validates all it
+//! was given before it changes anything, and goes through the app's edit funnel ([`HoneydewApp::song_edited`]):
+//! - notes, clips, channels and song settings make one undo step each, as the app's own edits do;
+//! - racks (modules added, removed, moved), module knobs and mixer moves are not on the app's undo (the rack and presets
+//!   never are), so each such MCP edit keeps the channels as they were, for `revert_sound_edit` ([`SoundStep`]).
+
+use std::collections::{HashMap, HashSet};
+
+use honeydew_audio::device::AudioCommand;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::super::HoneydewApp;
+use crate::history::Step;
+use crate::params::{ParamKind, Role, menu_value, module_spec};
+use crate::song::scales::{CHROMATIC, SCALES, scale_from_stored, scale_to_stored};
+use crate::song::{
+    Channel, ChannelKind, ChannelParams, Clip, Event, LaneKind, ModuleInstance, PPQ, Rack, Song,
+    SynthKind,
+};
+use crate::ui::modules_browser::{
+    self as browser, Entry, InsertAt, ModuleOrdering, Row, add_module, add_plugin,
+};
+use crate::ui::views::SongEdit;
+
+type Answer = Result<Value, String>;
+
+/// How many sound edits `revert_sound_edit` can take back.
+const SOUND_STEPS: usize = 64;
+const NOTE_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// A sound edit MCP made: the channels it changed (by id) with their rack and params as they were before it.
+pub(super) struct SoundStep {
+    what: &'static str,
+    channels: Vec<(i32, Rack, ChannelParams)>,
+}
+
+fn parse<T: DeserializeOwned>(args: &Value) -> Result<T, String> {
+    serde_json::from_value(args.clone()).map_err(|e| e.to_string())
+}
+
+fn arg_i32(args: &Value, name: &str) -> Result<i32, String> {
+    (args.get(name).and_then(Value::as_i64))
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(|| format!("{name} must be an integer"))
+}
+
+fn channel_index(song: &Song, id: i32) -> Result<usize, String> {
+    (song.channels.iter())
+        .position(|ch| ch.id == id)
+        .ok_or_else(|| format!("channel {id} is not in the open song: see get_song"))
+}
+
+fn kind_name(kind: ChannelKind) -> &'static str {
+    match kind {
+        ChannelKind::Master => "master",
+        ChannelKind::EffectTrack => "effect",
+        ChannelKind::Drums => "drums",
+        ChannelKind::AudioClip | ChannelKind::AudioRecord => "audio",
+        ChannelKind::Instrument | ChannelKind::Rack | ChannelKind::Synth(_) => "instrument",
+    }
+}
+
+/// A module type's kind: `instrument`, `note_effect` or `effect`.
+fn module_kind(type_id: u16) -> &'static str {
+    if crate::ui::rack::is_instrument_type(type_id) {
+        "instrument"
+    } else if module_spec(type_id).is_some_and(|s| s.role == Role::NoteEffect) {
+        "note_effect"
+    } else {
+        "effect"
+    }
+}
+
+fn entry_kind(entry: Entry) -> &'static str {
+    match entry {
+        Entry::Synth(_) => "instrument",
+        Entry::Module(type_id) => module_kind(type_id),
+        Entry::Plugin(plugin) if plugin.instrument => "instrument",
+        _ => "effect",
+    }
+}
+
+/// Every module a rack can add, with its section (the Modules browser's, which channel takes it aside).
+fn catalog() -> Vec<(Entry, &'static str)> {
+    let mut section = "";
+    let mut entries = Vec::new();
+    let all = browser::rows("", ModuleOrdering::Category, browser::Takes::Instruments);
+    for row in all {
+        match row {
+            Row::Section(name) => section = name,
+            Row::Item(entry @ (Entry::Synth(_) | Entry::Module(_) | Entry::Plugin(_))) => {
+                entries.push((entry, section));
+            }
+            Row::Item(_) => {}
+        }
+    }
+    entries
+}
+
+/// The module `wanted` names: a [`catalog`] key (`module:32`, `synth:39`, `plugin:<uid>`), a type id, or a name
+/// (any case; a plugin's without its ` (VST3)`).
+fn find_entry(wanted: &str) -> Option<Entry> {
+    let wanted = wanted.trim();
+    let all = catalog();
+    let by_key = all.iter().find(|(e, _)| e.key().as_deref() == Some(wanted));
+    let by_id = wanted.parse::<u16>().ok().and_then(|id| {
+        let id_of = |e: &Entry| match *e {
+            Entry::Synth(kind) => Some(kind.type_id()),
+            Entry::Module(type_id) => Some(type_id),
+            _ => None,
+        };
+        all.iter().find(|(e, _)| id_of(e) == Some(id))
+    });
+    let by_name = || all.iter().find(|(e, _)| e.name().eq_ignore_ascii_case(wanted));
+    let plugin = || {
+        let prefix = format!("{} (", wanted.to_lowercase());
+        (all.iter()).find(|(e, _)| e.name().to_lowercase().starts_with(&prefix))
+    };
+    (by_key.or(by_id).or_else(by_name).or_else(plugin)).map(|(e, _)| *e)
+}
+
+fn built_in_instrument(type_id: u16) -> Option<&'static str> {
+    SynthKind::ALL
+        .iter()
+        .copied()
+        .find(|s| s.type_id() == type_id)
+        .map(SynthKind::label)
+}
+
+fn parameter_name(type_id: u16, index: usize, name: &str) -> String {
+    if !name.is_empty() {
+        return name.to_owned();
+    }
+    if type_id == SynthKind::TransistorBass.type_id()
+        && let Some(label) = [
+            "Distortion",
+            "Drive HP",
+            "Drive",
+            "Drive Vol.",
+            "PW",
+            "LFO Speed",
+            "LFO to PW",
+        ]
+        .get(index.saturating_sub(7))
+        .filter(|_| index >= 7)
+    {
+        return (*label).to_owned();
+    }
+    format!("Parameter {index}")
+}
+
+/// Param `index`'s name: the registry's, else the label its module panel shows, else `Parameter <index>`.
+fn param_name(module: &ModuleInstance, index: usize) -> String {
+    let spec = module.param_spec(index).map_or("", |s| s.name);
+    let name = parameter_name(module.type_id, index, spec);
+    if !name.starts_with("Parameter ") {
+        return name;
+    }
+    let panel = crate::panels::panel_for(module.type_id);
+    let leaves = panel.map(|p| p.root.leaves()).unwrap_or_default();
+    (leaves.into_iter())
+        .find(|leaf| leaf.param == Some(index))
+        .map(|leaf| leaf.label_for(&module.params).trim().to_owned())
+        .filter(|label| !label.is_empty())
+        .unwrap_or(name)
+}
+
+/// Param `index` of `module` (on the channel with id `channel_id`) as `get_module_params` lists it.
+fn param_json(channel_id: i32, module: &ModuleInstance, index: usize) -> Option<Value> {
+    let spec = module.param_spec(index)?;
+    let value = *module.params.get(index)?;
+    let plugin = crate::song::plugin::is_plugin(module.type_id) && index > 0;
+    let text = |v: f32| match plugin {
+        true => crate::plugins::param_text(channel_id, module.instance_id, index, v)
+            .unwrap_or_else(|| format!("{:.0}%", v * 100.0)),
+        false => spec.display_text(v),
+    };
+    let kind = match spec.kind {
+        ParamKind::Continuous { .. } => "continuous",
+        ParamKind::Menu { .. } | ParamKind::MenuBy { .. } => "menu",
+        ParamKind::Toggle => "toggle",
+    };
+    let mut param = json!({
+        "index": index,
+        "name": param_name(module, index),
+        "kind": kind,
+        "value": value,
+        "default": spec.default,
+        "display": text(value),
+    });
+    match spec.kind {
+        ParamKind::Continuous { .. } => {
+            param["min_display"] = text(0.0).into();
+            param["max_display"] = text(1.0).into();
+        }
+        ParamKind::Menu { .. } | ParamKind::MenuBy { .. } => {
+            param["options"] = json!(spec.kind.items());
+        }
+        ParamKind::Toggle => {}
+    }
+    Some(param)
+}
+
+fn params_json(channel_id: i32, module: &ModuleInstance) -> Vec<Value> {
+    (0..module.params.len())
+        .filter_map(|index| param_json(channel_id, module, index))
+        .collect()
+}
+
+/// A rack module as `get_rack` lists it, `position` in its own rack (the channel's, or its pad's).
+fn module_json(module: &ModuleInstance, position: usize) -> Value {
+    let plugin = crate::song::plugin::is_plugin(module.type_id);
+    let type_key = match built_in_instrument(module.type_id) {
+        _ if plugin => "plugin".to_owned(),
+        Some(_) => format!("synth:{}", module.type_id),
+        None => format!("module:{}", module.type_id),
+    };
+    json!({
+        "module_id": module.instance_id,
+        "name": module.title(),
+        "kind": module_kind(module.type_id),
+        "type": type_key,
+        "position": position,
+        "enabled": module.params.first().is_none_or(|&v| v >= 0.5),
+        "pad": module.pad,
+        "parameter_count": module.params.len(),
+    })
+}
+
+fn rack_json(rack: &Rack) -> Vec<Value> {
+    let mut positions: HashMap<Option<u32>, usize> = HashMap::new();
+    (rack.modules.iter())
+        .map(|module| {
+            let position = positions.entry(module.pad).or_default();
+            *position += 1;
+            module_json(module, *position - 1)
+        })
+        .collect()
+}
+
+/// Whether automation lanes of `channel` target module `id`.
+fn automated(channel: &Channel, id: i32) -> bool {
+    (channel.lanes.iter()).any(|l| l.target.is_some_and(|t| t.instance_id == id))
+}
+
+/// One parameter change of `set_module_params` and `add_module`: by index or name, to a value, option or on/off.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ParamChange {
+    index: Option<usize>,
+    name: Option<String>,
+    value: Option<f64>,
+    option: Option<String>,
+    on: Option<bool>,
+}
+
+/// `changes` on `module` as (index, normalized value), every one valid, or why one is not.
+fn resolve_changes(
+    module: &ModuleInstance,
+    changes: &[ParamChange],
+    max: usize,
+) -> Result<Vec<(usize, f32)>, String> {
+    if changes.is_empty() || changes.len() > max {
+        return Err(format!("provide 1–{max} parameter changes"));
+    }
+    let title = module.title();
+    let mut seen = HashSet::new();
+    let mut resolved = Vec::with_capacity(changes.len());
+    for change in changes {
+        let index = match (change.index, &change.name) {
+            (Some(index), None) => index,
+            (None, Some(name)) => (0..module.params.len())
+                .filter(|&i| module.param_spec(i).is_some())
+                .find(|&i| param_name(module, i).eq_ignore_ascii_case(name.trim()))
+                .ok_or_else(|| format!("{title} has no parameter {name:?}: see get_module_params"))?,
+            _ => return Err("give each change an index or a name".into()),
+        };
+        let spec = (module.param_spec(index))
+            .filter(|_| index < module.params.len())
+            .ok_or_else(|| format!("{title} has no parameter {index}: see get_module_params"))?;
+        let value = match (change.value, &change.option, change.on) {
+            (Some(v), None, None) if v.is_finite() && (0.0..=1.0).contains(&v) => v as f32,
+            (Some(_), None, None) => {
+                return Err(format!("parameter {index}: the value must be from 0 to 1"));
+            }
+            (None, Some(option), None) => {
+                let items = spec.kind.items();
+                let item = (items.iter())
+                    .position(|i| i.eq_ignore_ascii_case(option.trim()))
+                    .ok_or_else(|| {
+                        format!(
+                            "parameter {index} has no option {option:?}; its options: {}",
+                            items.join(", ")
+                        )
+                    })?;
+                menu_value(item, items.len())
+            }
+            (None, None, Some(on)) => f32::from(u8::from(on)),
+            _ => return Err(format!("parameter {index}: give one of value, option or on")),
+        };
+        if !seen.insert(index) {
+            return Err(format!("parameter {index} is changed twice"));
+        }
+        resolved.push((index, value));
+    }
+    Ok(resolved)
+}
+
+/// One `set_mixer` change.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MixerChange {
+    channel_id: i32,
+    level: Option<f64>,
+    pan: Option<f64>,
+    mute: Option<bool>,
+    solo: Option<bool>,
+}
+
+/// Validates every change; returns each (channel index, param index, value) to set.
+fn plan_mixer(song: &Song, changes: Vec<MixerChange>) -> Result<Vec<(usize, usize, f32)>, String> {
+    if changes.is_empty() || changes.len() > 32 {
+        return Err("provide 1–32 mixer changes".into());
+    }
+    let mut set = Vec::new();
+    for change in &changes {
+        let channel = channel_index(song, change.channel_id)?;
+        for (index, value) in [(0, change.level), (1, change.pan)] {
+            if let Some(v) = value {
+                if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                    return Err("level and pan must be from 0 to 1".into());
+                }
+                set.push((channel, index, v as f32));
+            }
+        }
+        for (index, on) in [(2, change.mute), (3, change.solo)] {
+            if let Some(on) = on {
+                set.push((channel, index, f32::from(u8::from(on))));
+            }
+        }
+    }
+    if set.is_empty() {
+        return Err("each change needs level, pan, mute or solo".into());
+    }
+    Ok(set)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arrangement {
+    tempo_bpm: Option<f64>,
+    tracks: Vec<TrackPattern>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrackPattern {
+    target: Target,
+    /// Zero-based bar in the song.
+    start_bar: u32,
+    bars: u32,
+    notes: Vec<Note>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Target {
+    Existing {
+        channel_id: i32,
+        replace_clip_id: Option<u32>,
+    },
+    New {
+        instrument: String,
+        name: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Note {
+    /// Position from the start of this clip, measured in quarter-note beats.
+    beat: f64,
+    length_beats: f64,
+    /// MIDI key for a pitched instrument; drum pad index for a drum kit.
+    key: u8,
+    velocity: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ParameterEdit {
+    index: usize,
+    value: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetInstrumentParams {
+    channel_id: i32,
+    module_id: i32,
+    changes: Vec<ParameterEdit>,
+}
+
+/// Validate every change before touching the song, so a bad index/value cannot leave a partial patch.
+fn set_instrument_params(
+    song: &mut Song,
+    request: SetInstrumentParams,
+) -> Result<(usize, Vec<(usize, f32)>), String> {
+    if request.changes.is_empty() || request.changes.len() > 32 {
+        return Err("provide 1–32 parameter changes".into());
+    }
+    let channel_index = song
+        .channels
+        .iter()
+        .position(|ch| ch.id == request.channel_id && ch.id != 0)
+        .ok_or_else(|| format!("channel {} is not in the open song", request.channel_id))?;
+    let channel = &mut song.channels[channel_index];
+    let module = channel.rack.get_mut(request.module_id).ok_or_else(|| {
+        format!(
+            "module {} is not on channel {}",
+            request.module_id, request.channel_id
+        )
+    })?;
+    if built_in_instrument(module.type_id).is_none() {
+        return Err("module is not a built-in instrument: use set_module_params".into());
+    }
+    let mut seen = HashSet::new();
+    let mut changes = Vec::with_capacity(request.changes.len());
+    for change in request.changes {
+        if !seen.insert(change.index)
+            || module.param_spec(change.index).is_none()
+            || module.params.get(change.index).is_none()
+            || !change.value.is_finite()
+            || !(0.0..=1.0).contains(&change.value)
+        {
+            return Err(format!(
+                "invalid or duplicate parameter {}: use a unique index and a normalized value from 0 to 1",
+                change.index
+            ));
+        }
+        changes.push((change.index, change.value as f32));
+    }
+    for &(index, value) in &changes {
+        module.params[index] = value;
+        module.init_follows(index as i32);
+    }
+    Ok((channel_index, changes))
+}
+
+/// A channel kind by name: a built-in synth's label, `Drums`, or (`effect`) `Effect` / `FX` / `Send`.
+fn channel_kind(label: &str, effect: bool) -> Option<ChannelKind> {
+    let label = label.trim();
+    if label.eq_ignore_ascii_case("Drums") {
+        return Some(ChannelKind::Drums);
+    }
+    if effect && ["effect", "fx", "send"].contains(&label.to_lowercase().as_str()) {
+        return Some(ChannelKind::EffectTrack);
+    }
+    SynthKind::ALL
+        .iter()
+        .copied()
+        .find(|s| s.label().eq_ignore_ascii_case(label))
+        .map(ChannelKind::Synth)
+}
+
+fn valid_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err("a channel name must be 1–80 characters".into());
+    }
+    Ok(name.to_owned())
+}
+
+/// A clip's end, in song ticks.
+fn clip_end(clip: &Clip) -> f64 {
+    f64::from(clip.start_tick) + clip.visible_len_beats * f64::from(PPQ)
+}
+
+/// Mutates only a clone. If any track is invalid, the caller's song stays untouched.
+fn arrange(song: &Song, request: Arrangement) -> Result<(Song, Vec<Value>), String> {
+    if request.tracks.is_empty() || request.tracks.len() > 16 {
+        return Err("provide 1–16 tracks".into());
+    }
+    let mut result = song.clone();
+    if let Some(bpm) = request.tempo_bpm {
+        if !bpm.is_finite() || !(10.0..=999.0).contains(&bpm) {
+            return Err("tempo_bpm must be 10–999".into());
+        }
+        result.set_tempo(bpm);
+    }
+    let bar_beats = f64::from(song.time_sig.bar_beats());
+    let mut made = Vec::new();
+    let mut event_count = 0usize;
+    for pattern in request.tracks {
+        if pattern.bars == 0 || pattern.bars > 16 || pattern.start_bar > 4095 {
+            return Err("bars must be 1–16 and start_bar at most 4095".into());
+        }
+        if pattern.notes.len() > 512 {
+            return Err("at most 512 notes per track".into());
+        }
+        event_count += pattern.notes.len();
+        if event_count > 2048 {
+            return Err("at most 2048 notes per arrangement".into());
+        }
+        let (index, replace) = match pattern.target {
+            Target::Existing {
+                channel_id,
+                replace_clip_id,
+            } => (channel_index(&result, channel_id)?, replace_clip_id),
+            Target::New { instrument, name } => {
+                let kind = channel_kind(&instrument, false)
+                    .ok_or_else(|| format!("unknown built-in instrument: {instrument}"))?;
+                let index = result
+                    .insert_channel(result.channels.len(), kind)
+                    .ok_or("channel limit reached")?;
+                if let Some(name) = name {
+                    result.channels[index].name = valid_name(&name)?;
+                }
+                (index, None)
+            }
+        };
+        let channel = &mut result.channels[index];
+        let lane = channel.lanes.first_mut().ok_or("channel has no track")?;
+        if !matches!(lane.kind, LaneKind::Notes | LaneKind::Drums) {
+            return Err(format!(
+                "channel {} is not a note or drum track",
+                channel.id
+            ));
+        }
+        let start = f64::from(pattern.start_bar) * bar_beats * f64::from(PPQ);
+        let start_tick = u32::try_from(start as u64).map_err(|_| "clip start out of range")?;
+        let length = f64::from(pattern.bars) * bar_beats;
+        let max_ticks = length * f64::from(PPQ);
+        let mut events = Vec::with_capacity(pattern.notes.len());
+        for note in pattern.notes {
+            if !note.beat.is_finite()
+                || !note.length_beats.is_finite()
+                || note.beat < 0.0
+                || note.length_beats <= 0.0
+                || (note.beat + note.length_beats) * f64::from(PPQ) > max_ticks
+                || note.velocity == 0
+            {
+                return Err(
+                    "note beat/length must fit in the clip and velocity must be 1–255".into(),
+                );
+            }
+            let pos = (note.beat * f64::from(PPQ)).round() as u32;
+            let event = if lane.kind == LaneKind::Drums {
+                if channel
+                    .drum_kit
+                    .as_ref()
+                    .is_none_or(|kit| kit.pad_note(note.key as usize).is_none())
+                {
+                    return Err(format!(
+                        "drum pad {} is not present on channel {}",
+                        note.key, channel.id
+                    ));
+                }
+                Event::Drum {
+                    pos,
+                    len_beats: note.length_beats,
+                    pad: note.key,
+                    velocity: note.velocity,
+                    pan: Event::DEFAULT_PAN,
+                    value: Event::DEFAULT_PITCH,
+                    repeat: 0,
+                }
+            } else {
+                if note.key > 127 {
+                    return Err("MIDI keys must be 0–127".into());
+                }
+                Event::Note {
+                    pos,
+                    len_beats: note.length_beats,
+                    key: note.key,
+                    velocity: note.velocity,
+                    pan: Event::DEFAULT_PAN,
+                    slide: false,
+                }
+            };
+            events.push(event);
+        }
+        events.sort_by_key(Event::pos);
+        // No clip may overlap another on the track (the replaced one aside).
+        let end = f64::from(start_tick) + max_ticks;
+        let overlap = (lane.clips.iter())
+            .filter(|c| Some(c.id) != replace)
+            .find(|c| f64::from(c.start_tick) < end && f64::from(start_tick) < clip_end(c));
+        if let Some(other) = overlap {
+            return Err(format!(
+                "channel {} already has clip {} there: use replace_clip_id, or another start_bar",
+                channel.id, other.id
+            ));
+        }
+        let clip = if let Some(clip_id) = replace {
+            let clip = lane
+                .clips
+                .iter_mut()
+                .find(|c| c.id == clip_id)
+                .ok_or_else(|| format!("clip {clip_id} is not on channel {}", channel.id))?;
+            if clip.start_tick != start_tick || (clip.loop_len_beats - length).abs() > 0.001 {
+                return Err("replacement clip must have the given start_bar and bars".into());
+            }
+            clip
+        } else {
+            lane.add_clip(start_tick, length)
+        };
+        clip.events = events;
+        let clip_id = clip.id;
+        made.push(
+            json!({"channel_id": channel.id, "channel_name": channel.name, "clip_id": clip_id}),
+        );
+    }
+    Ok((result, made))
+}
+
+/// A key name (`C`, `C#`, `Db`, … `B`) as a root note, 0 = C.
+fn parse_key(text: &str) -> Option<i32> {
+    let mut chars = text.trim().chars();
+    let base = match chars.next()?.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let shift = match chars.as_str().trim().to_lowercase().as_str() {
+        "" => 0,
+        "#" | "♯" | "sharp" => 1,
+        "b" | "♭" | "flat" => -1,
+        _ => return None,
+    };
+    Some((base + shift).rem_euclid(12))
+}
+
+/// A scale name as its [`SCALES`] index, with the usual other names (`minor`, `harmonic minor`, `off`).
+fn parse_scale(text: &str) -> Option<usize> {
+    let name = text.trim().to_lowercase();
+    let name = match name.as_str() {
+        "minor" | "natural minor" | "aeolian" => "minor natural".to_owned(),
+        "ionian" => "major".to_owned(),
+        "off" | "none" => "chromatic".to_owned(),
+        _ => match name.strip_suffix(" minor") {
+            Some(kind) => format!("minor {kind}"),
+            None => name.clone(),
+        },
+    };
+    SCALES.iter().position(|s| s.eq_ignore_ascii_case(&name))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SongSettings {
+    tempo_bpm: Option<f64>,
+    key: Option<String>,
+    scale: Option<String>,
+    loop_start_bar: Option<f64>,
+    loop_end_bar: Option<f64>,
+    clear_loop: Option<bool>,
+}
+
+/// Applies `settings` to `song` once all of them are valid; returns what it set.
+fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>, String> {
+    let tempo = settings.tempo_bpm;
+    if tempo.is_some_and(|bpm| !bpm.is_finite() || !(10.0..=999.0).contains(&bpm)) {
+        return Err("tempo_bpm must be 10–999".into());
+    }
+    let key = (settings.key.as_deref())
+        .map(|k| parse_key(k).ok_or_else(|| format!("unknown key {k:?}: use C, C#, Db … B")))
+        .transpose()?;
+    let scale = (settings.scale.as_deref())
+        .map(|s| {
+            parse_scale(s)
+                .ok_or_else(|| format!("unknown scale {s:?}; the scales: {}", SCALES.join(", ")))
+        })
+        .transpose()?;
+    let bar_ticks = f64::from(song.time_sig.bar_beats()) * f64::from(PPQ);
+    let (start, end) = (settings.loop_start_bar, settings.loop_end_bar);
+    let play_loop = match (settings.clear_loop == Some(true), start, end) {
+        (true, None, None) => Some(None),
+        (true, _, _) => return Err("give clear_loop or loop bars, not both".into()),
+        (false, None, None) => None,
+        (false, start, end) => {
+            let current = song.play_loop.map(|(a, b)| (f64::from(a), f64::from(b)));
+            let (a, b) = match (start, end, current) {
+                (Some(a), Some(b), _) => (a * bar_ticks, b * bar_ticks),
+                (Some(a), None, Some((_, b))) => (a * bar_ticks, b),
+                (None, Some(b), Some((a, _))) => (a, b * bar_ticks),
+                _ => return Err("there is no loop yet: give loop_start_bar and loop_end_bar".into()),
+            };
+            if !(a.is_finite() && b.is_finite() && 0.0 <= a && a < b && b <= 4096.0 * bar_ticks) {
+                return Err("the loop must start before it ends, within 4096 bars".into());
+            }
+            Some(Some((a.round() as u32, b.round() as u32)))
+        }
+    };
+    let mut set = Vec::new();
+    if let Some(bpm) = tempo {
+        song.set_tempo(bpm);
+        set.push("tempo_bpm");
+    }
+    if let Some(key) = key {
+        song.key_root = key;
+        set.push("key");
+    }
+    if let Some(scale) = scale {
+        song.set_key_scale(scale_to_stored(scale));
+        set.push("scale");
+    }
+    if let Some(play_loop) = play_loop {
+        song.play_loop = play_loop;
+        set.push("loop");
+    }
+    if set.is_empty() {
+        return Err("give tempo_bpm, key, scale, loop bars or clear_loop".into());
+    }
+    Ok(set)
+}
+
+/// The note or drum clip `clip_id` of `channel`, on track `lane` or the first track holding one with that id.
+fn find_clip(channel: &Channel, clip_id: u32, lane: Option<usize>) -> Result<(usize, &Clip), String> {
+    (channel.lanes.iter().enumerate())
+        .filter(|(i, l)| lane.is_none_or(|n| n == *i))
+        .filter(|(_, l)| matches!(l.kind, LaneKind::Notes | LaneKind::Drums))
+        .find_map(|(i, l)| Some((i, l.clips.iter().find(|c| c.id == clip_id)?)))
+        .ok_or_else(|| format!("clip {clip_id} is not on channel {}: see get_song", channel.id))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipArgs {
+    channel_id: i32,
+    clip_id: u32,
+    lane: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddModule {
+    channel_id: i32,
+    module: String,
+    position: Option<usize>,
+    before_module_id: Option<i32>,
+    after_module_id: Option<i32>,
+    replace_module_id: Option<i32>,
+    #[serde(default)]
+    changes: Vec<ParamChange>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetModuleParams {
+    channel_id: i32,
+    module_id: i32,
+    changes: Vec<ParamChange>,
+}
+
+impl HoneydewApp {
+    /// The requests that came in, answered. Returns a `seek`'s tick, for the transport to go to this frame.
+    pub(in crate::app) fn control_frame(&mut self, tick: u64) -> Option<u64> {
+        let requests = (self.control.as_ref())
+            .map(super::Bridge::drain)
+            .unwrap_or_default();
+        let mut seek = None;
+        for request in requests {
+            let seeking = request.value.get("action").and_then(Value::as_str) == Some("seek");
+            if seeking && let Ok(at) = self.control_seek(&request.value) {
+                seek = Some(at);
+            }
+            let response = self.control_call(request.value, tick);
+            let _ = request.reply.send(response);
+        }
+        seek
+    }
+
+    /// The requests answered while no frame runs ([`super::background`]), and the transport moved as a frame would:
+    /// Play, Stop and a seek go to the engine at once.
+    pub(super) fn control_background(&mut self) {
+        let tick = self.audio.poll().map_or(0, |s| s.transport_tick);
+        let was_playing = self.main_screen.playing;
+        let seek = self.control_frame(tick);
+        let playing = self.main_screen.playing;
+        if playing != was_playing {
+            if playing {
+                self.main_screen.play_start = tick;
+            }
+            self.audio.send(if playing {
+                AudioCommand::Play
+            } else {
+                AudioCommand::Stop
+            });
+        }
+        if let Some(at) = seek {
+            self.audio.send(AudioCommand::Seek(at));
+            self.main_screen.play_start = at;
+            // As a frame's seek: one while playing turns recording off.
+            self.main_screen.armed &= !playing;
+        }
+    }
+
+    /// A `seek`'s tick: `bar` (zero-based, fractions allowed) in the song's bars.
+    fn control_seek(&self, value: &Value) -> Result<u64, String> {
+        let bar = value
+            .get("bar")
+            .and_then(Value::as_f64)
+            .ok_or("bar must be a number")?;
+        if !bar.is_finite() || !(0.0..=4096.0).contains(&bar) {
+            return Err("bar must be 0–4096".into());
+        }
+        let beats = bar * f64::from(self.song.time_sig.bar_beats());
+        Ok((beats * f64::from(PPQ)).round() as u64)
+    }
+
+    fn control_call(&mut self, value: Value, tick: u64) -> Value {
+        let args = value.get("args").cloned().unwrap_or_else(|| json!({}));
+        let answer = match value.get("action").and_then(Value::as_str) {
+            Some("song") => Ok(self.control_song(tick)),
+            Some("get_transport") => Ok(self.control_transport(tick)),
+            Some("set_song") => parse(&args).and_then(|settings| {
+                let set = set_song(&mut self.song, settings)?;
+                self.song_edited(SongEdit::Final, tick);
+                Ok(json!({"set": set, "song": self.control_song_settings(tick), "undo_steps": 1}))
+            }),
+            Some("instruments") => Ok(self.control_instruments()),
+            Some("list_modules") => self.control_modules(&args),
+            Some("get_rack") => self.control_rack(&args),
+            Some("get_module_params") => self.control_module_params(&args),
+            Some("instrument_params") => arg_i32(&value, "channel_id")
+                .and_then(|id| self.control_instrument_params(id)),
+            Some("add_module") => self.control_add_module(&args, tick),
+            Some("remove_module") => self.control_remove_module(&args, tick),
+            Some("move_module") => self.control_move_module(&args, tick),
+            Some("set_module_params") => self.control_set_module_params(&args, tick),
+            Some("set_instrument_params") => self.control_set_instrument_params(&value, tick),
+            Some("revert_sound_edit") => self.control_revert_sound(tick),
+            Some("mixer") => Ok(self.control_mixer()),
+            Some("set_mixer") => self.control_set_mixer(&value, tick),
+            Some("create_channel") => self.control_create_channel(&args, tick),
+            Some("rename_channel") => self.control_rename_channel(&args, tick),
+            Some("delete_channel") => self.control_delete_channel(&args, tick),
+            Some("get_clip") => self.control_clip(&args),
+            Some("arrange") => self.control_arrange(&value, tick),
+            Some("delete_clip") => self.control_delete_clip(&args, tick),
+            Some("undo") => self.control_step(Step::Undo, tick),
+            Some("redo") => self.control_step(Step::Redo, tick),
+            Some("play") => {
+                self.main_screen.playing = true;
+                Ok(json!({"playing": true}))
+            }
+            Some("stop") => {
+                self.main_screen.playing = false;
+                Ok(json!({"playing": false}))
+            }
+            // The transport goes there this frame ([`Self::control_frame`]).
+            Some("seek") => self
+                .control_seek(&value)
+                .map(|tick| json!({"bar": value.get("bar"), "tick": tick})),
+            _ => Err("unknown action".into()),
+        };
+        match answer {
+            Ok(result) => json!({"result": result}),
+            Err(error) => json!({"error": error}),
+        }
+    }
+
+    fn control_transport(&self, tick: u64) -> Value {
+        let bar_ticks = f64::from(self.song.time_sig.bar_beats()) * f64::from(PPQ);
+        json!({
+            "playing": self.main_screen.playing,
+            "bar": tick as f64 / bar_ticks,
+            "tick": tick,
+            "tempo_bpm": self.song.tempo_bpm,
+            "loop": self.control_loop(),
+        })
+    }
+
+    fn control_loop(&self) -> Value {
+        let bar_ticks = f64::from(self.song.time_sig.bar_beats()) * f64::from(PPQ);
+        let bars = |(a, b): (u32, u32)| {
+            json!({"start_bar": f64::from(a) / bar_ticks, "end_bar": f64::from(b) / bar_ticks})
+        };
+        self.song.play_loop.map_or(Value::Null, bars)
+    }
+
+    /// The song's settings, as `get_song` and `set_song` show them.
+    fn control_song_settings(&self, tick: u64) -> Value {
+        let song = &self.song;
+        let scale = scale_from_stored(song.key_scale);
+        json!({
+            "title": song.title,
+            "tempo_bpm": song.tempo_bpm,
+            "beats_per_bar": song.time_sig.bar_beats(),
+            "steps_per_beat": song.time_sig.subdivision,
+            "key": NOTE_NAMES[song.key_root.rem_euclid(12) as usize],
+            "scale": SCALES[scale],
+            "scale_lock": scale != CHROMATIC,
+            "loop": self.control_loop(),
+            "transport": self.control_transport(tick),
+        })
+    }
+
+    fn control_song(&self, tick: u64) -> Value {
+        let song = &self.song;
+        let bar_beats = f64::from(song.time_sig.bar_beats());
+        let channel = |ch: &Channel| {
+            let clips: Vec<Value> = (ch.lanes.iter().enumerate())
+                .filter(|(_, l)| matches!(l.kind, LaneKind::Notes | LaneKind::Drums))
+                .flat_map(|(lane, l)| {
+                    l.clips.iter().map(move |c| {
+                        json!({
+                            "id": c.id,
+                            "lane": lane,
+                            "start_bar": f64::from(c.start_tick) / f64::from(PPQ) / bar_beats,
+                            "bars": c.loop_len_beats / bar_beats,
+                            "length_bars": c.visible_len_beats / bar_beats,
+                            "note_count": c.events.len(),
+                        })
+                    })
+                })
+                .collect();
+            let instruments: Vec<&str> = (ch.rack.modules.iter())
+                .filter(|m| crate::ui::rack::is_instrument_type(m.type_id))
+                .map(ModuleInstance::title)
+                .collect();
+            let pads = ch.drum_kit.as_ref().map(|kit| {
+                (kit.slots.iter().enumerate())
+                    .map(|(index, slot)| json!({"index": index, "name": slot.display_name()}))
+                    .collect::<Vec<_>>()
+            });
+            json!({
+                "id": ch.id,
+                "name": ch.name,
+                "kind": kind_name(ch.kind),
+                "lane_kind": ch.lanes.first().map(|l| format!("{:?}", l.kind).to_lowercase()),
+                "instrument": instruments,
+                "module_count": ch.rack.modules.len(),
+                "drum_pads": pads,
+                "clips": clips,
+            })
+        };
+        let mut answer = self.control_song_settings(tick);
+        answer["master"] = json!({"id": 0, "module_count": song.master().rack.modules.len()});
+        answer["channels"] = song.channels.iter().skip(1).map(channel).collect();
+        answer
+    }
+
+    fn control_instruments(&self) -> Value {
+        let lemon = (crate::plugins::builtin::all().iter())
+            .filter(|p| p.instrument())
+            .map(|p| json!({"name": p.name, "module": format!("plugin:{}", p.uid)}));
+        let installed = (crate::plugins::available().into_iter())
+            .filter(|p| p.kind == crate::plugins::PluginKind::Instrument)
+            .map(|p| {
+                let module = format!("plugin:{}", p.uid);
+                json!({"uid": p.uid, "name": p.name, "format": p.format, "module": module})
+            });
+        let built_in = SynthKind::ALL.iter().map(|s| s.label()).chain(["Drums"]);
+        json!({
+            "built_in": built_in.collect::<Vec<_>>(),
+            "lemon_studio": lemon.collect::<Vec<_>>(),
+            "plugins": installed.collect::<Vec<_>>(),
+        })
+    }
+
+    fn control_modules(&self, args: &Value) -> Answer {
+        let fitting = match args.get("channel_id") {
+            None | Some(Value::Null) => None,
+            Some(_) => {
+                let index = channel_index(&self.song, arg_i32(args, "channel_id")?)?;
+                let takes = crate::ui::rack::takes(&self.song.channels[index]);
+                Some(browser::rows("", ModuleOrdering::Category, takes))
+            }
+        };
+        let modules: Vec<Value> = (catalog().into_iter())
+            .map(|(entry, section)| {
+                let mut module = json!({
+                    "module": entry.key(),
+                    "name": entry.name(),
+                    "kind": entry_kind(entry),
+                    "category": section.to_lowercase(),
+                });
+                if let Some(rows) = &fitting {
+                    module["fits"] = rows.contains(&Row::Item(entry)).into();
+                }
+                module
+            })
+            .collect();
+        Ok(json!({"modules": modules}))
+    }
+
+    fn control_rack(&self, args: &Value) -> Answer {
+        let index = channel_index(&self.song, arg_i32(args, "channel_id")?)?;
+        let ch = &self.song.channels[index];
+        let takes = match crate::ui::rack::takes(ch) {
+            browser::Takes::Instruments => "instruments, note effects and effects",
+            browser::Takes::NoteEffects => "note effects and effects",
+            browser::Takes::Effects => "effects",
+        };
+        Ok(json!({
+            "channel_id": ch.id,
+            "channel_name": ch.name,
+            "takes": takes,
+            "modules": rack_json(&ch.rack),
+        }))
+    }
+
+    fn control_module_params(&self, args: &Value) -> Answer {
+        let (channel_id, module_id) = (arg_i32(args, "channel_id")?, arg_i32(args, "module_id")?);
+        let ch = &self.song.channels[channel_index(&self.song, channel_id)?];
+        let module = (ch.rack.get(module_id))
+            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+        Ok(json!({
+            "channel_id": channel_id,
+            "module_id": module_id,
+            "name": module.title(),
+            "kind": module_kind(module.type_id),
+            "parameters": params_json(channel_id, module),
+        }))
+    }
+
+    fn control_instrument_params(&self, channel_id: i32) -> Answer {
+        let channel = (self.song.channels.iter())
+            .find(|ch| ch.id == channel_id && ch.id != 0)
+            .ok_or_else(|| format!("channel {channel_id} is not in the open song"))?;
+        let modules = (channel.rack.modules.iter())
+            .filter_map(|module| {
+                let instrument = built_in_instrument(module.type_id)?;
+                Some(json!({
+                    "module_id": module.instance_id,
+                    "instrument": instrument,
+                    "parameters": params_json(channel_id, module),
+                }))
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"channel_id": channel_id, "channel_name": channel.name, "modules": modules}))
+    }
+
+    /// Keeps channels `channels` as they are now, for `revert_sound_edit` to put back.
+    fn remember_sound(&mut self, what: &'static str, channels: &[usize]) {
+        let kept = (channels.iter())
+            .filter_map(|&i| self.song.channels.get(i))
+            .map(|ch| (ch.id, ch.rack.clone(), ch.params))
+            .collect();
+        let steps = &mut self.control_state.sound;
+        steps.push(SoundStep {
+            what,
+            channels: kept,
+        });
+        if steps.len() > SOUND_STEPS {
+            steps.remove(0);
+        }
+    }
+
+    fn control_revert_sound(&mut self, tick: u64) -> Answer {
+        let step = (self.control_state.sound.pop())
+            .ok_or("nothing to revert: no sound edit made through MCP is left")?;
+        let mut channels = Vec::new();
+        for (id, rack, params) in step.channels {
+            let Some(ch) = self.song.channels.iter_mut().find(|c| c.id == id) else {
+                continue;
+            };
+            // No instance id comes back: automation and plugins know modules by it.
+            let last = ch.rack.last_instance_id.max(rack.last_instance_id);
+            (ch.rack, ch.params) = (rack, params);
+            ch.rack.last_instance_id = last;
+            channels.push(id);
+        }
+        // The engine takes the racks and the mixer values at its build.
+        self.song_edited(SongEdit::Untracked, tick);
+        let left = self.control_state.sound.len();
+        Ok(json!({"reverted": step.what, "channels": channels, "steps_left": left}))
+    }
+
+    /// Sets each (index, value) of `changes` on module `module_id` of channel `channel`, live.
+    fn apply_params(&mut self, channel: usize, module_id: i32, changes: &[(usize, f32)], tick: u64) {
+        let Some(module) = self.song.channels[channel].rack.get_mut(module_id) else {
+            return;
+        };
+        let type_id = module.type_id;
+        // A note effect's edit, or one the engine reads at build, needs a new engine, as the rack's own does.
+        let note = module_spec(type_id).is_some_and(|s| s.role == Role::NoteEffect);
+        let mut rebuild = false;
+        for &(index, value) in changes {
+            module.params[index] = value;
+            module.init_follows(index as i32);
+            rebuild |= note || honeydew_audio::lemon::rebuilds(type_id, index as i32);
+        }
+        for &(index, value) in changes {
+            self.audio.send(AudioCommand::SetParam {
+                channel,
+                instance_id: module_id,
+                index: index as i32,
+                value,
+            });
+        }
+        let edit = match rebuild {
+            true => SongEdit::RackRebuild,
+            false => SongEdit::ChannelParam,
+        };
+        self.song_edited(edit, tick);
+    }
+
+    /// Every new DW Sampler of channel `channel` loads Close Grand, as the app's own new ones do.
+    fn load_close_grands(&mut self, channel: usize, modules: &[i32]) {
+        let ch = &self.song.channels[channel];
+        for module in (ch.rack.modules.iter()).filter(|m| modules.contains(&m.instance_id)) {
+            crate::ui::views::preset_picker::load_close_grand(
+                &mut self.slots.preset_picker,
+                &self.files,
+                ch.id,
+                module.instance_id,
+                module.type_id,
+            );
+        }
+    }
+
+    fn control_add_module(&mut self, args: &Value, tick: u64) -> Answer {
+        let request: AddModule = parse(args)?;
+        let index = channel_index(&self.song, request.channel_id)?;
+        let entry = find_entry(&request.module)
+            .ok_or_else(|| format!("unknown module {:?}: see list_modules", request.module))?;
+        let ch = &self.song.channels[index];
+        let fits = browser::rows("", ModuleOrdering::Category, crate::ui::rack::takes(ch));
+        if !fits.contains(&Row::Item(entry)) {
+            return Err(format!(
+                "{} cannot go on channel {} ({}): instruments and note effects go only on note \
+                 channels, note effects also on drum channels",
+                entry.name(),
+                ch.id,
+                kind_name(ch.kind)
+            ));
+        }
+        let places = [
+            request.position.is_some(),
+            request.before_module_id.is_some(),
+            request.after_module_id.is_some(),
+            request.replace_module_id.is_some(),
+        ];
+        if places.iter().filter(|&&given| given).count() > 1 {
+            return Err(
+                "give at most one of position, before_module_id, after_module_id, replace_module_id"
+                    .into(),
+            );
+        }
+        let own = |id: i32| {
+            (ch.rack.get(id).filter(|m| m.pad.is_none()))
+                .map(|_| id)
+                .ok_or_else(|| format!("module {id} is not in channel {}'s rack", ch.id))
+        };
+        let at = if let Some(id) = request.before_module_id {
+            InsertAt::Above(own(id)?)
+        } else if let Some(id) = request.after_module_id {
+            InsertAt::Below(own(id)?)
+        } else if let Some(id) = request.replace_module_id {
+            if automated(ch, own(id)?) {
+                return Err(format!("module {id} has automation lanes: remove them in Honeydew first"));
+            }
+            InsertAt::Replace(id)
+        } else if let Some(position) = request.position {
+            let chain: Vec<i32> = ch.rack.chain(None).map(|m| m.instance_id).collect();
+            chain.get(position).map_or(InsertAt::End, |&id| InsertAt::Above(id))
+        } else {
+            InsertAt::End
+        };
+        let channel_id = ch.id;
+        let before = ch.rack.clone();
+        let rack = &mut self.song.channels[index].rack;
+        let added = match entry {
+            Entry::Synth(kind) => Ok(add_module(rack, kind.type_id(), at)),
+            Entry::Module(type_id) => Ok(add_module(rack, type_id, at)),
+            Entry::Plugin(plugin) => add_plugin(rack, channel_id, plugin.uid, at),
+            _ => Err("not a module".to_owned()),
+        };
+        let module_id = added?;
+        let module = self.song.channels[index].rack.get(module_id).expect("just added");
+        let changes = match request.changes.is_empty() {
+            true => Ok(Vec::new()),
+            false => resolve_changes(module, &request.changes, 64),
+        };
+        let changes = match changes {
+            Ok(changes) => changes,
+            Err(why) => {
+                // Not added after all.
+                self.song.channels[index].rack = before;
+                return Err(why);
+            }
+        };
+        self.control_state.sound.push(SoundStep {
+            what: "add module",
+            channels: vec![(channel_id, before, self.song.channels[index].params)],
+        });
+        if self.control_state.sound.len() > SOUND_STEPS {
+            self.control_state.sound.remove(0);
+        }
+        let module = self.song.channels[index].rack.get_mut(module_id).expect("just added");
+        for &(i, value) in &changes {
+            module.params[i] = value;
+            module.init_follows(i as i32);
+        }
+        if changes.is_empty() {
+            self.load_close_grands(index, &[module_id]);
+        }
+        // A new engine plays the new chain.
+        self.song_edited(SongEdit::Untracked, tick);
+        let module = self.song.channels[index].rack.get(module_id).expect("just added");
+        Ok(json!({
+            "channel_id": channel_id,
+            "module_id": module_id,
+            "name": module.title(),
+            "kind": module_kind(module.type_id),
+            "rack": rack_json(&self.song.channels[index].rack),
+            "parameters": params_json(channel_id, module),
+        }))
+    }
+
+    fn control_remove_module(&mut self, args: &Value, tick: u64) -> Answer {
+        let (channel_id, module_id) = (arg_i32(args, "channel_id")?, arg_i32(args, "module_id")?);
+        let index = channel_index(&self.song, channel_id)?;
+        let ch = &self.song.channels[index];
+        let module = (ch.rack.get(module_id))
+            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+        let name = module.title().to_owned();
+        if automated(ch, module_id) {
+            return Err(format!(
+                "{name} has automation lanes on channel {channel_id}: remove them in Honeydew first"
+            ));
+        }
+        self.remember_sound("remove module", &[index]);
+        self.song.channels[index].rack.remove(module_id);
+        self.song_edited(SongEdit::Untracked, tick);
+        let rack = rack_json(&self.song.channels[index].rack);
+        Ok(json!({"removed": module_id, "name": name, "rack": rack}))
+    }
+
+    fn control_move_module(&mut self, args: &Value, tick: u64) -> Answer {
+        let (channel_id, module_id) = (arg_i32(args, "channel_id")?, arg_i32(args, "module_id")?);
+        let position = (args.get("position").and_then(Value::as_u64))
+            .ok_or("position must be a whole number from 0")? as usize;
+        let index = channel_index(&self.song, channel_id)?;
+        let rack = &self.song.channels[index].rack;
+        let pad = (rack.get(module_id).map(|m| m.pad))
+            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+        let chain: Vec<i32> = rack.chain(pad).map(|m| m.instance_id).collect();
+        let mut from = chain.iter().position(|&id| id == module_id).expect("in its chain");
+        let to = position.min(chain.len() - 1);
+        if from != to {
+            self.remember_sound("move module", &[index]);
+            let rack = &mut self.song.channels[index].rack;
+            while from < to && rack.move_down(module_id) {
+                from += 1;
+            }
+            while from > to && rack.move_up(module_id) {
+                from -= 1;
+            }
+            self.song_edited(SongEdit::Untracked, tick);
+        }
+        let rack = rack_json(&self.song.channels[index].rack);
+        Ok(json!({"module_id": module_id, "position": to, "rack": rack}))
+    }
+
+    fn control_set_module_params(&mut self, args: &Value, tick: u64) -> Answer {
+        let request: SetModuleParams = parse(args)?;
+        let (channel_id, module_id) = (request.channel_id, request.module_id);
+        let index = channel_index(&self.song, channel_id)?;
+        let module = (self.song.channels[index].rack.get(module_id))
+            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+        let changes = resolve_changes(module, &request.changes, 64)?;
+        self.remember_sound("set module parameters", &[index]);
+        self.apply_params(index, module_id, &changes, tick);
+        let module = self.song.channels[index].rack.get(module_id).expect("checked");
+        let changed: Vec<Value> = (changes.iter())
+            .filter_map(|&(i, _)| param_json(channel_id, module, i))
+            .collect();
+        Ok(json!({"channel_id": channel_id, "module_id": module_id, "changed": changed}))
+    }
+
+    fn control_set_instrument_params(&mut self, value: &Value, tick: u64) -> Answer {
+        let edit: SetInstrumentParams =
+            parse(value.get("edit").unwrap_or(&Value::Null))?;
+        let module_id = edit.module_id;
+        let kept = channel_index(&self.song, edit.channel_id);
+        if let Ok(index) = kept {
+            self.remember_sound("set instrument parameters", &[index]);
+        }
+        let (channel, changes) = match set_instrument_params(&mut self.song, edit) {
+            Ok(done) => done,
+            Err(why) => {
+                if kept.is_ok() {
+                    self.control_state.sound.pop();
+                }
+                return Err(why);
+            }
+        };
+        for &(index, value) in &changes {
+            self.audio.send(AudioCommand::SetParam {
+                channel,
+                instance_id: module_id,
+                index: index as i32,
+                value,
+            });
+        }
+        self.song_edited(SongEdit::ChannelParam, tick);
+        Ok(json!({
+            "channel_id": self.song.channels[channel].id,
+            "module_id": module_id,
+            "changed": changes.len(),
+            "revert": "revert_sound_edit",
+        }))
+    }
+
+    fn control_mixer(&self) -> Value {
+        let spec = crate::params::CHANNEL_PARAMS;
+        let channels = (self.song.channels.iter()).map(|ch| {
+            let p = &ch.params.0;
+            let name = if ch.id == 0 { "Master" } else { ch.name.as_str() };
+            json!({
+                "id": ch.id,
+                "name": name,
+                "level": p[0], "level_text": spec[0].display_text(p[0]),
+                "pan": p[1], "pan_text": spec[1].display_text(p[1]),
+                "mute": p[2] >= 0.5, "solo": p[3] >= 0.5,
+            })
+        });
+        json!({"channels": channels.collect::<Vec<_>>()})
+    }
+
+    fn control_set_mixer(&mut self, value: &Value, tick: u64) -> Answer {
+        let changes: Vec<MixerChange> = parse(value.get("changes").unwrap_or(&Value::Null))?;
+        let set = plan_mixer(&self.song, changes)?;
+        let mut channels: Vec<usize> = set.iter().map(|&(channel, _, _)| channel).collect();
+        channels.dedup();
+        self.remember_sound("mixer", &channels);
+        for &(channel, index, value) in &set {
+            self.song.channels[channel].params.0[index] = value;
+            self.audio.send(AudioCommand::SetParam {
+                channel,
+                instance_id: 0,
+                index: index as i32,
+                value,
+            });
+        }
+        self.song_edited(SongEdit::ChannelParam, tick);
+        Ok(json!({"changed": set.len(), "revert": "revert_sound_edit"}))
+    }
+
+    fn control_create_channel(&mut self, args: &Value, tick: u64) -> Answer {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Create {
+            kind: String,
+            name: Option<String>,
+        }
+        let request: Create = parse(args)?;
+        let kind = channel_kind(&request.kind, true).ok_or_else(|| {
+            format!(
+                "unknown kind {:?}: use a built-in synth (see list_instruments), Drums or Effect",
+                request.kind
+            )
+        })?;
+        let name = request.name.as_deref().map(valid_name).transpose()?;
+        let at = self.song.channels.len();
+        let index = (self.song.insert_channel(at, kind)).ok_or("the song has all the channels it can")?;
+        if let Some(name) = name {
+            self.song.channels[index].name = name;
+        }
+        let modules: Vec<i32> = (self.song.channels[index].rack.modules.iter())
+            .map(|m| m.instance_id)
+            .collect();
+        self.load_close_grands(index, &modules);
+        self.song_edited(SongEdit::Final, tick);
+        let ch = &self.song.channels[index];
+        Ok(json!({
+            "channel_id": ch.id,
+            "name": ch.name,
+            "kind": kind_name(ch.kind),
+            "rack": rack_json(&ch.rack),
+            "undo_steps": 1,
+        }))
+    }
+
+    fn control_rename_channel(&mut self, args: &Value, tick: u64) -> Answer {
+        let channel_id = arg_i32(args, "channel_id")?;
+        let name = valid_name(args.get("name").and_then(Value::as_str).unwrap_or_default())?;
+        if channel_id == 0 {
+            return Err("the master keeps its name".into());
+        }
+        let index = channel_index(&self.song, channel_id)?;
+        self.song.channels[index].name = name.clone();
+        self.song_edited(SongEdit::Final, tick);
+        Ok(json!({"channel_id": channel_id, "name": name, "undo_steps": 1}))
+    }
+
+    fn control_delete_channel(&mut self, args: &Value, tick: u64) -> Answer {
+        let channel_id = arg_i32(args, "channel_id")?;
+        if channel_id == 0 {
+            return Err("the master cannot be deleted".into());
+        }
+        let index = channel_index(&self.song, channel_id)?;
+        let name = self.song.channels[index].name.clone();
+        self.delete_channel(index, tick);
+        Ok(json!({"deleted": channel_id, "name": name, "undo_steps": 1}))
+    }
+
+    fn control_clip(&self, args: &Value) -> Answer {
+        let request: ClipArgs = parse(args)?;
+        let ch = &self.song.channels[channel_index(&self.song, request.channel_id)?];
+        let (lane, clip) = find_clip(ch, request.clip_id, request.lane)?;
+        let bar_beats = f64::from(self.song.time_sig.bar_beats());
+        let ppq = f64::from(PPQ);
+        let notes: Vec<Value> = (clip.events.iter())
+            .filter_map(|event| match *event {
+                Event::Note {
+                    pos,
+                    len_beats,
+                    key,
+                    velocity,
+                    ..
+                }
+                | Event::Drum {
+                    pos,
+                    len_beats,
+                    pad: key,
+                    velocity,
+                    ..
+                } => Some(json!({
+                    "beat": f64::from(pos) / ppq,
+                    "length_beats": len_beats,
+                    "key": key,
+                    "velocity": velocity,
+                })),
+                _ => None,
+            })
+            .collect();
+        Ok(json!({
+            "channel_id": ch.id,
+            "clip_id": clip.id,
+            "lane": lane,
+            "kind": format!("{:?}", ch.lanes[lane].kind).to_lowercase(),
+            "start_bar": f64::from(clip.start_tick) / ppq / bar_beats,
+            "bars": clip.loop_len_beats / bar_beats,
+            "length_bars": clip.visible_len_beats / bar_beats,
+            "muted": clip.muted,
+            "notes": notes,
+        }))
+    }
+
+    fn control_arrange(&mut self, value: &Value, tick: u64) -> Answer {
+        let arrangement: Arrangement = parse(value.get("arrangement").unwrap_or(&Value::Null))?;
+        let (song, made) = arrange(&self.song, arrangement)?;
+        let old: Vec<i32> = self.song.channels.iter().map(|c| c.id).collect();
+        self.song = song;
+        // The new channels' DW Samplers load Close Grand, as the app's own new ones do.
+        let new: Vec<usize> = (0..self.song.channels.len())
+            .filter(|&i| !old.contains(&self.song.channels[i].id))
+            .collect();
+        for index in new {
+            let modules: Vec<i32> = (self.song.channels[index].rack.modules.iter())
+                .map(|m| m.instance_id)
+                .collect();
+            self.load_close_grands(index, &modules);
+        }
+        self.song_edited(SongEdit::Final, tick);
+        Ok(json!({"created": made, "undo_steps": 1}))
+    }
+
+    fn control_delete_clip(&mut self, args: &Value, tick: u64) -> Answer {
+        let request: ClipArgs = parse(args)?;
+        let index = channel_index(&self.song, request.channel_id)?;
+        let (lane, _) = find_clip(&self.song.channels[index], request.clip_id, request.lane)?;
+        crate::ui::clips::delete_clip(&mut self.song.channels[index].lanes[lane], request.clip_id);
+        self.song_edited(SongEdit::Final, tick);
+        Ok(json!({"deleted": request.clip_id, "lane": lane, "undo_steps": 1}))
+    }
+
+    /// Undo or redo, as the app's buttons do.
+    fn control_step(&mut self, step: Step, tick: u64) -> Answer {
+        let (name, can) = match step {
+            Step::Undo => ("undo", self.history.can_undo()),
+            Step::Redo => ("redo", self.history.can_redo()),
+        };
+        if !can {
+            return Err(format!("nothing to {name}"));
+        }
+        let ctx = (self.control.as_ref()).map_or_else(egui_context, |b| b.ctx.clone());
+        self.step(&ctx, step, tick);
+        Ok(json!({
+            "done": name,
+            "can_undo": self.history.can_undo(),
+            "can_redo": self.history.can_redo(),
+        }))
+    }
+}
+
+/// A context for an undo without a bridge (the tests).
+fn egui_context() -> eframe::egui::Context {
+    eframe::egui::Context::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(app: &mut HoneydewApp, action: &str, args: Value) -> Value {
+        app.control_call(json!({"action": action, "args": args}), 0)
+    }
+
+    fn ok(answer: Value) -> Value {
+        assert!(answer.get("error").is_none(), "{answer}");
+        answer["result"].clone()
+    }
+
+    fn synth_channel(app: &mut HoneydewApp, kind: SynthKind) -> (usize, i32) {
+        let index = app.song.insert_channel(1, ChannelKind::Synth(kind)).unwrap();
+        (index, app.song.channels[index].id)
+    }
+
+    #[test]
+    fn transport_and_mixer_actions() {
+        let mut app = HoneydewApp::default();
+        app.control_call(json!({"action": "play"}), 0);
+        assert!(app.main_screen.playing);
+        app.control_call(json!({"action": "stop"}), 0);
+        assert!(!app.main_screen.playing);
+        let bar_ticks = u64::from(app.song.time_sig.bar_beats()) * u64::from(PPQ);
+        assert_eq!(app.control_seek(&json!({"bar": 2.0})), Ok(2 * bar_ticks));
+        assert!(app.control_seek(&json!({"bar": -1.0})).is_err());
+        let bad = app.control_call(
+            json!({"action": "set_mixer", "changes": [{"channel_id": 0, "level": 2.0}]}),
+            0,
+        );
+        assert!(bad.get("error").is_some(), "{bad}");
+        let set = app.control_call(
+            json!({"action": "set_mixer", "changes": [{"channel_id": 0, "level": 0.5, "mute": true}]}),
+            0,
+        );
+        assert_eq!(ok(set)["changed"], 2);
+        assert_eq!(app.song.channels[0].params.0[0], 0.5);
+        let mixer = app.control_call(json!({"action": "mixer"}), 0);
+        assert_eq!(mixer["result"]["channels"][0]["mute"], true);
+        // The mixer move is taken back.
+        ok(call(&mut app, "revert_sound_edit", json!({})));
+        assert_eq!(app.song.channels[0].params.0, ChannelParams::default().0);
+        assert!(call(&mut app, "revert_sound_edit", json!({})).get("error").is_some());
+    }
+
+    #[test]
+    fn arrangement_is_one_valid_song_with_builtin_drum_and_synth() {
+        let before = Song::default();
+        let request: Arrangement = serde_json::from_value(json!({"tracks": [
+            {"target": {"kind": "new", "instrument": "Drums", "name": "Beat"},
+             "start_bar": 0, "bars": 1, "notes": [{"beat": 0.0, "length_beats": 0.25, "key": 0, "velocity": 220}]},
+            {"target": {"kind": "new", "instrument": "MiniSynth", "name": "Bass"},
+             "start_bar": 0, "bars": 1, "notes": [{"beat": 0.5, "length_beats": 0.5, "key": 48, "velocity": 180}]}
+        ]}))
+        .unwrap();
+        let (song, made) = arrange(&before, request).unwrap();
+        assert_eq!(made.len(), 2);
+        assert_eq!(song.channels[1].lanes[0].clips[0].events.len(), 1);
+        assert_eq!(song.channels[2].lanes[0].clips[0].events.len(), 1);
+        assert!(crate::flm::write(&song).is_ok());
+        assert_eq!(before.channels.len(), 1);
+    }
+
+    #[test]
+    fn invalid_or_overlapping_clips_do_not_change_input_song() {
+        let before = Song::default();
+        let request: Arrangement = serde_json::from_value(json!({"tracks": [{
+            "target": {"kind": "new", "instrument": "MiniSynth"},
+            "start_bar": 0, "bars": 1,
+            "notes": [{"beat": 4.0, "length_beats": 1.0, "key": 60, "velocity": 100}]
+        }]}))
+        .unwrap();
+        assert!(arrange(&before, request).is_err());
+        assert_eq!(before.channels.len(), 1);
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+        let id = song.channels[1].id;
+        let clip = |start: u32, bars: u32| -> Arrangement {
+            serde_json::from_value(json!({"tracks": [{
+                "target": {"kind": "existing", "channel_id": id},
+                "start_bar": start, "bars": bars, "notes": []
+            }]}))
+            .unwrap()
+        };
+        let (song, _) = arrange(&song, clip(0, 2)).unwrap();
+        assert!(arrange(&song, clip(1, 1)).is_err());
+        assert!(arrange(&song, clip(2, 1)).is_ok());
+    }
+
+    #[test]
+    fn existing_plugin_sound_is_kept_when_adding_and_replacing_notes() {
+        let mut before = Song::default();
+        before.add_channel(ChannelKind::Instrument);
+        let channel_id = before.channels[1].id;
+        let module_id = before.channels[1]
+            .rack
+            .add(crate::song::plugin::PLUGIN_INSTRUMENT);
+        let module = before.channels[1].rack.get_mut(module_id).unwrap();
+        module.file.plugin = Some(Box::new(crate::song::plugin::PluginRef {
+            name: "Vital".into(),
+            format: "clap".into(),
+            id: "vital.test".into(),
+            state: vec![1, 2, 3].into(),
+            ..Default::default()
+        }));
+        let first: Arrangement = serde_json::from_value(json!({"tracks": [{
+            "target": {"kind": "existing", "channel_id": channel_id},
+            "start_bar": 0, "bars": 1,
+            "notes": [{"beat": 0.0, "length_beats": 1.0, "key": 60, "velocity": 200}]
+        }]}))
+        .unwrap();
+        let (song, made) = arrange(&before, first).unwrap();
+        let clip_id = made[0]["clip_id"].as_u64().unwrap();
+        let second: Arrangement = serde_json::from_value(json!({"tracks": [{
+            "target": {"kind": "existing", "channel_id": channel_id, "replace_clip_id": clip_id},
+            "start_bar": 0, "bars": 1,
+            "notes": [{"beat": 0.5, "length_beats": 0.5, "key": 48, "velocity": 180}]
+        }]}))
+        .unwrap();
+        let (changed, _) = arrange(&song, second).unwrap();
+        assert_eq!(changed.channels[1].lanes[0].clips.len(), 1);
+        assert_eq!(changed.channels[1].rack, before.channels[1].rack);
+    }
+
+    #[test]
+    fn control_action_updates_open_song_through_edit_path() {
+        let mut app = HoneydewApp::default();
+        let answer = app.control_call(
+            json!({"action": "arrange", "arrangement": {
+                "tempo_bpm": 138.0,
+                "tracks": [{"target": {"kind": "new", "instrument": "Drums"},
+                    "start_bar": 0, "bars": 1,
+                    "notes": [{"beat": 0.0, "length_beats": 0.25, "key": 0, "velocity": 220}] }]
+            }}),
+            0,
+        );
+        assert!(answer.get("error").is_none(), "{answer}");
+        assert_eq!(app.song.tempo_bpm, 138.0);
+        assert_eq!(app.song.channels.len(), 2);
+        assert_eq!(app.song.channels[1].lanes[0].clips.len(), 1);
+        // One step, which the undo tool takes back.
+        ok(call(&mut app, "undo", json!({})));
+        assert_eq!(app.song.channels.len(), 1);
+        assert_eq!(app.song.tempo_bpm, 120.0);
+        assert!(call(&mut app, "undo", json!({})).get("error").is_some());
+        ok(call(&mut app, "redo", json!({})));
+        assert_eq!(app.song.channels.len(), 2);
+    }
+
+    #[test]
+    fn clips_are_read_and_deleted() {
+        let mut app = HoneydewApp::default();
+        let made = ok(app.control_call(
+            json!({"action": "arrange", "arrangement": {"tracks": [{
+                "target": {"kind": "new", "instrument": "SuperSaw"}, "start_bar": 1, "bars": 1,
+                "notes": [{"beat": 0.5, "length_beats": 1.0, "key": 64, "velocity": 200}]}]}}),
+            0,
+        ));
+        let (channel_id, clip_id) = (made["created"][0]["channel_id"].clone(), made["created"][0]["clip_id"].clone());
+        let clip = ok(call(&mut app, "get_clip", json!({"channel_id": channel_id, "clip_id": clip_id})));
+        assert_eq!(clip["start_bar"], 1.0);
+        assert_eq!(clip["notes"][0]["key"], 64);
+        assert_eq!(clip["notes"][0]["beat"], 0.5);
+        let song = ok(call(&mut app, "song", json!({})));
+        assert_eq!(song["channels"][0]["clips"][0]["id"], clip_id);
+        assert_eq!(song["key"], "C");
+        ok(call(&mut app, "delete_clip", json!({"channel_id": channel_id, "clip_id": clip_id})));
+        assert!(call(&mut app, "get_clip", json!({"channel_id": channel_id, "clip_id": clip_id}))
+            .get("error")
+            .is_some());
+    }
+
+    #[test]
+    fn song_settings_channels_and_names() {
+        let mut app = HoneydewApp::default();
+        let set = ok(call(
+            &mut app,
+            "set_song",
+            json!({"tempo_bpm": 90.0, "key": "F#", "scale": "dorian", "loop_start_bar": 0, "loop_end_bar": 4}),
+        ));
+        assert_eq!(set["song"]["key"], "F#");
+        assert_eq!(set["song"]["scale"], "Dorian");
+        assert_eq!(app.song.key_root, 6);
+        assert!(app.song.play_loop.is_some());
+        assert!(call(&mut app, "set_song", json!({"key": "H"})).get("error").is_some());
+        assert_eq!(parse_scale("harmonic minor"), SCALES.iter().position(|s| *s == "Minor Harmonic"));
+        let made = ok(call(&mut app, "create_channel", json!({"kind": "Effect", "name": "Space"})));
+        let id = made["channel_id"].clone();
+        assert_eq!(made["kind"], "effect");
+        ok(call(&mut app, "rename_channel", json!({"channel_id": id, "name": "Hall"})));
+        assert_eq!(app.song.channels[1].name, "Hall");
+        ok(call(&mut app, "delete_channel", json!({"channel_id": id})));
+        assert_eq!(app.song.channels.len(), 1);
+        assert!(call(&mut app, "delete_channel", json!({"channel_id": 0})).get("error").is_some());
+    }
+
+    #[test]
+    fn an_assistant_builds_its_own_effect_chain() {
+        let mut app = HoneydewApp::default();
+        let (index, channel_id) = synth_channel(&mut app, SynthKind::MiniSynth);
+        let list = ok(call(&mut app, "list_modules", json!({"channel_id": channel_id})));
+        let modules = list["modules"].as_array().unwrap();
+        assert!(modules.iter().any(|m| m["kind"] == "effect" && m["fits"] == true));
+        let effect = modules.iter().find(|m| m["kind"] == "effect").unwrap();
+        let added = ok(call(
+            &mut app,
+            "add_module",
+            json!({"channel_id": channel_id, "module": effect["module"]}),
+        ));
+        let module_id = added["module_id"].as_i64().unwrap() as i32;
+        assert_eq!(app.song.channels[index].rack.modules.len(), 2);
+        assert_eq!(app.song.channels[index].rack.modules[1].instance_id, module_id);
+        // Its Enable, by name and as on/off.
+        let set = call(
+            &mut app,
+            "set_module_params",
+            json!({"channel_id": channel_id, "module_id": module_id,
+                "changes": [{"name": "Enable", "on": false}]}),
+        );
+        ok(set);
+        assert_eq!(app.song.channels[index].rack.modules[1].params[0], 0.0);
+        let bad = call(
+            &mut app,
+            "set_module_params",
+            json!({"channel_id": channel_id, "module_id": module_id,
+                "changes": [{"index": 0, "value": 0.5}, {"index": 999, "value": 0.5}]}),
+        );
+        assert!(bad.get("error").is_some(), "{bad}");
+        // Moved first, then taken back, and the add too.
+        ok(call(
+            &mut app,
+            "move_module",
+            json!({"channel_id": channel_id, "module_id": module_id, "position": 0}),
+        ));
+        assert_eq!(app.song.channels[index].rack.modules[0].instance_id, module_id);
+        ok(call(&mut app, "revert_sound_edit", json!({})));
+        assert_eq!(app.song.channels[index].rack.modules[1].instance_id, module_id);
+        ok(call(&mut app, "revert_sound_edit", json!({})));
+        assert_eq!(app.song.channels[index].rack.modules[1].params[0], 1.0);
+        ok(call(&mut app, "revert_sound_edit", json!({})));
+        assert_eq!(app.song.channels[index].rack.modules.len(), 1);
+        // No id comes back.
+        let again = ok(call(
+            &mut app,
+            "add_module",
+            json!({"channel_id": channel_id, "module": effect["module"]}),
+        ));
+        assert!(again["module_id"].as_i64().unwrap() as i32 > module_id);
+        let rack = ok(call(&mut app, "get_rack", json!({"channel_id": channel_id})));
+        assert_eq!(rack["modules"].as_array().unwrap().len(), 2);
+        ok(call(
+            &mut app,
+            "remove_module",
+            json!({"channel_id": channel_id, "module_id": again["module_id"]}),
+        ));
+        assert_eq!(app.song.channels[index].rack.modules.len(), 1);
+    }
+
+    #[test]
+    fn instruments_go_only_where_notes_play() {
+        let mut app = HoneydewApp::default();
+        let fx = ok(call(&mut app, "create_channel", json!({"kind": "fx"})));
+        let refused = call(
+            &mut app,
+            "add_module",
+            json!({"channel_id": fx["channel_id"], "module": "SuperSaw"}),
+        );
+        assert!(refused.get("error").is_some(), "{refused}");
+        assert_eq!(find_entry("synth:23"), find_entry("supersaw"));
+        assert!(find_entry("no such module").is_none());
+    }
+
+    #[test]
+    fn built_in_parameters_are_read_and_applied_atomically() {
+        let mut app = HoneydewApp::default();
+        let (channel, channel_id) = synth_channel(&mut app, SynthKind::TransistorBass);
+        let module_id = app.song.channels[channel].rack.modules[0].instance_id;
+        let found = app.control_call(
+            json!({"action": "instrument_params", "channel_id": channel_id}),
+            0,
+        );
+        let params = &found["result"]["modules"][0]["parameters"];
+        assert_eq!(found["result"]["modules"][0]["module_id"], module_id);
+        assert_eq!(params[9]["name"], "Drive");
+        let bad = app.control_call(
+            json!({"action": "set_instrument_params", "edit": {
+                "channel_id": channel_id, "module_id": module_id,
+                "changes": [{"index": 2, "value": 0.45}, {"index": 99, "value": 0.5}]
+            }}),
+            0,
+        );
+        assert!(bad.get("error").is_some(), "{bad}");
+        assert_eq!(app.song.channels[channel].rack.modules[0].params[2], 1.0);
+        let changed = app.control_call(
+            json!({"action": "set_instrument_params", "edit": {
+                "channel_id": channel_id, "module_id": module_id,
+                "changes": [{"index": 2, "value": 0.45}, {"index": 9, "value": 0.8}]
+            }}),
+            0,
+        );
+        assert_eq!(changed["result"]["changed"], 2, "{changed}");
+        assert_eq!(app.song.channels[channel].rack.modules[0].params[2], 0.45);
+        assert_eq!(app.song.channels[channel].rack.modules[0].params[9], 0.8);
+        let read = ok(call(
+            &mut app,
+            "get_module_params",
+            json!({"channel_id": channel_id, "module_id": module_id}),
+        ));
+        assert_eq!(read["parameters"][9]["value"], 0.8_f32);
+    }
+
+    #[test]
+    fn external_plugin_module_cannot_be_edited_as_built_in() {
+        let mut song = Song::default();
+        let index = song.insert_channel(1, ChannelKind::Instrument).unwrap();
+        let module_id = song.channels[index]
+            .rack
+            .add(crate::song::plugin::PLUGIN_INSTRUMENT);
+        let request: SetInstrumentParams = serde_json::from_value(json!({
+            "channel_id": song.channels[index].id, "module_id": module_id,
+            "changes": [{"index": 0, "value": 0.0}]
+        }))
+        .unwrap();
+        assert!(set_instrument_params(&mut song, request).is_err());
+    }
+}

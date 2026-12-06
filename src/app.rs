@@ -314,6 +314,9 @@ pub struct HoneydewApp {
     importing: Option<file_drop::Importing>,
     #[cfg(not(target_arch = "wasm32"))]
     control: Option<control::Bridge>,
+    /// MCP's status and the sound edits `revert_sound_edit` can take back (`app/control.rs`).
+    #[cfg(not(target_arch = "wasm32"))]
+    control_state: control::State,
     /// `Install sound library…` running (`app/sounds.rs`).
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
     sounds: Option<crate::content::install::Job>,
@@ -405,6 +408,8 @@ impl Default for HoneydewApp {
             importing: None,
             #[cfg(not(target_arch = "wasm32"))]
             control: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            control_state: Default::default(),
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
             sounds: None,
         }
@@ -412,20 +417,15 @@ impl Default for HoneydewApp {
 }
 
 impl HoneydewApp {
-    fn mcp_status(&self) -> &'static str {
+    /// SETTINGS' MCP `Status`: where it listens, or why it does not.
+    fn mcp_status(&self) -> String {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if !self.settings.mcp_enabled {
-                "Disabled"
-            } else if self.control.is_some() {
-                "Listening"
-            } else {
-                "Error"
-            }
+            self.control_status()
         }
         #[cfg(target_arch = "wasm32")]
         {
-            "Disabled"
+            "Disabled".to_owned()
         }
     }
 
@@ -446,14 +446,7 @@ impl HoneydewApp {
         app.midi.link = crate::midi::device::MidiLink::platform(cc.egui_ctx.clone());
         app.start_plugins(&cc.egui_ctx);
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            app.control = control::Bridge::start(
-                cc.egui_ctx.clone(),
-                app.settings.mcp_enabled,
-                app.settings.mcp_port,
-                app.settings.mcp_wifi,
-            );
-        }
+        app.start_control(&cc.egui_ctx);
         app.extract_demo_songs(cfg!(target_arch = "wasm32"));
         // Before the questions a start may ask, which a song load closes.
         app.restore_last_song(&cc.egui_ctx);
@@ -638,15 +631,15 @@ impl HoneydewApp {
                 || self.settings.mcp_wifi != self.settings_saved.mcp_wifi
                 || self.settings.mcp_token != self.settings_saved.mcp_token
             {
-                self.control = None;
-                if self.settings.mcp_enabled {
-                    self.control = control::Bridge::start(
-                        ctx.clone(),
-                        self.settings.mcp_enabled,
-                        self.settings.mcp_port,
-                        self.settings.mcp_wifi,
-                    );
+                // A typed (or pasted) token is the one kept and used, like a generated one.
+                let token = self.settings.mcp_token.trim().to_owned();
+                if token != self.settings_saved.mcp_token.trim()
+                    && let Err(e) = settings::save_mcp_token(&token)
+                {
+                    eprintln!("MCP token not saved: {e}");
                 }
+                self.settings.mcp_token = token;
+                self.start_control(ctx);
             }
             if let Some(storage) = self.storage.as_deref_mut() {
                 self.settings.save(storage);

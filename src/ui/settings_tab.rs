@@ -172,6 +172,9 @@ enum Kind {
     McpStatus,
     /// MCP's address (with `Allow over Wi-Fi`, this device's on the network), `Copy`, and `QR` showing it as a code.
     McpAddress,
+    /// The warning under `Allow over Wi-Fi` while it is on: MCP is plain HTTP, readable on the network. The row is
+    /// left out while it is off.
+    McpWifiWarning,
     /// A disabled toggle fixed in this state.
     FixedToggle(bool),
     /// `Enable audio recording latency compensation`: ON compensates (Honeydew change, #129: it was inverted),
@@ -317,6 +320,7 @@ fn hidden(r: &Row) -> bool {
                     | "Enable MCP control"
                     | "Port"
                     | "Allow over Wi-Fi"
+                    | MCP_WIFI_WARNING
                     | "Authentication token"
                     | "Address"
                     | "Status"
@@ -325,7 +329,10 @@ fn hidden(r: &Row) -> bool {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 63] = {
+/// `Allow over Wi-Fi`'s warning ([`Kind::McpWifiWarning`]).
+const MCP_WIFI_WARNING: &str = "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
+
+const ROWS: [Row; 64] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -432,6 +439,7 @@ const ROWS: [Row; 63] = {
         row("Enable MCP control", Toggle(|s| &mut s.mcp_enabled)),
         row("Port", McpPort),
         row("Allow over Wi-Fi", Toggle(|s| &mut s.mcp_wifi)),
+        row(MCP_WIFI_WARNING, McpWifiWarning),
         row("Authentication token", McpToken),
         row("Address", McpAddress),
         row("Status", McpStatus),
@@ -529,7 +537,8 @@ pub struct SettingsTab {
     scaling: Option<f32>,
     /// The audio buffer slider position while it is held: shown, applied when let go so the stream is reopened once.
     buffer_size: Option<f32>,
-    mcp_status: &'static str,
+    /// MCP's `Status`: where it listens, or why it does not. The caller keeps it current.
+    mcp_status: String,
     /// MCP's `QR` shows the address as a code, until a tap closes it.
     mcp_qr: bool,
     /// A new scale was applied: the next frame, at the new `U`, scrolls `Scaling:` back into view.
@@ -551,7 +560,7 @@ pub struct SettingsTab {
 }
 
 impl SettingsTab {
-    pub fn set_mcp_status(&mut self, status: &'static str) {
+    pub fn set_mcp_status(&mut self, status: String) {
         self.mcp_status = status;
     }
 
@@ -674,6 +683,9 @@ impl SettingsTab {
         // `Enable low latency mode` applies to AAudio alone: it shows only while that is the audio driver.
         let exclusive = settings.audio_driver == 0;
         rows.retain(|(_, r)| exclusive || r.label != "Enable low latency mode");
+        // The Wi-Fi warning shows only while MCP is allowed over Wi-Fi.
+        let wifi = settings.mcp_wifi;
+        rows.retain(|(_, r)| wifi || !matches!(r.kind, Kind::McpWifiWarning));
         let pitch = m.u(ROW_PITCH);
         // The scale note's row takes no room while the scale is not limited.
         let limited = m.scale_limited_to().is_some();
@@ -1187,19 +1199,27 @@ impl SettingsTab {
                     FontSize::Pt10.points() as u8,
                     text,
                 );
-                if self.mcp_qr && mcp_qr(ui.ctx(), cx, &url) {
+                // The code carries the token too: a phone's client scanning it connects as is. The shown and copied
+                // address never does.
+                let with_token = match s.mcp_token.as_str() {
+                    "" => url.clone(),
+                    token => format!("{url}?token={token}"),
+                };
+                if self.mcp_qr && mcp_qr(ui.ctx(), cx, &with_token, &url) {
                     self.mcp_qr = false;
                 }
             }
             Kind::McpStatus => {
-                label(ui, before(button_rect), FontSize::Pt10);
-                plain(
-                    ui,
-                    button_rect,
-                    self.mcp_status,
-                    FontSize::Pt10,
-                    Align2::RIGHT_CENTER,
-                );
+                // The status (an error's reason) can be long: the label keeps a third, the status the rest.
+                let (name, value) = r.split_left_right_at_x(r.left() + r.width() * 0.3);
+                label(ui, name, FontSize::Pt10);
+                let pt = FontSize::Pt10.points() as u8;
+                let status = &self.mcp_status;
+                shrink(ui.painter(), m, value, Align2::RIGHT_CENTER, status, pt, text);
+            }
+            Kind::McpWifiWarning => {
+                let (pt, accent) = (FontSize::Pt10.points() as u8, colors.accent.to_color32());
+                shrink(ui.painter(), m, r, Align2::LEFT_CENTER, row.label, pt, accent);
             }
             Kind::Scaling => {
                 // Held, the slider shows its value; let go (or reset), the scale applies at once.
@@ -1704,10 +1724,10 @@ fn copy_text(ctx: &egui::Context, text: String) {
     ctx.copy_text(text);
 }
 
-/// MCP's address as a QR code, centred over the screen on a white card with its text under it. Returns whether a
-/// tap closed it.
-fn mcp_qr(ctx: &egui::Context, cx: &UiCtx, url: &str) -> bool {
-    let Ok(code) = qrcodegen::QrCode::encode_text(url, qrcodegen::QrCodeEcc::Medium) else {
+/// MCP's address with its token (`code`) as a QR code, centred over the screen on a white card with the address alone
+/// under it. Returns whether a tap closed it.
+fn mcp_qr(ctx: &egui::Context, cx: &UiCtx, code: &str, url: &str) -> bool {
+    let Ok(code) = qrcodegen::QrCode::encode_text(code, qrcodegen::QrCodeEcc::Medium) else {
         return true;
     };
     let m = cx.m;
@@ -2154,6 +2174,7 @@ mod tests {
                             | Kind::ContentFolder
                             | Kind::UserFolder
                             | Kind::ScaleLimit
+                            | Kind::McpWifiWarning
                     )
             }) {
                 assert_eq!(
