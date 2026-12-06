@@ -18,8 +18,6 @@ use honeydew_audio::device::AudioRenderer;
 /// The 3x Osc's channel (after the rig's MiniSynth), and its instrument's instance id.
 const CHANNEL: usize = 2;
 const OSC: i32 = 2;
-/// Osc 1's Shape spinner (`#2.1` on the OSC tab).
-const SHAPE_1: u32 = 12100;
 
 /// [`Rig::with_synth`] with our factory (the rig leaves it out), a 3x Osc channel (2), its rack open, with an empty log.
 fn with_three_osc() -> Rig {
@@ -33,19 +31,9 @@ fn with_three_osc() -> Rig {
     rig
 }
 
-fn control(n: u32) -> Id {
-    Id::new(("rack", CHANNEL))
-        .with(("module panel", OSC))
-        .with(n)
-}
-
 /// Waits out the picker's slide-in and clicks its row `i`; a pick decoding on the worker lands before it returns.
 fn picker_row(rig: &mut Rig, i: usize) {
     super::rack_wiring::picker_row(rig, i);
-}
-
-fn osc(rig: &Rig) -> &crate::song::ModuleInstance {
-    rig.app.song.find_module(CHANNEL, OSC).unwrap()
 }
 
 fn picker() -> Overlay {
@@ -64,14 +52,6 @@ fn user_path(relative: &str) -> ContentPath {
         root: ContentRoot::User,
         relative: relative.into(),
     }
-}
-
-/// The message overlay's lines, if one shows.
-fn message(rig: &Rig) -> Option<Vec<String>> {
-    rig.overlays().into_iter().find_map(|o| match o {
-        Overlay::Message { lines, .. } => Some(lines),
-        _ => None,
-    })
 }
 
 fn app_path(relative: &str) -> ContentPath {

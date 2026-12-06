@@ -6249,11 +6249,6 @@ mod tests {
     fn dial(quarter: usize) -> Pos2 {
         TEMPO_DIAL + [vec2(U, 0.0), vec2(0.0, U), vec2(-U, 0.0), vec2(0.0, -U)][quarter % 4]
     }
-    /// In the keyboard settings strip (from the keys' band top, 3 U under the 1.75 U button bar, the keys below it; six
-    /// 5 U cells from x 105): the key spinner's `v` and the scale spinner's `^`.
-    const KEY_DOWN: Pos2 = pos2(345.0, KEYS_TOP + 79.0);
-    const SCALE_UP: Pos2 = pos2(505.0, KEYS_TOP + 33.0);
-
     /// Ctrl/Cmd+Z with `extra` held.
     fn z(extra: egui::Modifiers) -> Vec<egui::Event> {
         key_tap(egui::Key::Z, egui::Modifiers::COMMAND | extra)

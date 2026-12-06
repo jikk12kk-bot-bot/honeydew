@@ -873,8 +873,6 @@ mod tests {
                 wheels: centre(Part::Wheels),
                 two_rows: centre(Part::TwoRows),
                 chord_set: at(Part::ChordSet),
-                octave: at(Part::Octave),
-                velocity: at(Part::Velocity),
                 timing: at(Part::Timing),
                 hold: centre(Part::Hold),
             }
@@ -890,8 +888,6 @@ mod tests {
         wheels: Pos2,
         two_rows: Pos2,
         chord_set: Rect,
-        octave: Rect,
-        velocity: Rect,
         timing: Rect,
         hold: Pos2,
     }

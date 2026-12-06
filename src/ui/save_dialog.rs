@@ -1531,12 +1531,6 @@ mod tests {
         }
     }
 
-    /// The tap points of a spinner's `^` and `v` chevrons.
-    fn chevrons(spinner: Rect) -> (Pos2, Pos2) {
-        let c = spinner.center();
-        (pos2(c.x, c.y - 0.85 * U), pos2(c.x, c.y + 0.85 * U))
-    }
-
     #[test]
     fn a_kept_selection_range_without_a_selection_reads_as_full_song() {
         let mut rig = Rig::with(SaveDialog {

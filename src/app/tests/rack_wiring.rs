@@ -645,9 +645,6 @@ fn pitcher_rect(rig: &Rig, channel: usize, n: u32) -> Rect {
         .rect
 }
 
-const MAJOR_D: [&str; 4] = ["Scale", "Major", "Key", "D"];
-const MINOR_C: [&str; 4] = ["Scale", "Minor", "Key", "C"];
-
 /// Picks the Advanced page of the Pitcher on top of `channel`'s open rack (the tab strip's right half).
 fn advanced_page(rig: &mut Rig, channel: usize) {
     let tabs = pitcher_rect(rig, channel, 2);
