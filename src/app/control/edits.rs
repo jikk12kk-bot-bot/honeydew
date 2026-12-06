@@ -1071,6 +1071,7 @@ impl HoneydewApp {
         Ok((beats * f64::from(PPQ)).round() as u64)
     }
 
+    #[cfg(test)]
     fn control_call(&mut self, value: Value, tick: u64) -> Value {
         self.control_call_as(value, tick, false)
     }

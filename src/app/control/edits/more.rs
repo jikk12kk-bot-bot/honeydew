@@ -15,7 +15,6 @@ use super::{
 use crate::song::{
     AutomationTarget, Channel, Clip, Event, LaneKind, PPQ, SendState, Song, output_bus,
 };
-use crate::ui::main_menu::SongLibrary;
 use crate::ui::views::SongEdit;
 use crate::ui::views::preset_picker::{load_preset_file, preset_files, put_drumset};
 

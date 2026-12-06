@@ -1859,12 +1859,7 @@ pub(crate) fn put_drumset(song: &mut crate::song::Song, channel: usize, file: Dr
 /// The preset files an assistant may load (MCP's `list_presets`): module type `type_id`'s (`None`: drum kits), from the
 /// folders its picker lists at its root, ours, the content folder's and the user's, depth first, at most `max`. Hidden
 /// files and `Recently Deleted` are left out.
-pub(crate) fn preset_files(
-    files: &mut ProjectFiles,
-    type_id: Option<u16>,
-    max: usize,
-) -> Vec<PathBuf> {
-    use crate::ui::main_menu::SongLibrary;
+pub(crate) fn preset_files(files: &mut ProjectFiles, type_id: Option<u16>, max: usize) -> Vec<PathBuf> {
     let (target, exts) = match type_id {
         Some(t) => (
             PresetTarget::Module(0),
@@ -1926,7 +1921,6 @@ pub(crate) fn load_preset_file(
     (channel, id): (usize, i32),
     path: &Path,
 ) -> Result<bool, String> {
-    use crate::ui::main_menu::SongLibrary;
     let ch = song.channels.get(channel).ok_or("no such channel")?;
     let channel_id = ch.id;
     let module = ch.rack.get(id).ok_or("no such module")?;

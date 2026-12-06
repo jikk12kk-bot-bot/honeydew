@@ -1258,8 +1258,9 @@ impl SettingsTab {
                 if light_button_as(ui, id.with("show"), show, "Show", any) {
                     self.mcp_log = true;
                 }
+                // Its label is longer than the others': half the room.
                 let room = r.with_max_x(show.left() - m.u(MARGIN));
-                let (name, value) = room.split_left_right_at_x(room.left() + room.width() * 0.3);
+                let (name, value) = room.split_left_right_at_x(room.left() + room.width() * 0.5);
                 label(ui, name, FontSize::Pt10);
                 let pt = FontSize::Pt10.points() as u8;
                 let last = self.mcp_activity.first().map_or("None yet", String::as_str);
