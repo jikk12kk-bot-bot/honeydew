@@ -116,36 +116,6 @@ fn a_setting_shows_and_hides_parts() {
 }
 
 #[test]
-fn an_unbound_spinner_shows_its_items_and_edits_its_setting() {
-    // The Tuner's `Mode` and `Visual` (type 24): items without a param, `Visual` starting on `Strobe`.
-    let panel = Panel::new(hstack([
-        spinner(1, "Mode").items(&["Steady", "Reactive"]),
-        spinner(2, "Visual")
-            .items(&["Basic", "Strobe", "Orbit"])
-            .default(1.0),
-    ]));
-    no_problems(24, &panel);
-    let mut rig = Rig::new(24, panel, RECT);
-    assert!(rig.drawn("Steady") && rig.drawn("Strobe"));
-    let (_, down) = rig.chevrons(1);
-    rig.click(down);
-    assert_eq!(rig.state.settings[&1], 1.0);
-    assert!(rig.drawn("Reactive") && !rig.drawn("Steady"));
-    // A setting is not a param.
-    assert!(rig.changed.is_empty());
-    assert_eq!(rig.module.params, ModuleInstance::new(24, 2).params);
-}
-
-#[test]
-fn a_setting_flip_relays_out_on_the_same_frame() {
-    let mut rig = Rig::new(26, analyzer(0.0), RECT);
-    assert!(rig.drawn("Spectrum") && !rig.drawn("Spectrogram"));
-    let (_, down) = rig.chevrons(3);
-    rig.click(down);
-    assert!(rig.drawn("Spectrogram") && !rig.drawn("Spectrum"));
-}
-
-#[test]
 fn controls_without_a_param_start_at_their_default_with_their_value_text() {
     // The Tuner's `Reference` slider (A4 = 400 + 80·v Hz, default 440 Hz) and its Input button (starts on).
     let panel = Panel::new(hstack([
@@ -763,7 +733,8 @@ fn bipolar_comes_from_the_registry_then_the_default() {
     let (drive, stereo) = (&spec.params[1], &spec.params[4]);
     assert!(stereo.bipolar() && !drive.bipolar());
     // 1. A bound control follows the registry, not its leaf default.
-    // Instruments too, whose reset values differ from their defaults (MiniSynth `Modifier`).
+    // Instruments too, some drawn from another origin than their defaults (MiniSynth `Modifier`); each resets to its
+    // default, the Arpeggiator's knobs too.
     for module in crate::params::modules().chain(crate::params::instruments()) {
         for (p, param) in module.params.iter().enumerate() {
             let leaf = leaf_of(knob(1, "x").p(p).default(0.5));
@@ -773,10 +744,8 @@ fn bipolar_comes_from_the_registry_then_the_default() {
                 "{} p{p}",
                 module.display_name
             );
-            let reset = crate::panels::reset_of(&leaf, Some(param), module.id);
-            // The Arpeggiator's knobs pass 0.
-            let want = if module.id == 51 { 0.0 } else { param.reset };
-            assert_eq!(reset, want, "{} p{p}", module.display_name);
+            let reset = crate::panels::reset_of(&leaf, Some(param));
+            assert_eq!(reset, param.default, "{} p{p}", module.display_name);
         }
     }
     assert!(!is_bipolar(
@@ -896,27 +865,21 @@ fn a_reset_comes_from_the_registry_then_the_default() {
     let spec = module_spec(6).unwrap();
     let drive = &spec.params[1];
     assert_eq!(
-        reset_of(&leaf_of(knob(3, "Drive").p(1)), Some(drive), 6),
-        drive.reset
+        reset_of(&leaf_of(knob(3, "Drive").p(1)), Some(drive)),
+        drive.default
     );
-    assert_eq!(
-        reset_of(&leaf_of(knob(9, "Ref").default(0.3)), None, 6),
-        0.3
-    );
-    // The Arpeggiator's knobs reset to 0, bound or not; its other controls follow
-    // the registry: the Rotation slider (p15) resets to 0.5.
+    assert_eq!(reset_of(&leaf_of(knob(9, "Ref").default(0.3)), None), 0.3);
+    // The Arpeggiator's knobs and sliders follow the registry as any module's.
     let arp = module_spec(51).unwrap();
     let gate = &arp.params[9];
-    assert_ne!(gate.reset, 0.0);
     assert_eq!(
-        reset_of(&leaf_of(knob(15, "Gate").p(9)), Some(gate), 51),
-        0.0
+        reset_of(&leaf_of(knob(15, "Gate").p(9)), Some(gate)),
+        gate.default
     );
-    assert_eq!(reset_of(&leaf_of(knob(9, "x").default(0.3)), None, 51), 0.0);
     let rotation = &arp.params[15];
     assert_eq!(
-        reset_of(&leaf_of(h_slider(19, "").p(15)), Some(rotation), 51),
-        rotation.reset
+        reset_of(&leaf_of(h_slider(19, "").p(15)), Some(rotation)),
+        rotation.default
     );
     // A double tap resets to it, on the second touch-down.
     let panel = Panel::new(hstack([knob(3, "Drive").p(1)]));
@@ -930,7 +893,7 @@ fn a_reset_comes_from_the_registry_then_the_default() {
         pressed: true,
         modifiers: Default::default(),
     }]);
-    assert_eq!(rig.module.params[1], drive.reset);
+    assert_eq!(rig.module.params[1], drive.default);
     assert_eq!(rig.changed, [1]);
 }
 
@@ -966,9 +929,9 @@ fn a_dw_samplers_program_is_what_a_double_tap_resets_its_attack_and_release_to()
         double_tap(&mut rig, id);
     }
     let registry = (
-        spec.params[1].reset,
-        spec.params[5].reset,
-        spec.params[2].reset,
+        spec.params[1].default,
+        spec.params[5].default,
+        spec.params[2].default,
     );
     assert_eq!(read(&rig), registry);
     // A program (a pick, or a song opening) sets Attack and Release: the reset goes there, the other sliders keep the

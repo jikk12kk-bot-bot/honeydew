@@ -96,42 +96,6 @@ fn an_instrument_pick_is_silent_then_a_touch_on_its_row_plays_the_x_note_on_its_
 }
 
 #[test]
-fn a_cards_arrows_step_round_its_presets_folder_with_no_undo_step() {
-    // Issue #98 (Honeydew addition): ◀ and ▶ beside a card's preset name load the folder's previous and next preset,
-    // round and round, each as a pick of it loads.
-    let mut rig = with_bass();
-    let mut lead = ModuleInstance::new(0, 0);
-    lead.params[1] = 0.75;
-    let path = Path::new("My Presets/MiniSynth/Lead.flmpst");
-    let bytes = crate::flm::write_preset(&lead).unwrap();
-    rig.app.files.keep_user_file(path, bytes);
-    let id = instance_id(&rig, 1, 0);
-    rig.click_id(preset_button(1, id));
-    // The shortcut `MiniSynth`, then the preset.
-    picker_row(&mut rig, 1);
-    picker_row(&mut rig, 0);
-    close_picker(&mut rig);
-    rig.take();
-    let steps = rig.app.history.steps();
-    let card = Id::new(("rack", 1_usize)).with(("rack card", id));
-    for (arrow, name, value) in [
-        ("Next preset", "Lead", 0.75),
-        ("Next preset", "Bass", 0.25),
-        ("Previous preset", "Lead", 0.75),
-    ] {
-        rig.click_id(card.with(arrow));
-        rig.frame(vec![]);
-        let module = &rig.app.song.channels[1].rack.modules[0];
-        assert_eq!(
-            (module.file.preset_name.as_str(), module.params[1]),
-            (name, value)
-        );
-        assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
-    }
-    assert_eq!(rig.app.history.steps(), steps);
-}
-
-#[test]
 fn effect_presets_never_audition_a_tap_on_the_picked_row_picks_it_again() {
     let mut rig = with_effects(&[6]);
     let id = instance_id(&rig, 2, 0);

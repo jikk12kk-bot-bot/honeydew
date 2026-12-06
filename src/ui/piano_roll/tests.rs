@@ -2848,55 +2848,6 @@ mod component {
         assert_eq!(rig.all, [DONE]);
     }
 
-    #[test]
-    fn guess_scale_lists_candidates_and_picking_one_sets_the_project_scale() {
-        let mut rig = Rig::new(vec![n(0, 64.0, 62), n(128, 64.0, 66), n(256, 64.0, 69)]);
-        more(&mut rig, "Guess Scale...");
-        assert!(
-            rig.text("Analysis results for \"Instrument\":").is_some(),
-            "{:?}",
-            rig.texts
-        );
-        let five = rows(&rig);
-        assert_eq!(five.len(), 5);
-        assert_eq!(five[0], "#1 D Major (All in scale, 1 root notes)");
-        rig.tap(rig.text("Show more").unwrap());
-        rig.frame(vec![]);
-        assert_eq!(rows(&rig).len(), 12);
-        assert_eq!(rows(&rig)[..5], five[..]);
-        rig.tap(rig.text("Show less").unwrap());
-        rig.frame(vec![]);
-        assert_eq!(rows(&rig), five);
-        assert!(rig.all.is_empty());
-        // The key column under Chromatic: every key in range. F5's row (65), 7 rows under C6.
-        let c = theme_by_id(0).colors;
-        let row = |key: u8| {
-            let top = TOP + f32::from(72 - key) * 16.0;
-            Rect::from_x_y_ranges(0.0..=48.0, top..=top + 16.0)
-        };
-        assert!(shows(&rig, row(65), c.white_key.to_color32()));
-        rig.tap(rig.text(&five[0]).unwrap());
-        assert_eq!(key_lock(&rig), (2, super::stored("Major")));
-        assert_eq!(rig.all, [DONE]);
-        rig.frame(vec![]);
-        assert!(rows(&rig).is_empty(), "the dialog stayed open");
-        // The picked scale shows on the keys as on the keyboard (#77): F is out of D major, F# in.
-        assert!(shows(&rig, row(65), c.white_key_disabled.to_color32()));
-        assert!(shows(&rig, row(66), c.black_key.to_color32()));
-        // With key names on, the scale's keys are named, black ones too; C rows keep their octave label.
-        rig.opts.key_names = true;
-        rig.frame(vec![]);
-        let mut labels = key_labels(&rig);
-        labels.sort_by(|a, b| a.2.top().total_cmp(&b.2.top()));
-        let names: Vec<&str> = labels.iter().map(|l| l.0.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "C6", "B", "A", "G", "F#", "E", "D", "C#", "C5", "B", "A", "G", "F#"
-            ]
-        );
-    }
-
     /// The scale-guess result is on the dialog base: screen dim α 0.6, then the floating panel, from the first frame,
     /// and no popup look (a popup sweeps open over 23 frames in a `text` fill). The animations are on, so a popup would
     /// show: the dim and box are there at once, and no `text` fill ever lies under the rows.

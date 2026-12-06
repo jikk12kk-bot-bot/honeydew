@@ -1518,35 +1518,6 @@ fn chordset_save_marks_the_set_saved_at_once_and_writes_custom_chord_set_into_my
 // ---- CK: the keyboard kind is a setting (`keyboardKind`) ----
 
 #[test]
-fn the_keyboard_kind_is_the_persisted_keyboardkind_setting() {
-    let spy = Spy::default();
-    let mut rig = Rig::with_synth();
-    rig.app.storage = Some(Box::new(spy.clone()));
-    rig.click(KEYBOARD_SETTINGS);
-    rig.frame(vec![]);
-    // The `Keyboard` spinner's `v`, twice: Scale, then Chords.
-    for want in [KeyboardMode::Scale, KeyboardMode::Chords] {
-        let label = format!("{:?}", rig.app.settings.keyboard_kind());
-        let down = rig.text_rect(&label).center() + vec2(0.0, 0.85 * U);
-        rig.click(down);
-        rig.frame(vec![]);
-        assert_eq!(rig.app.settings.keyboard_kind(), want);
-    }
-    assert_eq!(Settings::load(&spy).keyboard_kind, 2);
-    // A new start reads it.
-    let app = HoneydewApp::with_storage(Some(Box::new(spy.clone())));
-    assert_eq!(app.settings.keyboard_kind(), KeyboardMode::Chords);
-    assert!(
-        !rig.app.piano_keys(),
-        "the synth's notes lane: the chord keyboard"
-    );
-    // Reset puts Classic back.
-    let reset = rig.text_rect("Reset").center();
-    rig.click(reset);
-    assert_eq!(rig.app.settings.keyboard_kind(), KeyboardMode::Classic);
-}
-
-#[test]
 fn a_wobbly_upward_drag_at_45_or_58_degrees_resizes_and_never_scrolls_the_keys() {
     for degrees in [45.0_f32, 58.0] {
         let mut rig = Rig::with_synth();

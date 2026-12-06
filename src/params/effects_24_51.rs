@@ -551,7 +551,7 @@ const WAVESHAPER: &[P] = &[
     P::plain("Drive", 0.0), // 5
     // The value after creation is −12 dB although the reset default is 0 dB: a new module starts at v = 1/6,
     // and 0.5 is the reset value.
-    P::cont("Post Gain", 1.0 / 6.0, DB_18).with_reset(0.5), // 6
+    P::cont("Post Gain", 1.0 / 6.0, DB_18).with_origin(0.5), // 6
     P::plain("Stereo Spread", 0.0),                         // 7
     P::plain("Mix", 1.0),                                   // 8
     P::cont("High Cut", 1.0, WS_CUT),                       // 9

@@ -114,7 +114,7 @@ fn defaults_are_normalised_and_menus_have_items() {
         .map(|p| (u16::MAX, p));
     for (id, p) in all.chain(fixed) {
         assert!((0.0..=1.0).contains(&p.default), "{id} {}", p.name);
-        assert!((0.0..=1.0).contains(&p.reset), "{id} {}", p.name);
+        assert!((0.0..=1.0).contains(&p.origin), "{id} {}", p.name);
         if let ParamKind::Menu { items } = p.kind {
             assert!(items.len() >= 2, "{id} {}", p.name);
         }
@@ -567,33 +567,21 @@ fn soundfont_player_has_the_twelve_ui_bound_params() {
     );
 }
 
-// ---- reset values and bipolar controls ----
+// ---- drawing origins and bipolar controls ----
 
-/// The controls whose reset passes their own value instead of the default.
-const RESETS: &[(u16, usize, f32)] = &[
-    // Waveshaper Post Gain: created at −12 dB, reset to 0 dB.
+/// The controls drawn from another origin than their default ([`ParamSpec::origin`]); a double tap still resets every
+/// control to its default.
+const ORIGINS: &[(u16, usize, f32)] = &[
+    // Waveshaper Post Gain: created at −12 dB, drawn from 0 dB.
     (41, 6, 0.5),
-    // MiniSynth: MW 1.0; Modifier, Noise and LFO Rate 0.5; AMP DEC/SUS/REL 0; the FX knobs 0 (all of them).
-    (0, 5, 1.0),
+    // MiniSynth: Modifier, Noise and LFO Rate from the centre; the FX knobs at 0.5 from the start.
     (0, 7, 0.5),
     (0, 8, 0.5),
     (0, 20, 0.5),
-    (0, 23, 0.0),
-    (0, 24, 0.0),
-    (0, 25, 0.0),
-    (0, 27, 0.0),
-    (0, 28, 0.0),
-    (0, 30, 0.0),
     (0, 31, 0.0),
-    (0, 32, 0.0),
     (0, 33, 0.0),
-    (0, 35, 0.0),
     (0, 36, 0.0),
     (0, 37, 0.0),
-    (0, 39, 0.0),
-    (0, 40, 0.0),
-    (0, 41, 0.0),
-    (0, 42, 0.0),
     (0, 43, 0.0),
     // 3x Osc: osc 2/3 Coarse, osc 3 Mix, Volume envelope Amount.
     (39, 14, 0.5),
@@ -603,12 +591,12 @@ const RESETS: &[(u16, usize, f32)] = &[
 ];
 
 #[test]
-fn reset_values_are_the_default_but_for_the_listed_controls() {
+fn origins_are_the_default_but_for_the_listed_controls() {
     for m in modules().chain(instruments()) {
         for (i, p) in m.params.iter().enumerate() {
-            let listed = RESETS.iter().find(|r| (r.0, r.1) == (m.id, i));
+            let listed = ORIGINS.iter().find(|r| (r.0, r.1) == (m.id, i));
             assert_eq!(
-                p.reset,
+                p.origin,
                 listed.map_or(p.default, |r| r.2),
                 "module {} param {i}",
                 m.id
@@ -616,13 +604,13 @@ fn reset_values_are_the_default_but_for_the_listed_controls() {
         }
     }
     for p in DRUM_SLOT_PARAMS.iter().chain(CHANNEL_PARAMS) {
-        assert_eq!(p.reset, p.default, "{}", p.name);
+        assert_eq!(p.origin, p.default, "{}", p.name);
     }
 }
 
 #[test]
-fn bipolar_is_a_reset_value_of_exactly_one_half() {
-    // Bipolar when the origin/reset value is exactly 0.5, whatever the range (unsigned 0…100 knobs such as Equalizer
+fn bipolar_is_an_origin_of_exactly_one_half() {
+    // Bipolar when the origin is exactly 0.5, whatever the range (unsigned 0…100 knobs such as Equalizer
     // Bandwidth are bipolar).
     let bipolar = |id: u16, p: usize| spec(id).params[p].bipolar();
     for (id, p) in [
@@ -640,7 +628,7 @@ fn bipolar_is_a_reset_value_of_exactly_one_half() {
         (16, 6),
         (39, 22),
         (39, 57),
-        // Listed reset values of 0.5 on another default.
+        // Listed origins of 0.5 on another default.
         (0, 7),
         (0, 8),
         (0, 20),
@@ -651,13 +639,13 @@ fn bipolar_is_a_reset_value_of_exactly_one_half() {
     ] {
         assert!(bipolar(id, p), "{id}/{p}");
     }
-    // MiniSynth FX knobs and AMP DEC/SUS/REL reset to 0, MW to 1; other defaults are not 0.5.
+    // MiniSynth FX knobs at 0.5 are drawn from 0; other defaults are not 0.5.
     for (id, p) in [(0, 31), (0, 33), (0, 43), (0, 23), (0, 5), (0, 0), (2, 72)] {
         assert!(!bipolar(id, p), "{id}/{p}");
     }
     for m in modules().chain(instruments()) {
         for (i, p) in m.params.iter().enumerate() {
-            assert_eq!(p.bipolar(), p.reset == 0.5, "module {} param {i}", m.id);
+            assert_eq!(p.bipolar(), p.origin == 0.5, "module {} param {i}", m.id);
         }
     }
     let names = |ps: &[ParamSpec]| -> Vec<&str> {

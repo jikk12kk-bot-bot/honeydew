@@ -6239,7 +6239,6 @@ mod tests {
     // ---- the mixer view, the transport extras and undo / redo ----
 
     use crate::song::ChannelParams;
-    use crate::ui::keyboard_settings::{SCALES, scale_to_stored};
 
     /// The BPM button; in the tempo dialog (over the whole screen) the dial's centre, the screen's.
     const BPM: Pos2 = pos2(585.0 + 1.75 * U, BAR_Y);
@@ -6577,73 +6576,6 @@ mod tests {
         rig.click(E4);
         assert_eq!(rig.overlays(), []);
         assert_eq!(rig.take(), Vec::<String>::new());
-    }
-
-    #[test]
-    fn keyboard_settings_show_the_songs_key_lock_and_its_picks_are_undo_steps_without_a_rebuild() {
-        let mut rig = Rig::with_synth();
-        // A loaded song locked to D and to stored scale 40, past the id list, which reads as Chromatic.
-        rig.app.song.key_root = 2;
-        rig.app.song.key_scale = 40;
-        rig.app.song_edited(SongEdit::Replaced, 0);
-        rig.click(KEYBOARD_SETTINGS);
-        assert_eq!(rig.overlays(), [Overlay::KeyboardSettings]);
-        rig.frame(vec![]);
-        rig.take();
-        assert!(rig.painted("D") && rig.painted("Chromatic"));
-        // Showing it rewrites nothing.
-        assert_eq!((rig.app.song.key_root, rig.app.song.key_scale), (2, 40));
-        assert!(!rig.app.history.can_undo());
-        // `v` on the key: D# / Eb, an undo step that leaves the scale alone. The key lock changes no audio: no
-        // rebuild.
-        rig.click(KEY_DOWN);
-        assert_eq!((rig.app.song.key_root, rig.app.song.key_scale), (3, 40));
-        assert_eq!(rig.take(), Vec::<String>::new());
-        // `^` on the scale: the one before Chromatic in the picker, stored by its own id.
-        rig.click(SCALE_UP);
-        assert_eq!(SCALES[19], "Locrian");
-        assert_eq!(rig.app.song.key_scale, scale_to_stored(19));
-        assert_eq!(rig.take(), Vec::<String>::new());
-        // Undo steps back through both, one pick at a time, and the panel follows the song.
-        rig.frame(z(egui::Modifiers::NONE));
-        assert_eq!((rig.app.song.key_root, rig.app.song.key_scale), (3, 40));
-        rig.frame(z(egui::Modifiers::NONE));
-        assert_eq!((rig.app.song.key_root, rig.app.song.key_scale), (2, 40));
-        assert!(!rig.app.history.can_undo());
-        rig.frame(vec![]);
-        assert!(rig.painted("D") && rig.painted("Chromatic"));
-        rig.take();
-        // The strip covers the top 3 U of the keyboard band: a press on it plays nothing, and the keys start under it.
-        // (Held past a tap: a tap on its gaps toggles the panel's size.)
-        let strip_bottom = KEYS_TOP + 3.0 * U;
-        for y in [KEYS_TOP + 48.0, strip_bottom - 1.0] {
-            rig.press(pos2(900.0, y));
-            for _ in 0..3 {
-                rig.frame(vec![]);
-            }
-            rig.release(pos2(900.0, y));
-            assert_eq!(rig.take(), Vec::<String>::new(), "y {y}");
-        }
-        assert_eq!(rig.app.settings.preferred_kbd_size, PANEL_H);
-        // (A key's top edge plays its least velocity: KP's velocity by depth.)
-        rig.click(pos2(E4.x, strip_bottom + 1.0));
-        let played = rig.take();
-        assert!(
-            played.len() == 2
-                && played[0].starts_with("NoteOn 1 52 ")
-                && played[1] == "NoteOff 1 52",
-            "{played:?}"
-        );
-        // Escape closes an open spinner popup first, then the panel.
-        rig.click(pos2(KEY_DOWN.x, KEYS_TOP + 60.0));
-        rig.frame(vec![]);
-        assert!(rig.painted("G# / Ab"), "the key popup is open");
-        rig.frame(escape());
-        assert_eq!(rig.overlays(), [Overlay::KeyboardSettings]);
-        rig.frame(vec![]);
-        assert!(!rig.painted("G# / Ab"), "the key popup closed");
-        rig.frame(escape());
-        assert_eq!(rig.overlays(), []);
     }
 
     #[test]

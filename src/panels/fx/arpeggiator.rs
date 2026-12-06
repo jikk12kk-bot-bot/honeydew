@@ -1304,8 +1304,8 @@ mod tests {
     }
 
     #[test]
-    fn a_double_tap_resets_an_arpeggiator_knob_to_0() {
-        // The Arpeggiator's knobs reset to 0, not the registry default (Gate 0.4444).
+    fn a_double_tap_resets_an_arpeggiator_knob_to_its_default() {
+        // As every control: the registry default, a new Arpeggiator's value (Gate 0.4444).
         let mut rig = Rig::new(51, panel().unwrap(), content());
         rig.state.tab = 1;
         rig.module.params[9] = 0.7;
@@ -1314,7 +1314,8 @@ mod tests {
         rig.click(gate);
         assert_eq!(rig.module.params[9], 0.7);
         rig.click(gate);
-        assert_eq!(rig.module.params[9], 0.0);
+        let gate_default = crate::params::module_spec(51).unwrap().params[9].default;
+        assert_eq!(rig.module.params[9], gate_default);
     }
 
     #[test]

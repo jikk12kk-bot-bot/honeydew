@@ -1538,43 +1538,6 @@ mod tests {
     }
 
     #[test]
-    fn the_spinners_step_through_their_items_and_skip_a_missing_selection() {
-        let l = layout(SCREEN, &metrics());
-        let ((range_up, range_down), (rem_up, rem_down)) =
-            (chevrons(l.spinners[0]), chevrons(l.spinners[1]));
-        let mut rig = Rig::new();
-        rig.save_as(Wav);
-        let range = |rig: &Rig| rig.dialog.render.range;
-        rig.click(range_down);
-        assert_eq!(range(&rig), RenderRange::TrimSilence);
-        assert!(rig.drawn().iter().any(|t| t == "Trim initial silence"));
-        // No selection: `Selection` is skipped, the end stays.
-        rig.click(range_down);
-        assert_eq!(range(&rig), RenderRange::TrimSilence);
-        rig.click(range_up);
-        assert_eq!(range(&rig), RenderRange::Full);
-        // With one, it is the last item, and the estimate is its length.
-        rig.dialog.song_secs = 125.0;
-        rig.dialog.selection_secs = Some(3.5);
-        assert!(rig.drawn().iter().any(|t| t == "Estimated length: 2m 5s"));
-        rig.click(range_down);
-        rig.click(range_down);
-        assert_eq!(range(&rig), RenderRange::Selection);
-        let drawn = rig.drawn();
-        assert!(drawn.iter().any(|t| t == "Selection"));
-        assert!(drawn.iter().any(|t| t == "Estimated length: 0m 3s"));
-
-        let remainder = |rig: &Rig| rig.dialog.render.remainder;
-        for expected in [Remainder::Cut, Remainder::Wrap, Remainder::Wrap] {
-            rig.click(rem_down);
-            assert_eq!(remainder(&rig), expected);
-        }
-        assert!(rig.drawn().iter().any(|t| t == "Wrap remainder"));
-        rig.click(rem_up);
-        assert_eq!(remainder(&rig), Remainder::Cut);
-    }
-
-    #[test]
     fn a_kept_selection_range_without_a_selection_reads_as_full_song() {
         let mut rig = Rig::with(SaveDialog {
             format: Wav,

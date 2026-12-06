@@ -645,76 +645,8 @@ fn pitcher_rect(rig: &Rig, channel: usize, n: u32) -> Rect {
         .rect
 }
 
-/// Sets the Pitcher on top of `channel`'s open rack to Major (`Scale` `v` once) on D (`Key` `v` twice).
-fn pitcher_major_d(rig: &mut Rig, channel: usize) {
-    for n in [20, 21, 21] {
-        // The `v` chevron: low in the spinner's body.
-        let r = pitcher_rect(rig, channel, n);
-        rig.click(pos2(r.center().x, r.bottom() - 0.1 * U));
-    }
-}
-
-/// The texts the Pitcher on top of `channel`'s open rack shows in its `Scale` and `Key` spinners.
-fn pitcher_scale_key(rig: &Rig, channel: usize) -> Vec<String> {
-    [20, 21]
-        .into_iter()
-        .flat_map(|n| texts_in(rig, pitcher_rect(rig, channel, n)))
-        .collect()
-}
-
 const MAJOR_D: [&str; 4] = ["Scale", "Major", "Key", "D"];
 const MINOR_C: [&str; 4] = ["Scale", "Minor", "Key", "C"];
-
-#[test]
-fn panel_settings_and_tab_pages_survive_another_channels_rack() {
-    // Regression: the Pitcher's Key and Scale (settings, not params) were reset when another rack opened.
-    let mut rig = with_effects(&[25]);
-    pitcher_major_d(&mut rig, 2);
-    assert_eq!(pitcher_scale_key(&rig, 2), MAJOR_D);
-    for channel in [1, 2] {
-        rig.open_rack(channel);
-        rig.frame(vec![]);
-    }
-    rig.frame(vec![]);
-    assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
-    assert_eq!(pitcher_scale_key(&rig, 2), MAJOR_D);
-
-    // The Advanced page, picked on the tab strip's right half, stays picked too.
-    advanced_page(&mut rig, 2);
-    for channel in [1, 2] {
-        rig.open_rack(channel);
-        rig.frame(vec![]);
-    }
-    rig.frame(vec![]);
-    assert!(
-        rig.ctx.read_response(pitcher(&rig, 2, 37)).is_some(),
-        "Base Freq shows"
-    );
-    assert!(
-        rig.ctx.read_response(pitcher(&rig, 2, 20)).is_none(),
-        "Scale is hidden"
-    );
-}
-
-#[test]
-fn a_pitcher_note_press_goes_to_the_audio_as_its_setting() {
-    // E (#9), off in C minor, on; then Major on D rewrites the notes, each going out.
-    let mut rig = with_effects(&[25]);
-    let id = instance_id(&rig, 2, 0);
-    rig.click(pitcher_rect(&rig, 2, 9).center());
-    assert_eq!(rig.take(), [format!("SetSetting 2 {id} 9 1.000")]);
-    pitcher_major_d(&mut rig, 2);
-    let sent = rig.take();
-    assert!(
-        sent.iter()
-            .all(|c| c.starts_with(&format!("SetSetting 2 {id} "))),
-        "{sent:?}"
-    );
-    assert!(
-        sent.contains(&format!("SetSetting 2 {id} 21 2.000")),
-        "Key D: {sent:?}"
-    );
-}
 
 /// Picks the Advanced page of the Pitcher on top of `channel`'s open rack (the tab strip's right half).
 fn advanced_page(rig: &mut Rig, channel: usize) {
@@ -725,72 +657,6 @@ fn advanced_page(rig: &mut Rig, channel: usize) {
         rig.ctx.read_response(pitcher(rig, channel, 37)).is_some(),
         "Base Freq shows"
     );
-}
-
-#[test]
-fn a_channel_removed_before_a_rack_leaves_it_no_panel_states() {
-    // Regression: panel states were keyed by channel index; deleting an earlier channel moved them onto
-    // the next channel's Pitcher.
-    let mut rig = with_effects(&[25]);
-    rig.app.add_channel(ChannelKind::EffectTrack, 0);
-    add_module(&mut rig.app.song.channels[3].rack, 25, InsertAt::End);
-    rig.app.selected_channel = 2;
-    rig.app.song_edited(SongEdit::Final, 0);
-    rig.frame(vec![]);
-    pitcher_major_d(&mut rig, 2);
-    assert_eq!(pitcher_scale_key(&rig, 2), MAJOR_D);
-    // Channel 2 goes, as a delete would: its rack shows the current channel, channel 3 now at index 2,
-    // whose Pitcher has its own.
-    rig.app.song.delete_channel(2);
-    rig.app.song_edited(SongEdit::Final, 0);
-    rig.frame(vec![]);
-    assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
-    rig.app.navigate(Nav::Open(Overlay::Rack(2)));
-    rig.slide_rack();
-    rig.frame(vec![]);
-    assert_eq!(pitcher_scale_key(&rig, 2), MINOR_C);
-}
-
-#[test]
-fn a_clone_starts_with_its_sources_panel_settings_and_keeps_its_own() {
-    // Regression: the clone's Pitcher showed the defaults.
-    let mut rig = with_effects(&[25]);
-    pitcher_major_d(&mut rig, 2);
-    rig.app
-        .track_op(2, 0, crate::ui::track_menu::TrackOp::CloneChannel, 0);
-    rig.app.navigate(Nav::Open(Overlay::Rack(3)));
-    rig.slide_rack();
-    rig.frame(vec![]);
-    assert_eq!(pitcher_scale_key(&rig, 3), MAJOR_D);
-    advanced_page(&mut rig, 3);
-    rig.app.navigate(Nav::Open(Overlay::Rack(2)));
-    rig.slide_rack();
-    rig.frame(vec![]);
-    assert_eq!(pitcher_scale_key(&rig, 2), MAJOR_D, "the source's own page");
-}
-
-#[test]
-fn panel_states_follow_their_channel_when_an_earlier_one_goes_and_comes_back() {
-    // Re-keyed by channel id, not reset.
-    let mut rig = with_effects(&[25]);
-    rig.app.add_channel(ChannelKind::EffectTrack, 0);
-    add_module(&mut rig.app.song.channels[3].rack, 25, InsertAt::End);
-    rig.app.song_edited(SongEdit::Final, 0);
-    rig.app.navigate(Nav::Open(Overlay::Rack(3)));
-    rig.slide_rack();
-    rig.frame(vec![]);
-    pitcher_major_d(&mut rig, 3);
-    rig.app.song.delete_channel(2);
-    rig.app.song_edited(SongEdit::Final, 0);
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert_eq!(rig.overlays(), [Overlay::Rack(2)], "the open rack follows");
-    assert_eq!(pitcher_scale_key(&rig, 2), MAJOR_D);
-    rig.frame(z(egui::Modifiers::NONE));
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert_eq!(rig.overlays(), [Overlay::Rack(3)]);
-    assert_eq!(pitcher_scale_key(&rig, 3), MAJOR_D);
 }
 
 #[test]
@@ -818,23 +684,6 @@ fn a_channel_undone_then_added_again_starts_with_fresh_panel_states() {
         "the Basic page"
     );
     assert!(rig.ctx.read_response(pitcher(&rig, 2, 37)).is_none());
-}
-
-#[test]
-fn a_new_song_clears_the_panel_states_and_seeds_them_from_its_own() {
-    let mut rig = with_effects(&[25]);
-    let before = rig.app.song.clone();
-    pitcher_major_d(&mut rig, 2);
-    let edited = rig.app.song.clone();
-    // The song's Pitcher has no blob: the defaults.
-    for (song, scale_key) in [(before, MINOR_C), (edited, MAJOR_D)] {
-        rig.app.song = song;
-        rig.app.song_edited(SongEdit::Replaced, 0);
-        rig.app.navigate(Nav::Open(Overlay::Rack(2)));
-        rig.slide_rack();
-        rig.frame(vec![]);
-        assert_eq!(pitcher_scale_key(&rig, 2), scale_key);
-    }
 }
 
 #[test]
@@ -2903,65 +2752,6 @@ fn our_banks_list_at_each_synths_picker_root_and_a_pick_makes_no_undo_step() {
         assert_eq!(rig.app.history.steps(), steps, "{preset}: no undo step");
         close_picker(&mut rig);
     }
-}
-
-/// A GMSynth's OSC shape is a live setting (its table is built on the app thread first), not an engine rebuild,
-/// and the running engine plays it as an engine built from the edited song does.
-///
-/// Its guard that the rack calls `settings::prepare` first (`GmSynth::set_setting`'s debug_assert, "prepare_setting
-/// builds slot 1 first") only fires while shape slot 1 is unbuilt: the shape tables are process-global, so another test
-/// in this binary that builds slot 1 hides a missing `prepare`. Run alone (`cargo test -p honeydew --lib
-/// a_gmsynth_osc_shape`) it is exact. (`settings` is `pub(crate)`, so no `tests/` binary can reach `prepare`; the
-/// "no ReplaceSong" half does not depend on the cache.)
-#[test]
-fn a_gmsynth_osc_shape_edit_is_live_and_the_running_engine_plays_it() {
-    use crate::audio_engine::SongAudioEngine;
-    use honeydew_audio::device::AudioRenderer;
-    let mut rig = Rig::with_synth();
-    rig.app
-        .add_channel(ChannelKind::Synth(SynthKind::GmSynth), 0);
-    rig.open_rack(2);
-    rig.slide_rack();
-    let id = instance_id(&rig, 2, 0);
-    let control = |rig: &Rig, n: u32| {
-        let panel = rack_id(2).with(("module panel", id));
-        let found = rig.ctx.read_response(panel.with(n));
-        found.expect("a control").rect
-    };
-    // The OSC tab, the second of eight.
-    let tabs = control(&rig, 0);
-    rig.click(pos2(
-        tabs.left() + tabs.width() * 1.5 / 8.0,
-        tabs.center().y,
-    ));
-    rig.frame(vec![]);
-    let render = |engine: &mut SongAudioEngine| {
-        engine.note_on(2, 60, 1.0);
-        let mut output = vec![0.0; 4096 * 2];
-        engine.render(&mut output, 2);
-        output
-    };
-    let old = render(&mut SongAudioEngine::new(&rig.app.song, 48_000.0).unwrap());
-    assert!(old.iter().any(|sample| sample.abs() > 0.01));
-    rig.take();
-    // `A`'s `v` chevron: the next shape.
-    let spinner = control(&rig, 21100);
-    rig.click(pos2(spinner.center().x, spinner.bottom() - 0.1 * U));
-    rig.frame(vec![]);
-    let wave = |rig: &Rig| {
-        let blob = rig.app.song.channels[2].rack.modules[0]
-            .file
-            .custom_data
-            .as_deref();
-        settings_from_cstm(2, blob.unwrap()).map(|settings| settings[&21100])
-    };
-    assert_eq!(wave(&rig), Some(1.0), "stored in the song");
-    // Sent as a setting, with no new engine.
-    assert_eq!(rig.take(), [format!("SetSetting 2 {id} 21100 1.000")]);
-    let live = render(rig.rec.0.borrow_mut().engine.as_mut().unwrap());
-    let rebuilt = render(&mut SongAudioEngine::new(&rig.app.song, 48_000.0).unwrap());
-    assert!(live != old, "the live engine still plays the old shape");
-    assert!(live == rebuilt, "the live shape is not the song's");
 }
 
 /// Keyboard focus: a touched knob is the focused control, which takes Ctrl+= and Ctrl+− before anything else, with

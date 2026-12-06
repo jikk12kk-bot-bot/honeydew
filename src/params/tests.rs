@@ -435,10 +435,10 @@ fn rows_names_defaults_and_kinds() {
         let p = &spec(id).params[idx];
         let spec_name = if name == "(none)" { "" } else { name };
         assert_eq!(p.name, spec_name, "{ctx}: name");
-        // The table's default is the reset value; a few params start elsewhere (CREATION_NOTES).
+        // The table's default is the drawing origin; a few params start elsewhere (CREATION_NOTES).
         match CREATION_NOTES.iter().find(|n| (n.0, n.1) == (id, idx)) {
             Some(n) => assert_eq!(
-                (p.default, p.reset),
+                (p.default, p.origin),
                 (n.2, default),
                 "{ctx}: creation value"
             ),
@@ -515,7 +515,7 @@ pub(super) fn row_value(p: &ParamSpec, row: f32) -> f32 {
 
 /// Params a new module creates at another value than the table's default, which stays their reset value.
 const CREATION_NOTES: &[(u16, usize, f32)] = &[
-    // Waveshaper Post Gain: created at −12 dB although its reset default is 0 dB.
+    // Waveshaper Post Gain: created (and reset) at −12 dB, drawn from 0 dB.
     (41, 6, 1.0 / 6.0),
 ];
 
@@ -523,7 +523,7 @@ const CREATION_NOTES: &[(u16, usize, f32)] = &[
 fn a_new_waveshaper_starts_its_post_gain_at_minus_12_db() {
     let p = &spec(41).params[6];
     assert_eq!(p.display_text(p.default), "-12.0 dB");
-    assert_eq!(p.display_text(p.reset), "0.0 dB");
+    assert_eq!(p.display_text(p.origin), "0.0 dB");
     assert!(p.bipolar());
 }
 
