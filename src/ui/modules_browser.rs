@@ -612,6 +612,76 @@ impl Entry {
     }
 }
 
+/// A section's header in the module dropdown: `SYNTH` reads `Synth:`, `NOTE EFFECT` `Note effect:`, LEMON STUDIO
+/// `Lemon Studio:` (a name).
+fn dropdown_header(section: &str) -> String {
+    if section == "LEMON STUDIO" {
+        return "Lemon Studio:".to_owned();
+    }
+    let lower = section.to_lowercase();
+    let mut chars = lower.chars();
+    let first = chars.next().map(|c| c.to_uppercase().collect::<String>());
+    format!("{}{}:", first.unwrap_or_default(), chars.as_str())
+}
+
+/// The module dropdown's grid (Settings `Pick modules from a dropdown`), which `Add Module`, `Insert above` /
+/// `Insert below` and `Replace` open in the browser's place: a column per section, its header in row 0 and its entries
+/// under it. First the actions (`Paste`, `Rack Preset`, `Instrument`; no header), then `Pinned:` and `Recent:` as the
+/// browser lists them ([`rows_with`]: RECENT those not pinned, at most [`RECENT_SHOWN`]), then the sections in
+/// [`SECTIONS`] order, LEMON STUDIO and the installed plugins'. Only what the channel `takes` ([`Entry::fits`]); a
+/// column left empty is left out. A grid wider than the screen scrolls sideways ([`crate::ui::popup::show`]).
+pub fn dropdown_items(takes: Takes, marks: &Marks) -> Vec<PopupItem<Entry>> {
+    let fits = |e: &Entry| e.fits(takes);
+    let sections = sections();
+    let plugins = plugin_sections();
+    let listed: Vec<Entry> = (sections.iter().flat_map(|(_, entries)| entries.iter()))
+        .chain(plugins.iter().flat_map(|(_, entries)| entries.iter()))
+        .copied()
+        .collect();
+    let entry = |key: &String| {
+        listed
+            .iter()
+            .copied()
+            .find(|e| e.key().as_ref() == Some(key))
+    };
+    let pinned: Vec<Entry> = marks.pinned.iter().filter_map(entry).filter(fits).collect();
+    let recent: Vec<Entry> = (marks.recent.iter().filter_map(entry))
+        .filter(|e| !marks.is_pinned(*e) && fits(e))
+        .take(RECENT_SHOWN)
+        .collect();
+    let mut columns: Vec<(Option<String>, Vec<Entry>)> = Vec::new();
+    let mut sections = sections.into_iter();
+    if let Some((_, actions)) = sections.next() {
+        columns.push((None, actions));
+    }
+    columns.push((Some("Pinned:".to_owned()), pinned));
+    columns.push((Some("Recent:".to_owned()), recent));
+    let named = sections.filter_map(|(header, entries)| Some((header?, entries)));
+    let plugins = plugins.into_iter();
+    for (header, entries) in named.chain(plugins) {
+        columns.push((Some(dropdown_header(header)), entries));
+    }
+    let mut items = Vec::new();
+    let columns = columns.into_iter().map(|(header, entries)| {
+        let entries: Vec<Entry> = entries.into_iter().filter(fits).collect();
+        (header, entries)
+    });
+    for (col, (header, entries)) in columns.filter(|(_, e)| !e.is_empty()).enumerate() {
+        items.extend(header.map(|h| PopupItem::header(col, 0, h)));
+        let rows = entries.into_iter().enumerate();
+        items.extend(rows.map(|(i, e)| PopupItem::new(e, col, i + 1, e.name())));
+    }
+    items
+}
+
+/// What a pick of `entry` in the module dropdown does ([`dropdown_items`]); an instrument, effect or plugin goes first
+/// in RECENT, as a browse's pick does (store `marks` then).
+pub fn dropdown_pick(marks: &mut Marks, entry: Entry) -> BrowserAction {
+    let before = marks.recent.clone();
+    marks.added(&before, entry);
+    entry.action()
+}
+
 /// The open browser's state. Make a fresh one each time it opens.
 #[derive(Default)]
 pub struct ModulesBrowser {

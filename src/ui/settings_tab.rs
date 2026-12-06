@@ -404,6 +404,10 @@ const ROWS: [Row; 62] = {
             Toggle(|s| &mut s.picker_keys),
         ),
         row(
+            "Pick modules from a dropdown",
+            Toggle(|s| &mut s.module_dropdown),
+        ),
+        row(
             "Continuous scrolling during playback",
             Toggle(|s| &mut s.continuous_scroll),
         ),
