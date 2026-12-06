@@ -1081,7 +1081,7 @@ fn key_pad_items(source: i32, pads: &[(u32, String)], current: KeyRow) -> Vec<Po
 /// never over each other: how far the list moves across, and the dropdown's top-left. The dropdown goes right of the
 /// list where it fits, else left of it, else the list moves left until both fit (the dropdown at its right). The
 /// dropdown's top is the list's.
-fn key_layout(list: Rect, pads: Vec2, bounds: Rect) -> (f32, Pos2) {
+pub(crate) fn key_layout(list: Rect, pads: Vec2, bounds: Rect) -> (f32, Pos2) {
     if list.right() + pads.x <= bounds.right() {
         (0.0, list.right_top())
     } else if list.left() - pads.x >= bounds.left() {

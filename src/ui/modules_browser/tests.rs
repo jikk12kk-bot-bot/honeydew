@@ -1696,66 +1696,64 @@ fn a_pick_is_recent_next_time_without_moving_the_open_list() {
 
 // ---- the module dropdown ----
 
-/// The headers of a dropdown grid, by column.
-fn dropdown_headers(items: &[PopupItem<Entry>]) -> Vec<(usize, String)> {
-    let mut v: Vec<_> = (items.iter())
-        .filter(|i| i.is_header())
-        .map(|i| (i.col, i.label.to_string()))
-        .collect();
-    v.sort();
-    v
-}
-
 #[test]
-fn the_dropdown_has_a_column_per_section_with_the_actions_first_and_only_what_the_channel_takes() {
+fn the_dropdown_lists_the_actions_then_the_categories_the_channel_takes() {
     let marks = Marks {
         pinned: vec!["module:32".into()],
         recent: vec!["module:32".into(), "synth:39".into(), "module:51".into()],
     };
-    let notes = dropdown_items(Takes::Instruments, &marks);
-    let headers: Vec<String> = dropdown_headers(&notes).into_iter().map(|h| h.1).collect();
+    let (actions, categories) = dropdown(Takes::Instruments, &marks);
+    assert_eq!(actions, [Entry::Paste, Entry::RackPreset, Entry::Instrument]);
+    let names: Vec<&str> = categories.iter().map(|c| &*c.0).collect();
     assert_eq!(
-        headers[..9],
+        names[..9],
         [
-            "Pinned:",
-            "Recent:",
-            "Synth:",
-            "Echo:",
-            "Level:",
-            "Filter:",
-            "Misc:",
-            "Note effect:",
-            "Lemon Studio:"
+            "Pinned",
+            "Recent",
+            "Synth",
+            "Echo",
+            "Level",
+            "Filter",
+            "Misc",
+            "Note effect",
+            "Lemon Studio"
         ]
     );
-    fn column(items: &[PopupItem<Entry>], col: usize) -> Vec<&str> {
-        let mut cells: Vec<_> = (items.iter())
-            .filter(|i| i.col == col && !i.is_header())
-            .map(|i| (i.row, &*i.label))
-            .collect();
-        cells.sort();
-        cells.into_iter().map(|c| c.1).collect()
-    }
-    // The actions under an empty header row, then PINNED, then RECENT without the pinned one.
-    assert_eq!(column(&notes, 0), ["Paste", "Rack Preset", "Instrument"]);
-    assert!(notes.iter().filter(|i| i.col == 0).all(|i| i.row > 0));
-    assert_eq!(column(&notes, 1).len(), 1);
-    assert_eq!(column(&notes, 2).len(), 2);
-    // An effect track: no Instrument, no instruments, no note effects.
-    let fx = dropdown_items(Takes::Effects, &marks);
-    let headers: Vec<String> = dropdown_headers(&fx).into_iter().map(|h| h.1).collect();
-    assert!(!headers.iter().any(|h| h == "Synth:" || h == "Note effect:"));
-    assert_eq!(column(&fx, 0), ["Paste", "Rack Preset"]);
-    assert_eq!(&headers[..2], ["Pinned:", "Echo:"]);
+    // RECENT leaves out the pinned one.
+    assert_eq!(categories[0].1, [M(32)]);
+    assert_eq!(categories[1].1, [Entry::Synth(S::ThreeXOsc), M(51)]);
+    // An effect track: no Instrument, no instruments, no note effects, and an empty Recent is left out.
+    let (actions, categories) = dropdown(Takes::Effects, &marks);
+    assert_eq!(actions, [Entry::Paste, Entry::RackPreset]);
+    let names: Vec<&str> = categories.iter().map(|c| &*c.0).collect();
+    assert!(!names.iter().any(|n| *n == "Synth" || *n == "Note effect" || *n == "Recent"));
+    assert_eq!(names[..2], ["Pinned", "Echo"]);
+}
+
+#[test]
+fn the_dropdown_list_is_one_column_whose_categories_keep_it_open_and_their_entries_wrap_at_8() {
+    let (actions, categories) = dropdown(Takes::Instruments, &Marks::default());
+    let list = dropdown_list(&actions, &categories, Some(1));
+    assert!(list.iter().enumerate().all(|(i, item)| item.col == 0 && item.row == i));
+    assert_eq!(list[0].label, "Paste");
+    assert_eq!(list[3].label, "Synth \u{203a}");
+    assert!(!list[0].keep_open && list[3].keep_open);
+    // Only the open category shows current.
+    let current: Vec<usize> = (list.iter().enumerate())
+        .filter(|(_, i)| i.current)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(current, [4]);
+    let misc = categories.iter().find(|c| c.0 == "Misc").unwrap();
+    let cells: Vec<(usize, usize)> = dropdown_entries(&misc.1).iter().map(|i| (i.col, i.row)).collect();
+    assert_eq!(cells[7], (0, 7));
+    assert_eq!(cells[8], (1, 0));
 }
 
 #[test]
 fn a_dropdown_pick_goes_first_in_recent_and_does_what_the_browsers_does() {
     let mut marks = Marks::default();
     assert_eq!(dropdown_pick(&mut marks, M(32)), BrowserAction::Pick(32));
-    assert_eq!(
-        dropdown_pick(&mut marks, Entry::Paste),
-        BrowserAction::Paste
-    );
+    assert_eq!(dropdown_pick(&mut marks, Entry::Paste), BrowserAction::Paste);
     assert_eq!(marks.recent, ["module:32"]);
 }
