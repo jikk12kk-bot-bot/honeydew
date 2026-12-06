@@ -1728,14 +1728,14 @@ fn the_dropdown_has_a_column_per_section_with_the_actions_first_and_only_what_th
             "Lemon Studio:"
         ]
     );
-    let column = |items: &[PopupItem<Entry>], col: usize| -> Vec<&str> {
+    fn column(items: &[PopupItem<Entry>], col: usize) -> Vec<&str> {
         let mut cells: Vec<_> = (items.iter())
             .filter(|i| i.col == col && !i.is_header())
             .map(|i| (i.row, &*i.label))
             .collect();
         cells.sort();
         cells.into_iter().map(|c| c.1).collect()
-    };
+    }
     // The actions under an empty header row, then PINNED, then RECENT without the pinned one.
     assert_eq!(column(&notes, 0), ["Paste", "Rack Preset", "Instrument"]);
     assert!(notes.iter().filter(|i| i.col == 0).all(|i| i.row > 0));

@@ -325,7 +325,7 @@ fn hidden(r: &Row) -> bool {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 62] = {
+const ROWS: [Row; 63] = {
     use Kind::*;
     [
         row("MIDI:", Header),

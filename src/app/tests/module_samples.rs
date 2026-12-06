@@ -13,6 +13,7 @@ use crate::flm::chunk::{ContentPath, ContentRoot};
 use crate::sample_cache::SampleKey;
 use crate::sample_cache::tests::wav;
 use crate::ui::picker_preview::LOADING;
+use honeydew_audio::device::AudioRenderer;
 
 /// The 3x Osc's channel (after the rig's MiniSynth), and its instrument's instance id.
 const CHANNEL: usize = 2;
