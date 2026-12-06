@@ -772,8 +772,9 @@ impl HoneydewApp {
             true => format!("asked to replace the {what} {name}"),
             false => format!("saved the {what} {name}"),
         };
-        let note = asked
-            .then_some("the preset exists: Honeydew asks the user to replace it, keep both or cancel");
+        let note = asked.then_some(
+            "the preset exists: Honeydew asks the user to replace it, keep both or cancel",
+        );
         Ok(json!({"path": path.to_string_lossy(), "asked": asked, "note": note, "done": done}))
     }
 
@@ -853,7 +854,10 @@ impl HoneydewApp {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let lines = vec!["The assistant wants to open this song:".into(), name.clone()];
+        let lines = vec![
+            "The assistant wants to open this song:".into(),
+            name.clone(),
+        ];
         self.control_replace(Replace::Open(path), lines, &format!("open {name}"))
     }
 
@@ -1079,7 +1083,10 @@ mod tests {
         let mut app = HoneydewApp::default();
         assert!(!app.settings.mcp_allow_files);
         for action in FILE_ACTIONS {
-            assert_eq!(call(&mut app, action, json!({}))["error"], super::super::NO_FILES);
+            assert_eq!(
+                call(&mut app, action, json!({}))["error"],
+                super::super::NO_FILES
+            );
         }
         app.settings.mcp_allow_files = true;
         app.song.title = "Mine".into();
@@ -1089,7 +1096,13 @@ mod tests {
         refused(call(&mut app, "new_song", json!({})));
         let shown = app.files.take_overlay();
         assert!(
-            matches!(shown, Some(Overlay::Message { tag: ASSISTANT_TAG, .. })),
+            matches!(
+                shown,
+                Some(Overlay::Message {
+                    tag: ASSISTANT_TAG,
+                    ..
+                })
+            ),
             "{shown:?}"
         );
         assert_eq!(app.files.waiting(), Some(ASSISTANT_TAG));

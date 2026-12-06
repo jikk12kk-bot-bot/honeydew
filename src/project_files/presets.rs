@@ -354,11 +354,15 @@ impl ProjectFiles {
         replace: bool,
     ) -> Result<(PathBuf, bool), String> {
         if self.preset.is_some() || self.waiting_for().is_some() || self.message.is_some() {
-            return Err("Honeydew has a dialog or question open: try again once it is closed".into());
+            return Err(
+                "Honeydew has a dialog or question open: try again once it is closed".into(),
+            );
         }
         let ext = source.kind().ext();
         let name = super::plain_name(name, ext)?;
-        let dir = self.dir_of(&source).ok_or("there is no user folder to save presets in")?;
+        let dir = self
+            .dir_of(&source)
+            .ok_or("there is no user folder to save presets in")?;
         let file = format!("{name}.{ext}");
         let path = dir.join(&file);
         let taken = self.taken(&path);

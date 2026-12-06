@@ -687,7 +687,10 @@ impl ProjectFiles {
             || self.dialog.is_some()
             || self.preset_dialog.is_some()
         {
-            return Err("Honeydew is asking the user something already: try again once it is answered".into());
+            return Err(
+                "Honeydew is asking the user something already: try again once it is answered"
+                    .into(),
+            );
         }
         self.message = Some(lines);
         self.assistant_replace = Some(what);
