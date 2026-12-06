@@ -1216,11 +1216,27 @@ impl SettingsTab {
                 label(ui, name, FontSize::Pt10);
                 let pt = FontSize::Pt10.points() as u8;
                 let status = &self.mcp_status;
-                shrink(ui.painter(), m, value, Align2::RIGHT_CENTER, status, pt, text);
+                shrink(
+                    ui.painter(),
+                    m,
+                    value,
+                    Align2::RIGHT_CENTER,
+                    status,
+                    pt,
+                    text,
+                );
             }
             Kind::McpWifiWarning => {
                 let (pt, accent) = (FontSize::Pt10.points() as u8, colors.accent.to_color32());
-                shrink(ui.painter(), m, r, Align2::LEFT_CENTER, row.label, pt, accent);
+                shrink(
+                    ui.painter(),
+                    m,
+                    r,
+                    Align2::LEFT_CENTER,
+                    row.label,
+                    pt,
+                    accent,
+                );
             }
             Kind::Scaling => {
                 // Held, the slider shows its value; let go (or reset), the scale applies at once.

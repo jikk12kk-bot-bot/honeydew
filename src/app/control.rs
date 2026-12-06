@@ -388,7 +388,9 @@ fn ask(value: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Value {
 fn host_name(authority: &str) -> String {
     let host = match authority.strip_prefix('[') {
         Some(rest) => rest.split(']').next().unwrap_or_default(),
-        None => authority.rsplit_once(':').map_or(authority, |(host, _)| host),
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
     };
     host.to_ascii_lowercase()
 }
@@ -664,7 +666,9 @@ fn rpc(message: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Option<Valu
 /// the text of a result marked `isError` (the assistant reads it and can correct itself).
 fn tool_result(response: Value) -> Value {
     if let Some(error) = response.get("error") {
-        let text = error.as_str().map_or_else(|| error.to_string(), str::to_owned);
+        let text = error
+            .as_str()
+            .map_or_else(|| error.to_string(), str::to_owned);
         return json!({"content": [{"type": "text", "text": text}], "isError": true});
     }
     let result = response.get("result").cloned().unwrap_or(Value::Null);
@@ -723,7 +727,10 @@ mod tests {
             let name = tool["name"].as_str().unwrap();
             assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
             assert!(tool["annotations"]["readOnlyHint"].is_boolean(), "{name}");
-            assert!(tool["description"].as_str().is_some_and(|d| !d.is_empty()), "{name}");
+            assert!(
+                tool["description"].as_str().is_some_and(|d| !d.is_empty()),
+                "{name}"
+            );
             assert!(tool_action(name, &json!({})).is_some(), "{name}");
         }
         assert!(tool_action("render", &json!({})).is_none());
@@ -733,7 +740,10 @@ mod tests {
     fn tokens_compare_whole() {
         assert!(same_token("a".repeat(24).as_str(), &"a".repeat(24)));
         assert!(!same_token(&"a".repeat(23), &"a".repeat(24)));
-        assert!(!same_token(&format!("{}b", "a".repeat(23)), &"a".repeat(24)));
+        assert!(!same_token(
+            &format!("{}b", "a".repeat(23)),
+            &"a".repeat(24)
+        ));
     }
 
     #[test]
@@ -781,6 +791,9 @@ mod tests {
         assert_eq!(ok["isError"], false);
         let bad = tool_result(json!({"error": "channel 9 is not in the open song"}));
         assert_eq!(bad["isError"], true);
-        assert_eq!(bad["content"][0]["text"], "channel 9 is not in the open song");
+        assert_eq!(
+            bad["content"][0]["text"],
+            "channel 9 is not in the open song"
+        );
     }
 }
