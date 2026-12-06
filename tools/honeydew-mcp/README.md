@@ -61,27 +61,36 @@ From a checkout, `tools/honeydew-mcp/honeydew-mcp.sh app` starts the desktop app
 |---|---|
 | `get_song` | Title, tempo, time signature, key, scale, loop, transport; each channel's ID, kind, instruments, drum pads and clips |
 | `get_transport` | Playing, position (bar and tick), tempo, loop |
-| `set_song` | Tempo, key (`C`, `F#`, `Bb` …), scale (`minor`, `dorian`, `harmonic minor`, `off` …), loop bars or `clear_loop` |
+| `set_song` | Tempo, time signature (`beats_per_bar`, `steps_per_beat`), key (`C`, `F#`, `Bb` …), scale (`minor`, `dorian`, `harmonic minor`, `off` …), loop bars or `clear_loop` |
 | `list_instruments` | Built-in synths, Lemon Studio instruments, installed plugin instruments |
 | `list_modules` | Every module a rack can add (`module` key, name, kind, category); with `channel_id`, whether it fits there |
 | `get_rack` | A channel's modules in signal order: `module_id`, name, kind, position, on/off, pad |
-| `get_module_params` | A module's parameters: index, name, kind, value 0–1, default, display text, menu options |
-| `add_module` | Adds a module (by key, type ID or name) at the end, a position, before/after/in place of a module, with optional first settings |
+| `get_module_params` | A module's parameters: index, name, kind, value 0–1, default, display text, menu options; Post Gain, Mix and Wet Pan as −1, −2, −3 |
+| `add_module` | Adds a module (by key, type ID or name): an effect at the end, an instrument before the first effect, or at a position, before/after/in place of a module; with `pad`, into a drum pad's own rack; optional first settings |
 | `remove_module`, `move_module` | Remove a module, or move it to a position in its chain |
 | `set_module_params` | 1–64 changes by `index` or `name`, each a `value` 0–1, an `option` (menu item) or `on` |
-| `get_instrument_params`, `set_instrument_params` | The built-in synths' parameters (the older tools; the module tools do the same and more) |
-| `revert_sound_edit` | Takes back the last sound edit made through MCP (rack, parameters, mixer), up to 64 |
-| `get_mixer`, `set_mixer` | Level (0.8531 is 0 dB), pan (0.5 centred), mute, solo; channel 0 is the master |
+| `revert_sound_edit` | Takes back the last sound edit made through MCP (rack, parameters, preset, sidechain, mixer), up to 64, module by module; refuses when you changed the same thing since, unless `force` |
+| `list_presets`, `load_preset` | A module's presets, samples, programs and SoundFonts, or a drum channel's kits (100 at a time, `query` filters); load one |
+| `set_sidechain` | What keys a Modulator, Ducker or vocoder: another channel, one drum pad, or its own input |
+| `get_mixer`, `set_mixer` | Level (0.8531 is 0 dB), pan (0.5 centred), mute, solo, sends; channel 0 is the master |
+| `set_routing` | Add, change or remove a channel's sends: to an effect channel (a new one too) or the master |
 | `create_channel`, `rename_channel`, `delete_channel` | A built-in synth, `Drums` or `Effect` channel; its name; delete it |
 | `get_clip` | A clip's notes (beat, length, key or pad, velocity) |
-| `apply_arrangement` | Adds or replaces 1–16 note and drum clips (and the tempo) as one undo step |
+| `apply_arrangement` | Adds or replaces 1–16 note and drum clips of up to 256 bars (and the tempo) as one undo step |
+| `edit_notes` | One clip's notes: clear, remove, change (move, key, length, velocity), add, transpose |
+| `edit_clip` | Move a clip, duplicate it, resize it, change its loop, mute it |
+| `add_automation` | Points on a channel, send or module parameter's automation track (made if missing) |
 | `delete_clip` | Deletes a clip |
 | `undo`, `redo` | Honeydew's own Undo and Redo |
 | `play`, `stop`, `seek` | The transport; `seek` takes a zero-based `bar` (fractions allowed) |
 
 Song, channel and clip edits are Honeydew undo steps, as the app's own edits are. Racks, module parameters and mixer
 moves are not on Honeydew's undo (the app's own rack edits never are): `revert_sound_edit` takes MCP's back. Every
-tool validates all it was given before it changes anything: a bad request changes nothing and says why.
+tool validates all it was given before it changes anything: a bad request changes nothing and says why. Each edit
+shows a notice in the app ("Assistant: added Reverb to Bass"), is listed under Settings, MCP, Recent activity, and
+names its undo step. With Settings, MCP, Allow edits off, or while the app is in the background, only reads and the
+transport work. The older `get_instrument_params` and `set_instrument_params` are still accepted but no longer
+listed.
 
 ## Example request
 

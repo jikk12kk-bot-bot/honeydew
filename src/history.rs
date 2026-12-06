@@ -772,6 +772,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_named_step_keeps_its_name_through_undo_and_redo() {
+        let start = song_with(0);
+        let mut history = History::new(&start);
+        assert_eq!(history.pushed(), 0);
+        assert!(history.edited(&with_tempo(&start, 90.0), true));
+        assert_eq!(history.pushed(), 1);
+        history.label_current("Assistant: set the tempo".into());
+        assert_eq!(history.undo_label(), Some("Assistant: set the tempo"));
+        history.undo().unwrap();
+        assert_eq!(history.undo_label(), None);
+        assert_eq!(history.redo_label(), Some("Assistant: set the tempo"));
+        history.redo().unwrap();
+        assert_eq!(history.undo_label(), Some("Assistant: set the tempo"));
+        // An unnamed step after it has no name.
+        assert!(history.edited(&with_tempo(&start, 100.0), true));
+        assert_eq!(history.undo_label(), None);
+    }
+
     /// An edit in a plugin's window is an undo step of its module, although the rack is not covered by undo: an undo
     /// restores the module as the edit found it, a redo as it left it, each once named for the app.
     #[test]

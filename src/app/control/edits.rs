@@ -2352,6 +2352,184 @@ mod tests {
     }
 
     #[test]
+    fn a_revert_never_undoes_the_users_own_change_unless_forced() {
+        let mut app = HoneydewApp::default();
+        let (index, channel_id) = synth_channel(&mut app, SynthKind::MiniSynth);
+        let module_id = app.song.channels[index].rack.modules[0].instance_id;
+        let which = json!({"channel_id": channel_id, "module_id": module_id});
+        let mut set = which.clone();
+        set["changes"] = json!([{"index": 0, "on": false}]);
+        ok(call(&mut app, "set_module_params", set));
+        // The user turns it on again, and another module of the rack is left alone by a revert.
+        app.song.channels[index].rack.modules[0].params[0] = 1.0;
+        let refused = call(&mut app, "revert_sound_edit", json!({}));
+        assert!(refused["error"].as_str().unwrap().contains("force"), "{refused}");
+        assert_eq!(app.song.channels[index].rack.modules[0].params[0], 1.0);
+        ok(call(&mut app, "revert_sound_edit", json!({"force": true})));
+        assert_eq!(app.song.channels[index].rack.modules[0].params[0], 1.0);
+        assert!(call(&mut app, "revert_sound_edit", json!({})).get("error").is_some());
+    }
+
+    #[test]
+    fn edits_are_refused_in_the_background_and_when_turned_off() {
+        let mut app = HoneydewApp::default();
+        let edit = json!({"action": "set_song", "args": {"tempo_bpm": 100.0}});
+        let refused = app.control_call_as(edit.clone(), 0, true);
+        assert_eq!(refused["error"], BACKGROUND);
+        let read = app.control_call_as(json!({"action": "song"}), 0, true);
+        assert!(read.get("error").is_none(), "{read}");
+        app.settings.mcp_allow_edits = false;
+        assert_eq!(app.control_call(edit.clone(), 0)["error"], READ_ONLY);
+        assert_eq!(app.song.tempo_bpm, 120.0);
+        app.control_call(json!({"action": "play"}), 0);
+        assert!(app.main_screen.playing);
+        app.settings.mcp_allow_edits = true;
+        ok(app.control_call(edit, 0));
+        assert_eq!(app.song.tempo_bpm, 100.0);
+        // Noted, and its undo step named for it.
+        let line = app.control_activity()[0].clone();
+        assert!(line.starts_with("Assistant: set the song's tempo"), "{line}");
+        assert_eq!(app.history.undo_label(), Some(line.as_str()));
+    }
+
+    #[test]
+    fn mix_post_gain_and_wet_pan_are_parameters_too() {
+        let mut app = HoneydewApp::default();
+        let (index, channel_id) = synth_channel(&mut app, SynthKind::MiniSynth);
+        let module_id = app.song.channels[index].rack.modules[0].instance_id;
+        let which = json!({"channel_id": channel_id, "module_id": module_id});
+        let read = ok(call(&mut app, "get_module_params", which.clone()));
+        let params = read["parameters"].as_array().unwrap();
+        assert!(params.iter().any(|p| p["index"] == -2 && p["name"] == "Mix"));
+        let mut set = which;
+        set["changes"] = json!([{"name": "mix", "value": 0.25}, {"index": -1, "value": 0.75}]);
+        ok(call(&mut app, "set_module_params", set));
+        let module = &app.song.channels[index].rack.modules[0];
+        assert_eq!(module.param(-2), Some(0.25));
+        assert_eq!(module.param(-1), Some(0.75));
+        ok(call(&mut app, "revert_sound_edit", json!({})));
+        let module = &app.song.channels[index].rack.modules[0];
+        assert_eq!(module.param(-2), Some(1.0));
+    }
+
+    #[test]
+    fn sends_go_to_a_new_effect_channel_and_off_the_master() {
+        let mut app = HoneydewApp::default();
+        let (index, channel_id) = synth_channel(&mut app, SynthKind::MiniSynth);
+        let routed = ok(call(
+            &mut app,
+            "set_routing",
+            json!({"channel_id": channel_id, "changes": [
+                {"new_effect_channel": "Space", "level": 0.5},
+                {"target_channel_id": 0, "remove": true}
+            ]}),
+        ));
+        let space = routed["created_channels"][0]["channel_id"].as_i64().unwrap() as i32;
+        let sends = &app.song.channels[index].file.sends;
+        assert_eq!(sends.len(), 1);
+        assert_eq!((sends[0].target_channel_id, sends[0].level), (space, 0.5));
+        assert_eq!(routed["reaches_master"], true);
+        // A send back would be a loop.
+        let looped = call(
+            &mut app,
+            "set_routing",
+            json!({"channel_id": space, "changes": [{"target_channel_id": channel_id}]}),
+        );
+        assert!(looped.get("error").is_some(), "{looped}");
+        let mixer = app.control_call(json!({"action": "mixer"}), 0);
+        let row = (mixer["result"]["channels"].as_array().unwrap().iter())
+            .find(|c| c["id"] == channel_id)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(row["sends"][0]["target_name"], "Space", "{mixer}");
+    }
+
+    #[test]
+    fn notes_and_clips_are_edited_in_place() {
+        let mut app = HoneydewApp::default();
+        app.control_call(json!({"action": "set_song", "args": {"beats_per_bar": 3}}), 0);
+        assert_eq!(app.song.time_sig.beats_per_bar, 3);
+        let made = ok(app.control_call(
+            json!({"action": "arrange", "arrangement": {"tracks": [{
+                "target": {"kind": "new", "instrument": "SuperSaw"}, "start_bar": 0, "bars": 32,
+                "notes": [{"beat": 0.0, "length_beats": 1.0, "key": 60, "velocity": 200}]}]}}),
+            0,
+        ));
+        let created = &made["created"][0];
+        let (channel_id, clip_id) = (created["channel_id"].clone(), created["clip_id"].clone());
+        let which = json!({"channel_id": channel_id, "clip_id": clip_id});
+        let mut edit = which.clone();
+        edit["transpose"] = json!(2);
+        edit["add"] = json!([{"beat": 1.0, "length_beats": 0.5, "key": 64, "velocity": 100}]);
+        ok(call(&mut app, "edit_notes", edit));
+        let clip = ok(call(&mut app, "get_clip", which.clone()));
+        assert_eq!(clip["notes"][0]["key"], 62);
+        assert_eq!(clip["notes"][1]["key"], 64);
+        let mut change = which.clone();
+        change["change"] = json!([{"beat": 1.0, "key": 64, "velocity": 50}]);
+        change["remove"] = json!([{"beat": 0.0, "key": 62}]);
+        ok(call(&mut app, "edit_notes", change));
+        let clip = ok(call(&mut app, "get_clip", which.clone()));
+        assert_eq!(clip["notes"].as_array().unwrap().len(), 1);
+        assert_eq!(clip["notes"][0]["velocity"], 50);
+        // Duplicated past it, then moved over the copy: refused.
+        let mut copy = which.clone();
+        copy["duplicate_to_bar"] = json!(32);
+        let copied = ok(call(&mut app, "edit_clip", copy));
+        assert!(copied["new_clip_id"].as_u64().is_some(), "{copied}");
+        let mut over = which.clone();
+        over["move_to_bar"] = json!(16);
+        assert!(call(&mut app, "edit_clip", over).get("error").is_some());
+        let mut muted = which;
+        muted["muted"] = json!(true);
+        ok(call(&mut app, "edit_clip", muted));
+    }
+
+    #[test]
+    fn automation_is_drawn_on_a_new_track() {
+        let mut app = HoneydewApp::default();
+        let (index, channel_id) = synth_channel(&mut app, SynthKind::MiniSynth);
+        let drawn = ok(call(
+            &mut app,
+            "add_automation",
+            json!({"channel_id": channel_id, "parameter": "Pan", "start_bar": 1, "bars": 2,
+                "points": [{"beat": 0.0, "value": 0.0}, {"beat": 4.0, "value": 1.0}]}),
+        ));
+        let lane = drawn["lane"].as_u64().unwrap() as usize;
+        let track = &app.song.channels[index].lanes[lane];
+        assert_eq!(track.kind, LaneKind::Automation);
+        assert_eq!(track.clips[0].events.len(), 2);
+        let bad = call(
+            &mut app,
+            "add_automation",
+            json!({"channel_id": channel_id, "parameter": "Pan", "start_bar": 2, "bars": 1,
+                "points": [{"beat": 0.0, "value": 0.5}]}),
+        );
+        assert!(bad.get("error").is_some(), "{bad}");
+    }
+
+    #[test]
+    fn a_drum_pad_keys_a_sidechain() {
+        let mut app = HoneydewApp::default();
+        let (index, channel_id) = synth_channel(&mut app, SynthKind::MiniSynth);
+        let drums = app.song.insert_channel(2, ChannelKind::Drums).unwrap();
+        let drums_id = app.song.channels[drums].id;
+        let module_id = app.song.channels[index].rack.add(8);
+        ok(call(
+            &mut app,
+            "set_sidechain",
+            json!({"channel_id": channel_id, "module_id": module_id,
+                "source_channel_id": drums_id, "pad": 0}),
+        ));
+        let module = app.song.channels[index].rack.get(module_id).unwrap();
+        assert_eq!(module.sidechain, Some(drums_id));
+        assert!(module.key_pad.is_some());
+        ok(call(&mut app, "revert_sound_edit", json!({})));
+        let module = app.song.channels[index].rack.get(module_id).unwrap();
+        assert_eq!((module.sidechain, module.key_pad), (None, None));
+    }
+
+    #[test]
     fn external_plugin_module_cannot_be_edited_as_built_in() {
         let mut song = Song::default();
         let index = song.insert_channel(1, ChannelKind::Instrument).unwrap();
