@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::super::HoneydewApp;
-use super::{Answer, channel_index, egui_context, find_any_clip, parse, valid_name};
+use super::{Answer, channel_index, find_any_clip, parse, valid_name};
 use crate::params::DRUM_SLOT_PARAMS;
 use crate::project_files::{FileKind, PresetSource, Replace, file_kind, plain_name};
 use crate::song::points::{self, PointKey};
@@ -765,13 +765,16 @@ impl HoneydewApp {
             _ => return Err("give one of module_id, rack: true or drum_kit: true".into()),
         };
         let channel_id = ch.id;
-        let path =
+        let (path, asked) =
             (self.files).save_preset_now(source, channel_id, &request.name, request.replace)?;
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        Ok(json!({
-            "path": path.to_string_lossy(),
-            "done": format!("saved the {what} {name}"),
-        }))
+        let done = match asked {
+            true => format!("asked to replace the {what} {name}"),
+            false => format!("saved the {what} {name}"),
+        };
+        let note = asked
+            .then_some("the preset exists: Honeydew asks the user to replace it, keep both or cancel");
+        Ok(json!({"path": path.to_string_lossy(), "asked": asked, "note": note, "done": done}))
     }
 
     /// The songs in Honeydew's song library, depth first.
@@ -829,30 +832,16 @@ impl HoneydewApp {
         }))
     }
 
-    /// The song was replaced (`open_song`, `new_song`): the app resets for it, and no sound edit of the old song can
-    /// be taken back.
-    fn control_replaced(&mut self) {
-        let ctx = (self.control.as_ref()).map_or_else(egui_context, |b| b.ctx.clone());
-        self.song_replaced(&ctx);
-        self.control_state.sound.clear();
-    }
-
-    /// `open_song` and `new_song`: the song replaced, once the user saves or discards unsaved changes.
-    fn control_replace(&mut self, what: Replace, name: &str) -> Answer {
-        let modified = self.files.modified();
-        match self.files.replace(what) {
-            Some(song) => {
-                self.song = song;
-                self.control_replaced();
-                Ok(json!({"replaced": true, "done": format!("opened {name}")}))
-            }
-            None if modified => Ok(json!({
-                "replaced": false,
-                "note": "the song had unsaved changes: Honeydew asks the user to save or discard them first",
-                "done": format!("asked to open {name}"),
-            })),
-            None => Err(format!("{name} could not be opened: Honeydew shows why")),
-        }
+    /// `open_song` and `new_song`: the user is asked first, every time (`Yes` / `Cancel`), then about unsaved
+    /// changes, as for any replacement. The song is replaced once they answer, after this call.
+    fn control_replace(&mut self, what: Replace, lines: Vec<String>, name: &str) -> Answer {
+        self.files.ask_replace(what, lines)?;
+        Ok(json!({
+            "asked": true,
+            "note": "Honeydew asks the user first (and about unsaved changes); read get_song later to see \
+                     whether it was replaced",
+            "done": format!("asked to {name}"),
+        }))
     }
 
     pub(super) fn control_open_song(&mut self, args: &Value) -> Answer {
@@ -864,11 +853,13 @@ impl HoneydewApp {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.control_replace(Replace::Open(path), &name)
+        let lines = vec!["The assistant wants to open this song:".into(), name.clone()];
+        self.control_replace(Replace::Open(path), lines, &format!("open {name}"))
     }
 
     pub(super) fn control_new_song(&mut self) -> Answer {
-        self.control_replace(Replace::New, "a new song")
+        let lines = vec!["The assistant wants to start a new song.".into()];
+        self.control_replace(Replace::New, lines, "start a new song")
     }
 
     /// `export_song`: the song rendered to audio or video, or written as MIDI or a project archive, into the user's
@@ -918,6 +909,14 @@ mod tests {
         assert!(answer.get("error").is_none(), "{answer}");
         answer["result"].clone()
     }
+
+    const FILE_ACTIONS: [&str; 5] = [
+        "save_song",
+        "open_song",
+        "new_song",
+        "export_song",
+        "save_preset",
+    ];
 
     fn refused(answer: Value) {
         assert!(answer.get("error").is_some(), "{answer}");
@@ -1071,6 +1070,38 @@ mod tests {
             "edit_channel",
             json!({"channel_id": bass, "position": 9}),
         ));
+    }
+
+    #[test]
+    fn file_actions_need_allow_files_and_a_new_song_asks_first() {
+        use crate::project_files::ASSISTANT_TAG;
+        use crate::ui::views::{Answer, Overlay};
+        let mut app = HoneydewApp::default();
+        assert!(!app.settings.mcp_allow_files);
+        for action in FILE_ACTIONS {
+            assert_eq!(call(&mut app, action, json!({}))["error"], super::super::NO_FILES);
+        }
+        app.settings.mcp_allow_files = true;
+        app.song.title = "Mine".into();
+        assert_eq!(ok(call(&mut app, "new_song", json!({})))["asked"], true);
+        // Nothing replaced yet, and no second question on top of the first.
+        assert_eq!(app.song.title, "Mine");
+        refused(call(&mut app, "new_song", json!({})));
+        let shown = app.files.take_overlay();
+        assert!(
+            matches!(shown, Some(Overlay::Message { tag: ASSISTANT_TAG, .. })),
+            "{shown:?}"
+        );
+        assert_eq!(app.files.waiting(), Some(ASSISTANT_TAG));
+        let ctx = eframe::egui::Context::default();
+        let mut song = app.song.clone();
+        let cancelled = app.files.update(&ctx, &mut song, false, Some(Answer::No));
+        assert!(cancelled.is_none());
+        assert_eq!(app.files.waiting(), None);
+        ok(call(&mut app, "new_song", json!({})));
+        app.files.take_overlay();
+        let opened = app.files.update(&ctx, &mut song, false, Some(Answer::Yes));
+        assert!(opened.is_some_and(|s| s.title != "Mine"));
     }
 
     #[test]

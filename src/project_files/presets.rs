@@ -289,6 +289,7 @@ impl ProjectFiles {
     /// The overwrite question for the typed name `name` was answered: `Replace files` writes over the file, `Keep
     /// both` writes under the first free `name (n)`, `Cancel` leaves the dialog open.
     pub(super) fn overwrite_answered(&mut self, name: String, answer: Answer) {
+        let assistant = std::mem::take(&mut self.assistant_preset);
         let Some((kind, dir)) =
             (self.preset.as_ref()).and_then(|(s, _)| Some((s.kind(), self.dir_of(s)?)))
         else {
@@ -300,6 +301,8 @@ impl ProjectFiles {
                 let free = self.free_name(Some(&dir), &name, kind.ext(), None);
                 self.write_preset(&dir, free);
             }
+            // An assistant's has no dialog to go back to.
+            Answer::No if assistant => self.preset = None,
             Answer::No => {}
         }
     }
@@ -338,32 +341,41 @@ impl ProjectFiles {
     }
 
     /// An assistant's save (MCP's `save_preset`): `source`, from the channel with id `channel`, written as `name` in its
-    /// folder with no dialog, as the dialog's `SAVE` writes it. A name that is taken is refused unless `replace`.
-    /// Returns the file's path; the write lands as the dialog's does.
+    /// folder with no dialog, as the dialog's `SAVE` writes it. A name that is taken is refused, or with `replace` asks
+    /// the user first, as the dialog does ([`OVERWRITE_TAG`]: `Replace files`, `Keep both` or `Cancel`). Returns the
+    /// file's path and whether the user is asked; the write lands as the dialog's does.
+    ///
+    /// [`OVERWRITE_TAG`]: super::OVERWRITE_TAG
     pub(crate) fn save_preset_now(
         &mut self,
         source: PresetSource,
         channel: i32,
         name: &str,
         replace: bool,
-    ) -> Result<PathBuf, String> {
-        if self.preset.is_some() {
-            return Err("Honeydew's preset dialog is open: ask the user to close it first".into());
+    ) -> Result<(PathBuf, bool), String> {
+        if self.preset.is_some() || self.waiting_for().is_some() || self.message.is_some() {
+            return Err("Honeydew has a dialog or question open: try again once it is closed".into());
         }
         let ext = source.kind().ext();
         let name = super::plain_name(name, ext)?;
-        let dir = self
-            .dir_of(&source)
-            .ok_or("there is no user folder to save presets in")?;
-        let path = dir.join(format!("{name}.{ext}"));
-        if !replace && self.taken(&path) {
+        let dir = self.dir_of(&source).ok_or("there is no user folder to save presets in")?;
+        let file = format!("{name}.{ext}");
+        let path = dir.join(&file);
+        let taken = self.taken(&path);
+        if taken && !replace {
             return Err(format!(
-                "a preset named {name} is already there: give another name, or replace: true"
+                "a preset named {name} is already there: give another name, or replace: true (the user is asked)"
             ));
         }
         self.preset = Some((source, channel));
+        if taken {
+            self.message = Some(vec![OVERWRITE.into(), file]);
+            self.overwrite = Some(name);
+            self.assistant_preset = true;
+            return Ok((path, true));
+        }
         self.write_preset(&dir, name);
-        Ok(path)
+        Ok((path, false))
     }
 
     /// The preset dialog has something to save: it is open, or about to open.

@@ -327,6 +327,7 @@ fn hidden(r: &Row) -> bool {
                     | "Address"
                     | "Status"
                     | "Allow edits"
+                    | "Allow files"
                     | "Recent activity"
             )
         || !android && android_only
@@ -337,7 +338,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 66] = {
+const ROWS: [Row; 67] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -446,6 +447,7 @@ const ROWS: [Row; 66] = {
         row("Allow over Wi-Fi", Toggle(|s| &mut s.mcp_wifi)),
         row(MCP_WIFI_WARNING, McpWifiWarning),
         row("Allow edits", Toggle(|s| &mut s.mcp_allow_edits)),
+        row("Allow files", Toggle(|s| &mut s.mcp_allow_files)),
         row("Authentication token", McpToken),
         row("Address", McpAddress),
         row("Status", McpStatus),

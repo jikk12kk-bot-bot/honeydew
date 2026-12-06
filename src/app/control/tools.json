@@ -1658,7 +1658,7 @@
  {
   "name": "save_preset",
   "title": "Save preset",
-  "description": "Save a preset file into the user's folders, as Save preset does: a module's (module_id) into My Presets, a channel's whole rack (rack: true) into My Racks, or a drum channel's kit (drum_kit: true) into My Drumsets. A name that is taken is refused unless replace is true. It then shows in list_presets and Honeydew's pickers.",
+  "description": "Save a preset file into the user's folders, as Save preset does: a module's (module_id) into My Presets, a channel's whole rack (rack: true) into My Racks, or a drum channel's kit (drum_kit: true) into My Drumsets. A name that is taken is refused; with replace: true Honeydew asks the user to replace it, keep both or cancel (asked: true). It then shows in list_presets and Honeydew's pickers. Needs Allow files on in Honeydew's Settings (MCP).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1698,7 +1698,7 @@
  {
   "name": "list_songs",
   "title": "List songs",
-  "description": "List the songs in Honeydew's song library (SONGS), 100 at a time, filtered by query; with the open song's file and whether it has unsaved changes.",
+  "description": "List the songs in Honeydew's song library (SONGS), 100 at a time, filtered by query; with the open song's file and whether it has unsaved changes. Reading the list needs no permission.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1722,7 +1722,7 @@
  {
   "name": "save_song",
   "title": "Save song",
-  "description": "Save the open song into the songs folder, as a quick save does: under its title (give title to set it first), never over another song. Honeydew shows Saved! when it is written.",
+  "description": "Save the open song into the songs folder, as a quick save does: under its title (give title to set it first), never over another song. Honeydew shows Saved! when it is written. Needs Allow files on in Honeydew's Settings (MCP).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1744,7 +1744,7 @@
  {
   "name": "open_song",
   "title": "Open song",
-  "description": "Open a song from Honeydew's library (a path or name from list_songs) in place of the open one. If the open song has unsaved changes, Honeydew asks the user to save or discard them first; nothing is lost without the user's answer. Racks and sound edits of the old song can no longer be reverted.",
+  "description": "Ask to open a song from Honeydew's library (a path or name from list_songs) in place of the open one. Honeydew always asks the user first (Yes / Cancel), then about unsaved changes; the call returns at once with asked: true, and get_song shows later whether it was opened. Racks and sound edits of the old song can no longer be reverted. Needs Allow files on in Honeydew's Settings (MCP).",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1768,7 +1768,7 @@
  {
   "name": "new_song",
   "title": "New song",
-  "description": "Start a new, empty song in place of the open one. If the open song has unsaved changes, Honeydew asks the user to save or discard them first.",
+  "description": "Ask to start a new, empty song in place of the open one. Honeydew always asks the user first (Yes / Cancel), then about unsaved changes; get_song shows later whether it happened. Needs Allow files on in Honeydew's Settings (MCP).",
   "inputSchema": {
    "type": "object",
    "properties": {},
@@ -1786,7 +1786,7 @@
  {
   "name": "export_song",
   "title": "Export song",
-  "description": "Export the song into the user's folders, as Quick Render does: rendered audio (wav, flac, ogg, mp3; split: true for one file per mixer track), a video with the Displayer (mp4), MIDI (midi; channel_id for one channel alone), a project archive (zip) or an FL Studio project (flp; split: true includes rendered audio). Audio and video render behind Honeydew's busy screen. If the file is there already, Honeydew asks the user.",
+  "description": "Export the song into the user's folders, as Quick Render does: rendered audio (wav, flac, ogg, mp3; split: true for one file per mixer track), a video with the Displayer (mp4), MIDI (midi; channel_id for one channel alone), a project archive (zip) or an FL Studio project (flp; split: true includes rendered audio). Audio and video render behind Honeydew's busy screen. If the file is there already, Honeydew asks the user. Needs Allow files on in Honeydew's Settings (MCP).",
   "inputSchema": {
    "type": "object",
    "properties": {

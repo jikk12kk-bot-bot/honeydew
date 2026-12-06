@@ -53,6 +53,17 @@ seek still work)";
 /// The answer to an edit while SETTINGS' `Allow edits` is off.
 const READ_ONLY: &str = "Edits are turned off in Honeydew (Settings, MCP: Allow edits): you can read the song and \
 drive the transport only";
+/// The answer to a file action while SETTINGS' `Allow files` is off.
+const NO_FILES: &str = "Saving, exporting, opening and new songs are turned off in Honeydew (Settings, MCP: Allow \
+files): ask the user to turn it on, or to do it themselves";
+/// The actions that write files or replace the song: only with SETTINGS' `Allow files` on (and `Allow edits`).
+const FILES: [&str; 5] = [
+    "save_song",
+    "open_song",
+    "new_song",
+    "export_song",
+    "save_preset",
+];
 /// The actions that change nothing: answered in the background and with `Allow edits` off too.
 const READS: [&str; 16] = [
     "song",
@@ -1092,6 +1103,9 @@ impl HoneydewApp {
         }
         if edit && !self.settings.mcp_allow_edits {
             return json!({"error": READ_ONLY});
+        }
+        if FILES.contains(&action) && !self.settings.mcp_allow_files {
+            return json!({"error": NO_FILES});
         }
         let pushed = self.history.pushed();
         let action = action.to_owned();

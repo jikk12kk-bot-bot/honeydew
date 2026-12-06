@@ -85,11 +85,13 @@ From a checkout, `tools/honeydew-mcp/honeydew-mcp.sh app` starts the desktop app
 | `delete_clip` | Deletes a note, drum or automation clip |
 | `edit_channel` | Rename, recolour or move a channel in the list |
 | `get_drum_pads`, `list_samples`, `edit_drum_pads` | A kit's pads and their settings; the samples a pad can play; add, clone, remove, move and set pads (sample, name, cut group, MIDI note, parameters) |
-| `save_preset` | Saves a module's preset, a channel's rack or a drum kit into your folders |
-| `list_songs`, `save_song`, `open_song`, `new_song` | Your song library; quick-save the song (never over another); open one or start a new one (Honeydew asks you first about unsaved changes) |
+| `save_preset` | Saves a module's preset, a channel's rack or a drum kit into your folders; replacing one asks you first |
+| `list_songs`, `save_song`, `open_song`, `new_song` | Your song library; quick-save the song (never over another); open one or start a new one (Honeydew always asks you first, then about unsaved changes) |
 | `export_song` | WAV, FLAC, OGG, MP3, MP4 video, MIDI (a channel alone too), project ZIP or FLP into your folders, as Quick Render (Honeydew asks before overwriting) |
 | `undo`, `redo` | Honeydew's own Undo and Redo |
 | `play`, `stop`, `seek` | The transport; `seek` takes a zero-based `bar` (fractions allowed) |
+
+Saving, exporting, opening and new songs (and saving presets) also need **Allow files** on in Honeydew's Settings, MCP. It is off by default.
 
 Song, channel and clip edits are Honeydew undo steps, as the app's own edits are. Racks, module parameters and mixer
 moves are not on Honeydew's undo (the app's own rack edits never are): `revert_sound_edit` takes MCP's back. Every

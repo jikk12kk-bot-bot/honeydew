@@ -144,6 +144,8 @@ const NEW_SONG: &str = "New Song";
 pub const MESSAGE_TAG: &str = "project_files";
 pub const NEWER_TAG: &str = "project_files_newer";
 pub const DISCARD_TAG: &str = "project_files_discard";
+/// An assistant asks to open a song or start a new one (MCP's `open_song`, `new_song`): the question, `Yes` / `Cancel`.
+pub const ASSISTANT_TAG: &str = "project_files_assistant";
 /// The unsaved-changes question, and its choices.
 pub const UNSAVED: &str = "You have unsaved changes. Please choose an option before proceeding.";
 pub const SAVE: &str = "Save";
@@ -386,6 +388,8 @@ pub struct ProjectFiles {
     pending: Option<(PathBuf, Vec<u8>)>,
     /// What replaces the song once the [`DISCARD_TAG`] message is answered `Discard changes` or `Save`.
     discarding: Option<Replace>,
+    /// What an assistant asked to replace the song with, once the [`ASSISTANT_TAG`] question is answered `Yes`.
+    assistant_replace: Option<Replace>,
     /// The song-changed flag: set by [`Self::song_changed`],
     /// cleared by [`Self::saved`].
     changed: bool,
@@ -418,6 +422,9 @@ pub struct ProjectFiles {
     preset_card: Option<(i32, i32)>,
     /// A module took the name of the preset saved from it ([`Self::take_preset_named`]).
     preset_named: bool,
+    /// The preset waiting for the [`OVERWRITE_TAG`] question is an assistant's ([`Self::save_preset_now`]): no dialog
+    /// stays open behind it, so `Cancel` lets go of it.
+    assistant_preset: bool,
     /// The user files kept this session where `copies` (the web): the presets saved, at their paths below the user
     /// folder (the empty path), what [`Self::user_files`] lists there and the preset pickers' file actions change.
     user_copies: MemoryLibrary,
@@ -549,6 +556,7 @@ impl ProjectFiles {
             message: None,
             pending: None,
             discarding: None,
+            assistant_replace: None,
             changed: false,
             after_save: None,
             songs_folder: None,
@@ -563,6 +571,7 @@ impl ProjectFiles {
             preset_saving: None,
             preset_card: None,
             preset_named: false,
+            assistant_preset: false,
             user_copies: MemoryLibrary::default(),
             export_asked: None,
             exported: None,
@@ -667,6 +676,22 @@ impl ProjectFiles {
             return None;
         }
         self.replace_now(what)
+    }
+
+    /// An assistant's `open_song` or `new_song` (MCP): `what` replaces the song only once the user answers `Yes` to the
+    /// [`ASSISTANT_TAG`] question, `lines`, and then as [`Self::replace`] does (unsaved changes ask first). `Err` while
+    /// another dialog or question is up.
+    pub(crate) fn ask_replace(&mut self, what: Replace, lines: Vec<String>) -> Result<(), String> {
+        if self.waiting_for().is_some()
+            || self.message.is_some()
+            || self.dialog.is_some()
+            || self.preset_dialog.is_some()
+        {
+            return Err("Honeydew is asking the user something already: try again once it is answered".into());
+        }
+        self.message = Some(lines);
+        self.assistant_replace = Some(what);
+        Ok(())
     }
 
     fn replace_now(&mut self, what: Replace) -> Option<Song> {
@@ -1481,6 +1506,7 @@ impl ProjectFiles {
         let lines = self.message.take()?;
         let (tag, confirm, extra) = match self.waiting_for() {
             Some(NEWER_TAG) => (NEWER_TAG, Some(("Yes", CANCEL)), None),
+            Some(ASSISTANT_TAG) => (ASSISTANT_TAG, Some(("Yes", CANCEL)), None),
             Some(IMPORT_TAG) => (IMPORT_TAG, Some(("Yes", "No")), None),
             Some(LOCATE_TAG) => (LOCATE_TAG, Some((LOCATE, "OK")), None),
             Some(export::RENDERED_TAG) => (
@@ -1523,6 +1549,8 @@ impl ProjectFiles {
             Some(NEWER_TAG)
         } else if self.discarding.is_some() {
             Some(DISCARD_TAG)
+        } else if self.assistant_replace.is_some() {
+            Some(ASSISTANT_TAG)
         } else if self.overwrite.is_some() {
             Some(OVERWRITE_TAG)
         } else if self.importing.is_some() {
@@ -1572,6 +1600,11 @@ impl ProjectFiles {
                     Answer::Yes => opened = self.replace_now(what),
                     Answer::Extra => self.save_then(song, what),
                     Answer::No => {}
+                }
+            } else if let Some(what) = self.assistant_replace.take() {
+                // Then as any replacement: unsaved changes ask first.
+                if answer == Answer::Yes {
+                    opened = self.replace(what);
                 }
             } else if let Some(name) = self.overwrite.take() {
                 match self.export_asked.take() {

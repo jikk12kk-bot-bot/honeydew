@@ -56,7 +56,8 @@ tempo), edit_automation edits its points, delete_automation_track removes a trac
 signature, key, scale and loop; edit_channel renames, recolours and reorders channels. undo and redo are Honeydew's \
 own Undo and Redo buttons. Drums: get_drum_pads, list_samples and edit_drum_pads add, clone, remove, move and set \
 pads. Files: save_song, list_songs, open_song, new_song, export_song (audio, video, MIDI, archives) and save_preset \
-(a module, rack or drum kit); Honeydew asks the user before anything unsaved is discarded or a file overwritten. \
+(a module, rack or drum kit), only while the user allows files; opening or starting a song and replacing a preset \
+ask the user first, and so do unsaved changes and a file that is there. \
 Sound design: list_modules shows what a rack can take; add_module, remove_module and move_module build a channel's \
 rack (the signal runs top to bottom: note effects, the instrument, then effects; a drum pad has its own rack too), so \
 you can make your own synth or effect chain; get_module_params then set_module_params dial each module in, by \
@@ -347,6 +348,11 @@ impl HoneydewApp {
     /// SETTINGS' `Recent activity`: what the assistant did lately, newest first.
     pub(super) fn control_activity(&self) -> Vec<String> {
         self.control_state.activity.iter().rev().cloned().collect()
+    }
+
+    /// The song was replaced (opened, new, a version restored): no sound edit of the old one can be taken back.
+    pub(super) fn control_song_replaced(&mut self) {
+        self.control_state.sound.clear();
     }
 }
 

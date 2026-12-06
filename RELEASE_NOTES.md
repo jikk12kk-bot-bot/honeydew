@@ -20,7 +20,7 @@
 - **Drum kits:** read the pads, list the samples, and add, clone, remove, move and set pads (sample, built-in sound, name, cut group, MIDI note, Level, Pan, envelope and the rest).
 - **Clips:** split a clip at a beat, set where its content starts (offset), and move, duplicate, resize or delete automation clips too.
 - **Channels:** rename, recolour and reorder them.
-- **Files:** save the song (a quick save, never over another song), set its title, list your songs, open one or start a new one, export WAV, FLAC, OGG, MP3, MP4, MIDI (one channel too), project ZIP or FLP, and save module presets, racks and drum kits. Honeydew asks you before unsaved changes are discarded or a file is overwritten. App settings stay yours: an assistant cannot change them.
+- **Files:** save the song (a quick save, never over another song), set its title, list your songs, open one or start a new one, export WAV, FLAC, OGG, MP3, MP4, MIDI (one channel too), project ZIP or FLP, and save module presets, racks and drum kits. Honeydew always asks you before an assistant opens a song or starts a new one, before unsaved changes are discarded, and before a file or preset is overwritten. App settings stay yours: an assistant cannot change them.
 - **Bigger requests:** up to 64 tracks and 65536 notes in one arrangement (16384 a clip), 512 parameter changes, 8192 automation points and 64 send changes at once.
 - 45 tools in all, with read-only and destructive hints, and structured results the assistant reads directly.
 
@@ -28,6 +28,7 @@
 - Every assistant edit shows a notice ("Assistant: added Reverb to Bass"), and **Settings, MCP, Recent activity** lists the last 30.
 - Undo and Redo name the assistant's steps ("Undone: Assistant: wrote 2 clips").
 - **Allow edits** (Settings, MCP): turn it off to let an assistant only read the song and drive the transport.
+- **Allow files** (Settings, MCP), **off by default**: turn it on to let an assistant save, export, open or start songs and save presets.
 - While Honeydew is in the background, an assistant can only read and play, stop or seek.
 - **Status** shows how many clients are connected and when the last request came.
 
