@@ -679,12 +679,17 @@ pub fn dropdown_list(
     categories: &[(String, Vec<Entry>)],
     open: Option<usize>,
 ) -> Vec<PopupItem<DropdownRow>> {
-    let actions = actions.iter().map(|&e| PopupItem::new(DropdownRow::Entry(e), 0, 0, e.name()));
-    let categories = categories.iter().enumerate().map(|(i, (name, _))| PopupItem {
-        keep_open: true,
-        current: open == Some(i),
-        ..PopupItem::new(DropdownRow::Category(i), 0, 0, format!("{name} \u{203a}"))
-    });
+    let actions = actions
+        .iter()
+        .map(|&e| PopupItem::new(DropdownRow::Entry(e), 0, 0, e.name()));
+    let categories = categories
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| PopupItem {
+            keep_open: true,
+            current: open == Some(i),
+            ..PopupItem::new(DropdownRow::Category(i), 0, 0, format!("{name} \u{203a}"))
+        });
     let mut items: Vec<_> = actions.chain(categories).collect();
     for (row, item) in items.iter_mut().enumerate() {
         item.row = row;

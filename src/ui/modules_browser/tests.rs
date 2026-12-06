@@ -1703,7 +1703,10 @@ fn the_dropdown_lists_the_actions_then_the_categories_the_channel_takes() {
         recent: vec!["module:32".into(), "synth:39".into(), "module:51".into()],
     };
     let (actions, categories) = dropdown(Takes::Instruments, &marks);
-    assert_eq!(actions, [Entry::Paste, Entry::RackPreset, Entry::Instrument]);
+    assert_eq!(
+        actions,
+        [Entry::Paste, Entry::RackPreset, Entry::Instrument]
+    );
     let names: Vec<&str> = categories.iter().map(|c| &*c.0).collect();
     assert_eq!(
         names[..9],
@@ -1726,7 +1729,11 @@ fn the_dropdown_lists_the_actions_then_the_categories_the_channel_takes() {
     let (actions, categories) = dropdown(Takes::Effects, &marks);
     assert_eq!(actions, [Entry::Paste, Entry::RackPreset]);
     let names: Vec<&str> = categories.iter().map(|c| &*c.0).collect();
-    assert!(!names.iter().any(|n| *n == "Synth" || *n == "Note effect" || *n == "Recent"));
+    assert!(
+        !names
+            .iter()
+            .any(|n| *n == "Synth" || *n == "Note effect" || *n == "Recent")
+    );
     assert_eq!(names[..2], ["Pinned", "Echo"]);
 }
 
@@ -1734,7 +1741,11 @@ fn the_dropdown_lists_the_actions_then_the_categories_the_channel_takes() {
 fn the_dropdown_list_is_one_column_whose_categories_keep_it_open_and_their_entries_wrap_at_8() {
     let (actions, categories) = dropdown(Takes::Instruments, &Marks::default());
     let list = dropdown_list(&actions, &categories, Some(1));
-    assert!(list.iter().enumerate().all(|(i, item)| item.col == 0 && item.row == i));
+    assert!(
+        list.iter()
+            .enumerate()
+            .all(|(i, item)| item.col == 0 && item.row == i)
+    );
     assert_eq!(list[0].label, "Paste");
     assert_eq!(list[3].label, "Synth \u{203a}");
     assert!(!list[0].keep_open && list[3].keep_open);
@@ -1745,7 +1756,10 @@ fn the_dropdown_list_is_one_column_whose_categories_keep_it_open_and_their_entri
         .collect();
     assert_eq!(current, [4]);
     let misc = categories.iter().find(|c| c.0 == "Misc").unwrap();
-    let cells: Vec<(usize, usize)> = dropdown_entries(&misc.1).iter().map(|i| (i.col, i.row)).collect();
+    let cells: Vec<(usize, usize)> = dropdown_entries(&misc.1)
+        .iter()
+        .map(|i| (i.col, i.row))
+        .collect();
     assert_eq!(cells[7], (0, 7));
     assert_eq!(cells[8], (1, 0));
 }
@@ -1754,6 +1768,9 @@ fn the_dropdown_list_is_one_column_whose_categories_keep_it_open_and_their_entri
 fn a_dropdown_pick_goes_first_in_recent_and_does_what_the_browsers_does() {
     let mut marks = Marks::default();
     assert_eq!(dropdown_pick(&mut marks, M(32)), BrowserAction::Pick(32));
-    assert_eq!(dropdown_pick(&mut marks, Entry::Paste), BrowserAction::Paste);
+    assert_eq!(
+        dropdown_pick(&mut marks, Entry::Paste),
+        BrowserAction::Paste
+    );
     assert_eq!(marks.recent, ["module:32"]);
 }

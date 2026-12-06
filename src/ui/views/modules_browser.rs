@@ -147,7 +147,8 @@ fn show_dropdown(
         recent: app.settings.recent_modules.clone(),
     };
     let (actions, categories) = dropdown(takes(ch), &marks);
-    let open = (state.dropdown_open.as_ref()).and_then(|o| categories.iter().position(|c| c.0 == *o));
+    let open =
+        (state.dropdown_open.as_ref()).and_then(|o| categories.iter().position(|c| c.0 == *o));
     let items = dropdown_list(&actions, &categories, open);
     let bounds = ctx.content_rect();
     let center = state.dropdown_at.unwrap_or_else(|| bounds.center());
@@ -156,7 +157,11 @@ fn show_dropdown(
     // The list moves aside, if it must, so that the category's dropdown fits beside it.
     let list = popup::popup_rect(&ctx, &items, center, bounds, m);
     let (shift, entries_min) = match &entries {
-        Some(e) => key_layout(list, popup::popup_rect(&ctx, e, center, bounds, m).size(), bounds),
+        Some(e) => key_layout(
+            list,
+            popup::popup_rect(&ctx, e, center, bounds, m).size(),
+            bounds,
+        ),
         None => (0.0, list.right_top()),
     };
     let (center, list) = (center + vec2(shift, 0.0), list.translate(vec2(shift, 0.0)));
