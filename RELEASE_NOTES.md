@@ -15,7 +15,14 @@
 - **Sidechain:** key a Modulator, Ducker or vocoder from another channel or one drum pad.
 - **Edit in place:** change, move, remove, add or transpose notes of a clip; move, duplicate, resize, loop or mute a clip. Clips can be up to 256 bars, and `set_song` sets the time signature.
 - An instrument added goes before the effects, not after them.
-- 32 tools in all, with read-only and destructive hints, and structured results the assistant reads directly.
+- **Automation, all of it:** edit an automation clip's points in place, delete a whole automation track, automate a drum pad's own parameters and the tempo (on the master).
+- **Per-note detail:** notes carry pan and slide, drum hits their own pitch and repeat.
+- **Drum kits:** read the pads, list the samples, and add, clone, remove, move and set pads (sample, built-in sound, name, cut group, MIDI note, Level, Pan, envelope and the rest).
+- **Clips:** split a clip at a beat, set where its content starts (offset), and move, duplicate, resize or delete automation clips too.
+- **Channels:** rename, recolour and reorder them.
+- **Files:** save the song (a quick save, never over another song), set its title, list your songs, open one or start a new one, export WAV, FLAC, OGG, MP3, MP4, MIDI (one channel too), project ZIP or FLP, and save module presets, racks and drum kits. Honeydew asks you before unsaved changes are discarded or a file is overwritten. App settings stay yours: an assistant cannot change them.
+- **Bigger requests:** up to 64 tracks and 65536 notes in one arrangement (16384 a clip), 512 parameter changes, 8192 automation points and 64 send changes at once.
+- 45 tools in all, with read-only and destructive hints, and structured results the assistant reads directly.
 
 ## You stay in control
 - Every assistant edit shows a notice ("Assistant: added Reverb to Bass"), and **Settings, MCP, Recent activity** lists the last 30.

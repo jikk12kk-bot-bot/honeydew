@@ -59,28 +59,35 @@ From a checkout, `tools/honeydew-mcp/honeydew-mcp.sh app` starts the desktop app
 
 | Tool | What it does |
 |---|---|
-| `get_song` | Title, tempo, time signature, key, scale, loop, transport; each channel's ID, kind, instruments, drum pads and clips |
+| `get_song` | Title, file and unsaved changes, tempo, time signature, key, scale, loop, transport; the master and each channel's ID, kind, colour, instruments, drum pads, clips and automation tracks |
 | `get_transport` | Playing, position (bar and tick), tempo, loop |
-| `set_song` | Tempo, time signature (`beats_per_bar`, `steps_per_beat`), key (`C`, `F#`, `Bb` …), scale (`minor`, `dorian`, `harmonic minor`, `off` …), loop bars or `clear_loop` |
+| `set_song` | Title, tempo, time signature (`beats_per_bar`, `steps_per_beat`), key (`C`, `F#`, `Bb` …), scale (`minor`, `dorian`, `harmonic minor`, `off` …), loop bars or `clear_loop` |
 | `list_instruments` | Built-in synths, Lemon Studio instruments, installed plugin instruments |
 | `list_modules` | Every module a rack can add (`module` key, name, kind, category); with `channel_id`, whether it fits there |
 | `get_rack` | A channel's modules in signal order: `module_id`, name, kind, position, on/off, pad |
 | `get_module_params` | A module's parameters: index, name, kind, value 0–1, default, display text, menu options; Post Gain, Mix and Wet Pan as −1, −2, −3 |
 | `add_module` | Adds a module (by key, type ID or name): an effect at the end, an instrument before the first effect, or at a position, before/after/in place of a module; with `pad`, into a drum pad's own rack; optional first settings |
 | `remove_module`, `move_module` | Remove a module, or move it to a position in its chain |
-| `set_module_params` | 1–64 changes by `index` or `name`, each a `value` 0–1, an `option` (menu item) or `on` |
+| `set_module_params` | 1–512 changes by `index` or `name`, each a `value` 0–1, an `option` (menu item) or `on` |
 | `revert_sound_edit` | Takes back the last sound edit made through MCP (rack, parameters, preset, sidechain, mixer), up to 64, module by module; refuses when you changed the same thing since, unless `force` |
 | `list_presets`, `load_preset` | A module's presets, samples, programs and SoundFonts, or a drum channel's kits (100 at a time, `query` filters); load one |
 | `set_sidechain` | What keys a Modulator, Ducker or vocoder: another channel, one drum pad, or its own input |
 | `get_mixer`, `set_mixer` | Level (0.8531 is 0 dB), pan (0.5 centred), mute, solo, sends; channel 0 is the master |
 | `set_routing` | Add, change or remove a channel's sends: to an effect channel (a new one too) or the master |
 | `create_channel`, `rename_channel`, `delete_channel` | A built-in synth, `Drums` or `Effect` channel; its name; delete it |
-| `get_clip` | A clip's notes (beat, length, key or pad, velocity) |
-| `apply_arrangement` | Adds or replaces 1–16 note and drum clips of up to 256 bars (and the tempo) as one undo step |
-| `edit_notes` | One clip's notes: clear, remove, change (move, key, length, velocity), add, transpose |
-| `edit_clip` | Move a clip, duplicate it, resize it, change its loop, mute it |
-| `add_automation` | Points on a channel, send or module parameter's automation track (made if missing) |
-| `delete_clip` | Deletes a clip |
+| `get_clip` | A clip's notes (beat, length, key or pad, velocity, pan, slide; a drum hit's pitch and repeat) or automation points |
+| `apply_arrangement` | Adds or replaces note and drum clips of up to 256 bars on up to 64 tracks (16384 notes a track, 65536 in all; and the tempo) as one undo step |
+| `edit_notes` | One clip's notes: clear, remove, change (move, key, length, velocity, pan, slide, a drum hit's pitch and repeat), add, transpose; up to 16384 edits |
+| `edit_clip` | Move a note, drum or automation clip, duplicate it, resize it, change its loop or offset, mute it |
+| `split_clip` | Slices a clip in two at a beat |
+| `add_automation` | Points on a channel, send, module or drum-pad parameter's automation track, or the tempo (master); made if missing |
+| `edit_automation`, `delete_automation_track` | Set, remove or clear an automation clip's points; delete a whole automation track |
+| `delete_clip` | Deletes a note, drum or automation clip |
+| `edit_channel` | Rename, recolour or move a channel in the list |
+| `get_drum_pads`, `list_samples`, `edit_drum_pads` | A kit's pads and their settings; the samples a pad can play; add, clone, remove, move and set pads (sample, name, cut group, MIDI note, parameters) |
+| `save_preset` | Saves a module's preset, a channel's rack or a drum kit into your folders |
+| `list_songs`, `save_song`, `open_song`, `new_song` | Your song library; quick-save the song (never over another); open one or start a new one (Honeydew asks you first about unsaved changes) |
+| `export_song` | WAV, FLAC, OGG, MP3, MP4 video, MIDI (a channel alone too), project ZIP or FLP into your folders, as Quick Render (Honeydew asks before overwriting) |
 | `undo`, `redo` | Honeydew's own Undo and Redo |
 | `play`, `stop`, `seek` | The transport; `seek` takes a zero-based `bar` (fractions allowed) |
 
