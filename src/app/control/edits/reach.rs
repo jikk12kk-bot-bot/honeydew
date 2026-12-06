@@ -681,23 +681,32 @@ impl HoneydewApp {
             ch.hue = hue as f32;
             what.push("recoloured");
         }
+        let mut moved = false;
         if let Some(position) = request.position {
-            let song = &mut self.song;
+            let song = &self.song;
             let mut order: Vec<usize> = (1..song.channels.len()).filter(|&c| c != index).collect();
             order.insert(position, index);
             let master = (song.master_below)
                 .and_then(|id| order.iter().position(|&c| song.channels[c].id == id))
                 .map_or(0, |p| p + 1);
             order.insert(master, 0);
-            if song.set_playlist(&order) {
-                song.gather_folders();
+            let before: Vec<i32> = song.channels.iter().map(|c| c.id).collect();
+            // As a track header's drop: one undo step, a rename or new colour in it too.
+            match self.song.file.folders.is_empty() {
+                true => self.set_playlist(&order, tick),
+                false => self.drop_tracks(&order, None, tick),
+            }
+            moved = self.song.channels.iter().map(|c| c.id).ne(before);
+            if moved {
                 what.push("moved");
             }
         }
         if what.is_empty() {
-            return Err("nothing changed".into());
+            return Err("nothing changed: the channel is there already".into());
         }
-        self.song_edited(SongEdit::Final, tick);
+        if !moved {
+            self.song_edited(SongEdit::Final, tick);
+        }
         let at = channel_index(&self.song, request.channel_id)?;
         let ch = &self.song.channels[at];
         Ok(json!({
@@ -884,5 +893,177 @@ impl HoneydewApp {
             "note": note,
             "done": format!("exported {name}.{}", format.ext()),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::song::{ChannelKind, SynthKind};
+
+    fn call(app: &mut HoneydewApp, action: &str, args: Value) -> Value {
+        app.control_call(json!({"action": action, "args": args}), 0)
+    }
+
+    fn ok(answer: Value) -> Value {
+        assert!(answer.get("error").is_none(), "{answer}");
+        answer["result"].clone()
+    }
+
+    fn refused(answer: Value) {
+        assert!(answer.get("error").is_some(), "{answer}");
+    }
+
+    #[test]
+    fn automation_points_are_edited_and_the_track_deleted() {
+        let mut app = HoneydewApp::default();
+        let index = (app.song)
+            .insert_channel(1, ChannelKind::Synth(SynthKind::MiniSynth))
+            .unwrap();
+        let channel_id = app.song.channels[index].id;
+        let drawn = ok(call(
+            &mut app,
+            "add_automation",
+            json!({"channel_id": channel_id, "parameter": "Pan", "start_bar": 0, "bars": 2,
+                "points": [{"beat": 0.0, "value": 0.0}, {"beat": 4.0, "value": 1.0}]}),
+        ));
+        let lane = drawn["lane"].as_u64().unwrap() as usize;
+        let clip_id = app.song.channels[index].lanes[lane].clips[0].id;
+        let which = json!({"channel_id": channel_id, "clip_id": clip_id, "lane": lane});
+        let mut edit = which.clone();
+        edit["set"] = json!([{"beat": 2.0, "value": 0.5}]);
+        edit["remove"] = json!([4.0]);
+        assert_eq!(ok(call(&mut app, "edit_automation", edit))["point_count"], 2);
+        let clip = &app.song.channels[index].lanes[lane].clips[0];
+        let ticks: Vec<u32> = points::points(clip, PointKey::Automation)
+            .iter()
+            .map(|p| p.tick)
+            .collect();
+        assert_eq!(ticks, [0, 2 * PPQ]);
+        // A point that is not there, and a clip left without any: refused.
+        let mut missing = which.clone();
+        missing["remove"] = json!([3.0]);
+        refused(call(&mut app, "edit_automation", missing));
+        let mut empty = which;
+        empty["clear"] = json!(true);
+        refused(call(&mut app, "edit_automation", empty));
+        refused(call(
+            &mut app,
+            "delete_automation_track",
+            json!({"channel_id": channel_id, "lane": 0}),
+        ));
+        let lanes = app.song.channels[index].lanes.len();
+        ok(call(
+            &mut app,
+            "delete_automation_track",
+            json!({"channel_id": channel_id, "lane": lane}),
+        ));
+        assert_eq!(app.song.channels[index].lanes.len(), lanes - 1);
+    }
+
+    #[test]
+    fn drum_pads_are_added_cloned_moved_set_and_removed() {
+        let mut app = HoneydewApp::default();
+        let index = app.song.insert_channel(1, ChannelKind::Drums).unwrap();
+        let channel_id = app.song.channels[index].id;
+        let read = ok(call(&mut app, "get_drum_pads", json!({"channel_id": channel_id})));
+        let pads = read["pads"].as_array().unwrap().len();
+        assert!(pads > 2, "{read}");
+        assert_eq!(read["pads"][0]["name"], "Kick");
+        let changes = json!([
+            {"action": "add", "built_in": "Clap", "name": "Boom"},
+            {"action": "clone", "pad": 0},
+            {"action": "move", "pad": 0, "to": 2},
+            {"action": "set", "pad": 2, "cut_group": 2,
+                "params": [{"name": "Level", "value": 0.5}]},
+        ]);
+        let done = ok(call(
+            &mut app,
+            "edit_drum_pads",
+            json!({"channel_id": channel_id, "changes": changes}),
+        ));
+        assert_eq!(done["pads"].as_array().unwrap().len(), pads + 2);
+        let kit = app.song.channels[index].drum_kit.as_ref().unwrap();
+        assert_eq!(kit.slots[pads + 1].display_name(), "Boom");
+        assert_eq!(kit.slots[pads + 1].folder, "Built-in/Clap");
+        assert_eq!(kit.slots[2].pad_name(), "Kick");
+        assert_eq!(kit.slots[2].cut_group, 2);
+        assert_eq!(kit.slots[2].params[0], 0.5);
+        // A bad change refuses them all.
+        let bad = json!([{"action": "remove", "pad": 0}, {"action": "move", "pad": 0, "to": 99}]);
+        refused(call(
+            &mut app,
+            "edit_drum_pads",
+            json!({"channel_id": channel_id, "changes": bad}),
+        ));
+        let kit = app.song.channels[index].drum_kit.as_ref().unwrap();
+        assert_eq!(kit.slots.len(), pads + 2);
+        let remove = json!([{"action": "remove", "pad": 0}]);
+        ok(call(
+            &mut app,
+            "edit_drum_pads",
+            json!({"channel_id": channel_id, "changes": remove}),
+        ));
+        let kit = app.song.channels[index].drum_kit.as_ref().unwrap();
+        assert_eq!(kit.slots.len(), pads + 1);
+    }
+
+    #[test]
+    fn clips_split_and_channels_are_renamed_recoloured_and_moved() {
+        let mut app = HoneydewApp::default();
+        let made = ok(app.control_call(
+            json!({"action": "arrange", "arrangement": {"tracks": [
+                {"target": {"kind": "new", "instrument": "MiniSynth", "name": "Lead"},
+                 "start_bar": 0, "bars": 2, "notes": [
+                    {"beat": 0.0, "length_beats": 1.0, "key": 60, "velocity": 200},
+                    {"beat": 6.0, "length_beats": 1.0, "key": 62, "velocity": 200}]},
+                {"target": {"kind": "new", "instrument": "MiniSynth", "name": "Bass"},
+                 "start_bar": 0, "bars": 1, "notes": [
+                    {"beat": 0.0, "length_beats": 1.0, "key": 36, "velocity": 200}]}]}}),
+            0,
+        ));
+        let lead = made["created"][0]["channel_id"].clone();
+        let clip_id = made["created"][0]["clip_id"].clone();
+        let split = ok(call(
+            &mut app,
+            "split_clip",
+            json!({"channel_id": lead, "clip_id": clip_id, "at_beat": 4.0}),
+        ));
+        assert!(split["new_clip_id"].as_u64().is_some(), "{split}");
+        refused(call(
+            &mut app,
+            "split_clip",
+            json!({"channel_id": lead, "clip_id": clip_id, "at_beat": 40.0}),
+        ));
+        let bass = made["created"][1]["channel_id"].as_i64().unwrap() as i32;
+        let edited = ok(call(
+            &mut app,
+            "edit_channel",
+            json!({"channel_id": bass, "name": "Sub", "color_hue": 0.25, "position": 0}),
+        ));
+        assert_eq!(edited["position"], 0);
+        assert_eq!(app.song.channels[1].id, bass);
+        assert_eq!(app.song.channels[1].name, "Sub");
+        assert_eq!(app.song.channels[1].hue, 0.25);
+        refused(call(
+            &mut app,
+            "edit_channel",
+            json!({"channel_id": 0, "name": "Main"}),
+        ));
+        refused(call(
+            &mut app,
+            "edit_channel",
+            json!({"channel_id": bass, "position": 9}),
+        ));
+    }
+
+    #[test]
+    fn export_formats_and_file_names_are_checked() {
+        assert_eq!(export_format("WAV"), Ok(ExportFormat::Wav));
+        assert_eq!(export_format("mid"), Ok(ExportFormat::Midi));
+        assert!(export_format("exe").is_err());
+        assert_eq!(plain_name("Song.WAV", "wav").as_deref(), Ok("Song"));
+        assert!(plain_name("a/b", "wav").is_err());
+        assert!(plain_name("  ", "wav").is_err());
     }
 }
