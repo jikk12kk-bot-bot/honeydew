@@ -256,7 +256,10 @@ impl HoneydewApp {
         let index = channel_index(&song, request.channel_id)?;
         let mut made = Vec::new();
         for change in request.changes {
-            if change.level.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
+            if change
+                .level
+                .is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v))
+            {
                 return Err("a send level must be from 0 to 1 (0.8531 is 0 dB)".into());
             }
             let target = match (change.target_channel_id, change.new_effect_channel) {
@@ -272,16 +275,20 @@ impl HoneydewApp {
                 }
                 _ => {
                     return Err(
-                        "give each change a target_channel_id, or a new_effect_channel to add".into(),
+                        "give each change a target_channel_id, or a new_effect_channel to add"
+                            .into(),
                     );
                 }
             };
             let ch = &song.channels[index];
-            let at = ch.file.sends.iter().position(|s| s.target_channel_id == target);
+            let at = ch
+                .file
+                .sends
+                .iter()
+                .position(|s| s.target_channel_id == target);
             if change.remove {
-                let at = at.ok_or_else(|| {
-                    format!("channel {} has no send to channel {target}", ch.id)
-                })?;
+                let at =
+                    at.ok_or_else(|| format!("channel {} has no send to channel {target}", ch.id))?;
                 song.channels[index].file.sends.remove(at);
                 continue;
             }
@@ -348,7 +355,12 @@ impl HoneydewApp {
     pub(super) fn control_list_presets(&mut self, args: &Value) -> Answer {
         let request: PresetArgs = parse(args)?;
         let (_, type_id) = self.preset_owner(&request)?;
-        let query = request.query.as_deref().unwrap_or_default().trim().to_lowercase();
+        let query = request
+            .query
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
         let all: Vec<PathBuf> = preset_files(&mut self.files, type_id, 20_000)
             .into_iter()
             .filter(|p| query.is_empty() || p.to_string_lossy().to_lowercase().contains(&query))
@@ -383,12 +395,21 @@ impl HoneydewApp {
             return Err("give the preset, as list_presets lists it".into());
         }
         let all = preset_files(&mut self.files, type_id, 20_000);
-        let stem = |p: &PathBuf| p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+        let stem = |p: &PathBuf| {
+            p.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+        };
         let path = (all.iter().find(|p| p.to_string_lossy() == wanted))
             .or_else(|| all.iter().find(|p| stem(p) == wanted.to_lowercase()))
             .cloned()
             .ok_or_else(|| format!("no preset {wanted:?} here: see list_presets"))?;
-        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let channel_name = self.song.channels[index].name.clone();
         let Some(module_id) = request.module_id else {
             let kit = [crate::project_files::DRUMSET_EXT];
@@ -447,9 +468,9 @@ impl HoneydewApp {
             (0, None, Some(p)) => {
                 let names = crate::params::CHANNEL_PARAMS;
                 let found = match p {
-                    Value::String(name) => {
-                        names.iter().position(|s| s.name.eq_ignore_ascii_case(name.trim()))
-                    }
+                    Value::String(name) => names
+                        .iter()
+                        .position(|s| s.name.eq_ignore_ascii_case(name.trim())),
                     Value::Number(n) => n.as_u64().map(|n| n as usize).filter(|&n| n < names.len()),
                     _ => None,
                 };
@@ -465,20 +486,26 @@ impl HoneydewApp {
                 })?;
                 let found = match p {
                     Value::String(name) => find_param(module, name),
-                    Value::Number(n) => n.as_i64().and_then(|n| i32::try_from(n).ok()).filter(|&n| {
-                        usize::try_from(n).map_or(common_params(module).contains(&n), |i| {
-                            i < module.params.len() && module.param_spec(i).is_some()
+                    Value::Number(n) => {
+                        n.as_i64().and_then(|n| i32::try_from(n).ok()).filter(|&n| {
+                            usize::try_from(n).map_or(common_params(module).contains(&n), |i| {
+                                i < module.params.len() && module.param_spec(i).is_some()
+                            })
                         })
-                    }),
+                    }
                     _ => None,
                 };
                 found.ok_or_else(|| {
-                    format!("{} has no parameter {p}: see get_module_params", module.title())
+                    format!(
+                        "{} has no parameter {p}: see get_module_params",
+                        module.title()
+                    )
                 })?
             }
             _ => {
                 return Err(
-                    "give parameter (a name or index), or send_to_channel_id for a send level".into(),
+                    "give parameter (a name or index), or send_to_channel_id for a send level"
+                        .into(),
                 );
             }
         };
@@ -512,7 +539,10 @@ impl HoneydewApp {
             });
         }
         events.sort_by_key(Event::pos);
-        let label = self.song.automation_label(index, target).unwrap_or_default();
+        let label = self
+            .song
+            .automation_label(index, target)
+            .unwrap_or_default();
         let ch = &mut self.song.channels[index];
         let existing = (ch.lanes.iter())
             .position(|l| l.kind == LaneKind::Automation && l.target == Some(target));
@@ -564,7 +594,10 @@ impl HoneydewApp {
         let index = channel_index(&self.song, request.channel_id)?;
         let ch = &self.song.channels[index];
         let module = (ch.rack.get(request.module_id)).ok_or_else(|| {
-            format!("module {} is not on channel {}: see get_rack", request.module_id, ch.id)
+            format!(
+                "module {} is not on channel {}: see get_rack",
+                request.module_id, ch.id
+            )
         })?;
         if !module.takes_key() {
             return Err(format!("{} takes no sidechain", module.title()));
@@ -654,8 +687,18 @@ impl HoneydewApp {
         for change in &request.change {
             let at = find(&events, change.beat, change.key)?;
             let (pos, len_beats, velocity) = match events[at] {
-                Event::Note { pos, len_beats, velocity, .. }
-                | Event::Drum { pos, len_beats, velocity, .. } => (pos, len_beats, velocity),
+                Event::Note {
+                    pos,
+                    len_beats,
+                    velocity,
+                    ..
+                }
+                | Event::Drum {
+                    pos,
+                    len_beats,
+                    velocity,
+                    ..
+                } => (pos, len_beats, velocity),
                 _ => unreachable!("a note"),
             };
             let note = Note {
@@ -765,14 +808,20 @@ impl HoneydewApp {
         }
         let len = edited.visible_ticks();
         if let Some(other) = overlaps(clips, Some(edited.id), f64::from(edited.start_tick), len) {
-            return Err(format!("it would overlap clip {other}: pick another bar or length"));
+            return Err(format!(
+                "it would overlap clip {other}: pick another bar or length"
+            ));
         }
         if what.is_empty() {
-            return Err("give move_to_bar, duplicate_to_bar, length_bars, loop_bars or muted".into());
+            return Err(
+                "give move_to_bar, duplicate_to_bar, length_bars, loop_bars or muted".into(),
+            );
         }
         let name = ch.name.clone();
         let track = &mut self.song.channels[index].lanes[lane];
-        let at = (track.clips.iter()).position(|c| c.id == request.clip_id).expect("found");
+        let at = (track.clips.iter())
+            .position(|c| c.id == request.clip_id)
+            .expect("found");
         track.clips[at] = edited;
         let mut made = None;
         if let Some(copy) = copy {

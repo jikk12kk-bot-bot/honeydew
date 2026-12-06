@@ -1179,7 +1179,8 @@ impl SettingsTab {
                     copy_text(ui.ctx(), s.mcp_token.clone());
                 }
                 let token_rect = r.with_max_x(copy.left() - m.u(MARGIN));
-                let mut typed = (self.mcp_token_edit.clone()).unwrap_or_else(|| s.mcp_token.clone());
+                let mut typed =
+                    (self.mcp_token_edit.clone()).unwrap_or_else(|| s.mcp_token.clone());
                 let field = ui.put(
                     token_rect,
                     TextEdit::singleline(&mut typed)

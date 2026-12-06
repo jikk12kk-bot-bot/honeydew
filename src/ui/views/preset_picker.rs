@@ -1859,10 +1859,17 @@ pub(crate) fn put_drumset(song: &mut crate::song::Song, channel: usize, file: Dr
 /// The preset files an assistant may load (MCP's `list_presets`): module type `type_id`'s (`None`: drum kits), from the
 /// folders its picker lists at its root, ours, the content folder's and the user's, depth first, at most `max`. Hidden
 /// files and `Recently Deleted` are left out.
-pub(crate) fn preset_files(files: &mut ProjectFiles, type_id: Option<u16>, max: usize) -> Vec<PathBuf> {
+pub(crate) fn preset_files(
+    files: &mut ProjectFiles,
+    type_id: Option<u16>,
+    max: usize,
+) -> Vec<PathBuf> {
     use crate::ui::main_menu::SongLibrary;
     let (target, exts) = match type_id {
-        Some(t) => (PresetTarget::Module(0), exts(PresetTarget::Module(0), Some(t))),
+        Some(t) => (
+            PresetTarget::Module(0),
+            exts(PresetTarget::Module(0), Some(t)),
+        ),
         None => (PresetTarget::Drumset, exts(PresetTarget::Drumset, None)),
     };
     let user = files.user_dir().map(Path::to_owned);
@@ -1943,8 +1950,8 @@ pub(crate) fn load_preset_file(
         return Ok(true);
     }
     let module = (song.channels[channel].rack.get_mut(id)).expect("checked");
-    let plugin_preset = (path.extension())
-        .is_some_and(|e| e.eq_ignore_ascii_case(crate::plugins::presets::EXT));
+    let plugin_preset =
+        (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case(crate::plugins::presets::EXT));
     if module.file.plugin.is_some() || plugin_preset {
         load_plugin_preset(module, channel_id, Some((path, &bytes)))?;
         files.name_module(module, path);

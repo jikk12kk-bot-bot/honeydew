@@ -112,7 +112,10 @@ fn activity() -> Option<String> {
     }
     let now = now_ms();
     let clients = CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let n = clients.iter().filter(|&&(_, at)| now - at < CLIENT_TIME_MS).count();
+    let n = clients
+        .iter()
+        .filter(|&&(_, at)| now - at < CLIENT_TIME_MS)
+        .count();
     let clients = match n {
         1 => "1 client".to_owned(),
         n => format!("{n} clients"),
@@ -378,7 +381,8 @@ impl Read for Conn {
         if left.is_zero() {
             return Err(ErrorKind::TimedOut.into());
         }
-        self.stream.set_read_timeout(Some(left.min(Duration::from_secs(5))))?;
+        self.stream
+            .set_read_timeout(Some(left.min(Duration::from_secs(5))))?;
         self.stream.read(buf)
     }
 }
@@ -447,7 +451,11 @@ fn serve(
     ctx: &egui::Context,
 ) -> Value {
     let left = (MAX_REQUEST + 1).saturating_sub(bytes.len() as u64);
-    if Read::take(&mut *stream, left).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_REQUEST {
+    if Read::take(&mut *stream, left)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_REQUEST
+    {
         return json!({"error": "request too large or incomplete"});
     }
     let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
@@ -714,13 +722,7 @@ fn mcp_message(message: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Opt
 }
 
 /// `cors`: the request's `Origin`, already allowed ([`origin_allowed`]), which may read the answer.
-fn respond(
-    stream: &mut Conn,
-    code: u16,
-    reason: &str,
-    body: Option<&Value>,
-    cors: Option<&str>,
-) {
+fn respond(stream: &mut Conn, code: u16, reason: &str, body: Option<&Value>, cors: Option<&str>) {
     let body = body.map(|b| b.to_string()).unwrap_or_default();
     let kind = if body.is_empty() {
         ""
