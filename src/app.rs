@@ -429,6 +429,18 @@ impl HoneydewApp {
         }
     }
 
+    /// SETTINGS' MCP `Recent activity`: what the assistant did lately, newest first.
+    fn mcp_activity(&self) -> Vec<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.control_activity()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Vec::new()
+        }
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         setup_context(&cc.egui_ctx);
         let storage = settings::storage();
@@ -873,6 +885,11 @@ impl HoneydewApp {
             crate::plugins::store_states(&mut self.song);
         }
         self.history.sync(&self.song);
+        // A named step (an assistant's edit) says what the step took back or brought back.
+        let label = match step {
+            Step::Undo => self.history.undo_label().map(|l| format!("Undone: {l}")),
+            Step::Redo => self.history.redo_label().map(|l| format!("Redone: {l}")),
+        };
         let restored = match step {
             Step::Undo => self.history.undo(),
             Step::Redo => self.history.redo(),
@@ -880,6 +897,9 @@ impl HoneydewApp {
         let Some(mut song) = restored else {
             return;
         };
+        if let Some(label) = label {
+            self.files.flash(label);
+        }
         // The title, play loop, save stamp and view state are no edits: the current ones stay.
         song.keep_unedited(&self.song);
         // Channels and tracks the step brought back or took away move what is kept for the others.
@@ -2416,7 +2436,7 @@ impl HoneydewApp {
         // As of the last frame's editor state; an editor that moved to another clip moves Preview after the screens.
         let previewing = (self.preview)
             .is_some_and(|k| preview::current(self.nav.view, &self.slots, &self.song) == Some(k));
-        let mcp_status = self.mcp_status();
+        let (mcp_status, mcp_activity) = (self.mcp_status(), self.mcp_activity());
         self.slots.ctrl_menu.recent = self.ctrl_recent();
         self.slots.rack.recent = (self.recent_index()).map(|(c, t)| (self.song.channels[c].id, t));
         // The sample row's clip, found after the view.
@@ -2511,7 +2531,7 @@ impl HoneydewApp {
                 };
                 // Keep the Settings MCP status in sync with the bridge that is actually running. The bridge is
                 // restarted after settings changes in `keep_settings`, so the next frame reflects bind failures too.
-                self.slots.settings_tab.set_mcp_status(mcp_status);
+                (self.slots.settings_tab).set_mcp_status(mcp_status, mcp_activity);
                 let mut app = AppCtx {
                     cx,
                     regions,

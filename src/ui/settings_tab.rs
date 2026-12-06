@@ -170,6 +170,8 @@ enum Kind {
     McpPort,
     McpToken,
     McpStatus,
+    /// MCP's last edit, and `Show`, which lists the recent ones ([`SettingsTab::set_mcp_status`]).
+    McpActivity,
     /// MCP's address (with `Allow over Wi-Fi`, this device's on the network), `Copy`, and `QR` showing it as a code.
     McpAddress,
     /// The warning under `Allow over Wi-Fi` while it is on: MCP is plain HTTP, readable on the network. The row is
@@ -324,6 +326,8 @@ fn hidden(r: &Row) -> bool {
                     | "Authentication token"
                     | "Address"
                     | "Status"
+                    | "Allow edits"
+                    | "Recent activity"
             )
         || !android && android_only
 }
@@ -333,7 +337,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 64] = {
+const ROWS: [Row; 66] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -441,9 +445,11 @@ const ROWS: [Row; 64] = {
         row("Port", McpPort),
         row("Allow over Wi-Fi", Toggle(|s| &mut s.mcp_wifi)),
         row(MCP_WIFI_WARNING, McpWifiWarning),
+        row("Allow edits", Toggle(|s| &mut s.mcp_allow_edits)),
         row("Authentication token", McpToken),
         row("Address", McpAddress),
         row("Status", McpStatus),
+        row("Recent activity", McpActivity),
         row("Advanced:", Header),
         row("Share logs", DisabledButton),
         row("Restore demo songs", RestoreDemos),
@@ -542,6 +548,13 @@ pub struct SettingsTab {
     mcp_status: String,
     /// MCP's `QR` shows the address as a code, until a tap closes it.
     mcp_qr: bool,
+    /// What the assistant did lately, newest first. The caller keeps it current.
+    mcp_activity: Vec<String>,
+    /// `Recent activity`'s `Show` lists it, until a tap closes it.
+    mcp_log: bool,
+    /// The token as typed while its field has the focus: it applies once the field loses it, not per keystroke (each
+    /// change restarts the server).
+    mcp_token_edit: Option<String>,
     /// A new scale was applied: the next frame, at the new `U`, scrolls `Scaling:` back into view.
     reveal_scaling: bool,
     /// The user's themes, which `Theme:` lists after the built-ins. The caller keeps them current.
@@ -561,8 +574,9 @@ pub struct SettingsTab {
 }
 
 impl SettingsTab {
-    pub fn set_mcp_status(&mut self, status: String) {
+    pub fn set_mcp_status(&mut self, status: String, activity: Vec<String>) {
         self.mcp_status = status;
+        self.mcp_activity = activity;
     }
 
     /// Lends the tab the MIDI input ports (`MidiLink::ports`) for the `Input device:` menu. Call it every frame
@@ -1158,19 +1172,27 @@ impl SettingsTab {
                     let token = generated_mcp_token();
                     if !token.is_empty() && crate::settings::save_mcp_token(&token).is_ok() {
                         s.mcp_token = token;
+                        self.mcp_token_edit = None;
                     }
                 }
                 if light_button_as(ui, id.with("copy"), copy, "Copy", !s.mcp_token.is_empty()) {
                     copy_text(ui.ctx(), s.mcp_token.clone());
                 }
                 let token_rect = r.with_max_x(copy.left() - m.u(MARGIN));
-                ui.put(
+                let mut typed = (self.mcp_token_edit.clone()).unwrap_or_else(|| s.mcp_token.clone());
+                let field = ui.put(
                     token_rect,
-                    TextEdit::singleline(&mut s.mcp_token)
+                    TextEdit::singleline(&mut typed)
                         .id(id.with("token"))
                         .password(true)
                         .hint_text("not generated"),
                 );
+                // Applied when the field is left (Enter, a tap elsewhere): one restart, not one per key.
+                if field.has_focus() {
+                    self.mcp_token_edit = Some(typed);
+                } else if let Some(typed) = self.mcp_token_edit.take() {
+                    s.mcp_token = typed;
+                }
             }
             Kind::McpAddress => {
                 let url = crate::app::mcp_url(s.mcp_port, s.mcp_wifi);
@@ -1225,6 +1247,25 @@ impl SettingsTab {
                     pt,
                     text,
                 );
+            }
+            Kind::McpActivity => {
+                let show = Rect::from_min_size(
+                    button_rect.right_center() - vec2(m.u(3.0), m.u(BUTTON_H / 2.0)),
+                    vec2(m.u(3.0), m.u(BUTTON_H)),
+                );
+                let any = !self.mcp_activity.is_empty();
+                if light_button_as(ui, id.with("show"), show, "Show", any) {
+                    self.mcp_log = true;
+                }
+                let room = r.with_max_x(show.left() - m.u(MARGIN));
+                let (name, value) = room.split_left_right_at_x(room.left() + room.width() * 0.3);
+                label(ui, name, FontSize::Pt10);
+                let pt = FontSize::Pt10.points() as u8;
+                let last = self.mcp_activity.first().map_or("None yet", String::as_str);
+                shrink(ui.painter(), m, value, Align2::RIGHT_CENTER, last, pt, text);
+                if self.mcp_log && mcp_log(ui.ctx(), cx, &self.mcp_activity) {
+                    self.mcp_log = false;
+                }
             }
             Kind::McpWifiWarning => {
                 let (pt, accent) = (FontSize::Pt10.points() as u8, colors.accent.to_color32());
@@ -1789,6 +1830,41 @@ fn mcp_qr(ctx: &egui::Context, cx: &UiCtx, code: &str, url: &str) -> bool {
                 font,
                 egui::Color32::BLACK,
             );
+            closed = all.1.clicked();
+        });
+    closed || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+}
+
+/// MCP's recent activity (`lines`, newest first) over the screen on a card, until a tap closes it, which it returns.
+fn mcp_log(ctx: &egui::Context, cx: &UiCtx, lines: &[String]) -> bool {
+    let m = cx.m;
+    let screen = ctx.content_rect();
+    let pitch = m.u(1.0);
+    let shown = lines.len().clamp(1, 20);
+    let width = (screen.width() * 0.9).min(m.u(24.0));
+    let height = pitch * (shown as f32 + 1.0);
+    let card = Rect::from_center_size(screen.center(), vec2(width, height));
+    let mut closed = false;
+    egui::Area::new(Id::new("mcp log"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            let all = ui.allocate_exact_size(screen.size(), Sense::click());
+            let painter = ui.painter();
+            painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(160));
+            painter.rect_filled(card, m.u(0.25), egui::Color32::WHITE);
+            let font = FontSize::Pt10.points() as u8;
+            let inner = card.shrink2(vec2(m.u(0.5), pitch / 2.0));
+            let none = [String::from("Nothing yet")];
+            let lines = if lines.is_empty() { &none[..] } else { lines };
+            for (i, line) in lines.iter().take(shown).enumerate() {
+                let top = inner.top() + i as f32 * pitch;
+                let row = Rect::from_x_y_ranges(inner.x_range(), top..=top + pitch);
+                let ink = egui::Color32::BLACK;
+                shrink(painter, m, row, Align2::LEFT_CENTER, line, font, ink);
+            }
             closed = all.1.clicked();
         });
     closed || ctx.input(|i| i.key_pressed(egui::Key::Escape))

@@ -216,6 +216,9 @@ pub struct Settings {
     /// (localhost). Off by default.
     #[serde(rename = "mcpWifi")]
     pub mcp_wifi: bool,
+    /// MCP's `Allow edits` (our own key): off, an assistant can only read the song and drive the transport.
+    #[serde(rename = "mcpAllowEdits")]
+    pub mcp_allow_edits: bool,
     #[serde(skip)]
     pub mcp_token: String,
     /// The selected output buffer target: an index into [`BUFFER_SIZES`]. Zero keeps the device default.
@@ -527,6 +530,7 @@ impl Default for Settings {
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
             mcp_wifi: false,
+            mcp_allow_edits: true,
             mcp_token: String::new(),
             low_latency: 0,
             background_audio: false,
@@ -1047,6 +1051,7 @@ mod tests {
             mcp_enabled: !d.mcp_enabled,
             mcp_port: 57999,
             mcp_wifi: !d.mcp_wifi,
+            mcp_allow_edits: !d.mcp_allow_edits,
             mcp_token: String::new(),
             low_latency: if d.low_latency == 0 { 1 } else { 0 },
             background_audio: !d.background_audio,

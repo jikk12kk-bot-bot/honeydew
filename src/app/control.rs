@@ -19,8 +19,8 @@
 //! by one thread at a time.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::net::{IpAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -37,21 +37,93 @@ const MAX_REQUEST: u64 = 256 * 1024;
 const MAX_HEAD: usize = 16 * 1024;
 /// Connections served at once; more wait in the listen queue.
 const MAX_CONNECTIONS: usize = 8;
+/// The most a whole request may take to arrive (its head and body): a client that sends a byte now and then cannot
+/// hold a connection longer, nor all of them.
+const REQUEST_TIME: Duration = Duration::from_secs(10);
+/// How long the app has to take a request: past it the client is told it failed, and it never runs.
+const ANSWER_TIME: Duration = Duration::from_secs(3);
+/// How long a request the app took has to finish (a long edit, a whole arrangement).
+const FINISH_TIME: Duration = Duration::from_secs(15);
+/// A client counts in SETTINGS' `Status` this long after its last request.
+const CLIENT_TIME_MS: u64 = 5 * 60 * 1000;
 /// The MCP protocol versions answered as asked, newest first; any other gets the newest.
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS: &str = "Read get_song before edits; channels, modules and clips are named by their IDs. \
-Notes: apply_arrangement adds or replaces clips (one undo step); get_clip reads one, delete_clip removes one; set_song \
-sets tempo, key, scale and loop. undo and redo are Honeydew's own Undo and Redo buttons. Sound design: list_modules \
-shows what a rack can take; add_module, remove_module and move_module build a channel's rack (the signal runs top to \
-bottom: note effects, the instrument, then effects), so you can make your own synth or effect chain; \
-get_module_params then set_module_params dial each module in, by parameter name or index. create_channel makes a \
-synth, Drums or Effect channel; channel 0 is the master, whose rack takes effects. Racks, knobs and mixer moves are not \
-on Honeydew's undo: revert_sound_edit takes back your last one. play, stop and seek drive the transport. You cannot \
-hear the result: do not claim to have auditioned it; ask the user to listen and give feedback.";
+Notes: apply_arrangement adds or replaces clips (one undo step, up to 256 bars); get_clip reads one, edit_notes edits \
+its notes, edit_clip moves, duplicates, resizes or mutes it, delete_clip removes it; add_automation draws automation. \
+set_song sets tempo, time signature, key, scale and loop. undo and redo are Honeydew's own Undo and Redo buttons. \
+Sound design: list_modules shows what a rack can take; add_module, remove_module and move_module build a channel's \
+rack (the signal runs top to bottom: note effects, the instrument, then effects; a drum pad has its own rack too), so \
+you can make your own synth or effect chain; get_module_params then set_module_params dial each module in, by \
+parameter name or index (Mix, Post Gain and Wet Pan too); list_presets and load_preset load presets, samples, \
+SoundFonts and drum kits; set_sidechain keys a Modulator or Ducker from another channel or a drum pad. Mixing: \
+get_mixer, set_mixer, and set_routing for sends to effect channels (a shared reverb) and the master. create_channel \
+makes a synth, Drums or Effect channel; channel 0 is the master, whose rack takes effects. Racks, knobs, presets and \
+mixer moves are not on Honeydew's undo: revert_sound_edit takes back your last one, unless the user changed it since. \
+The user may turn edits off, and while Honeydew is in the background only reads and the transport work. play, stop \
+and seek drive the transport. You cannot hear the result: do not claim to have auditioned it; ask the user to listen \
+and give feedback.";
+
+/// [`Request::state`]: the client waits.
+const WAITING: u8 = 0;
+/// The app took it: it runs, and is answered.
+const TAKEN: u8 = 1;
+/// The client was told it failed: it must not run.
+const GIVEN_UP: u8 = 2;
 
 struct Request {
     value: Value,
     reply: Sender<Value>,
+    /// [`WAITING`], [`TAKEN`] or [`GIVEN_UP`], so that a request answered as failed never runs after all (a client
+    /// retrying it would have it twice).
+    state: Arc<AtomicU8>,
+}
+
+impl Request {
+    /// Takes the request for the app: `false` once its client was told it failed.
+    fn take(&self) -> bool {
+        (self.state)
+            .compare_exchange(WAITING, TAKEN, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+}
+
+/// When the last request came, ms after [`START`] (0: none yet), for SETTINGS' `Status`.
+static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
+/// The clients that sent a request lately: their address and when, ms after [`START`].
+static CLIENTS: Mutex<Vec<(IpAddr, u64)>> = Mutex::new(Vec::new());
+
+/// An authenticated request from `peer` came in.
+fn note_request(peer: Option<IpAddr>) {
+    let now = now_ms().max(1);
+    LAST_REQUEST.store(now, Ordering::Release);
+    let mut clients = CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
+    clients.retain(|&(ip, at)| Some(ip) != peer && now - at < CLIENT_TIME_MS);
+    if let Some(ip) = peer {
+        clients.push((ip, now));
+    }
+}
+
+/// `Status`'s activity: the clients seen lately and the last request, or nothing before the first.
+fn activity() -> Option<String> {
+    let last = LAST_REQUEST.load(Ordering::Acquire);
+    if last == 0 {
+        return None;
+    }
+    let now = now_ms();
+    let clients = CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let n = clients.iter().filter(|&&(_, at)| now - at < CLIENT_TIME_MS).count();
+    let clients = match n {
+        1 => "1 client".to_owned(),
+        n => format!("{n} clients"),
+    };
+    let ago = now.saturating_sub(last) / 1000;
+    let ago = match ago {
+        0..=59 => format!("{ago} s ago"),
+        60..=3599 => format!("{} min ago", ago / 60),
+        _ => format!("{} h ago", ago / 3600),
+    };
+    Some(format!("{clients} · last request {ago}"))
 }
 
 /// The app, for [`background`]: set by every frame while the bridge runs, cleared on exit. Every frame holds the lock
@@ -115,6 +187,8 @@ pub(super) struct State {
     status: String,
     /// The sound edits MCP made, oldest first, for `revert_sound_edit` ([`edits::SoundStep`]).
     sound: Vec<edits::SoundStep>,
+    /// What the assistant did lately, newest last: SETTINGS' `Recent activity` ([`edits::ACTIVITY`] at most).
+    pub(super) activity: std::collections::VecDeque<String>,
 }
 
 pub(super) struct Bridge {
@@ -250,12 +324,21 @@ impl HoneydewApp {
         }
     }
 
-    /// SETTINGS' `Status` ([`Self::start_control`]).
+    /// SETTINGS' `Status` ([`Self::start_control`]), with the clients and the last request while it listens.
     pub(super) fn control_status(&self) -> String {
         if !self.settings.mcp_enabled {
             return "Disabled".into();
         }
-        self.control_state.status.clone()
+        let status = &self.control_state.status;
+        match activity().filter(|_| self.control.is_some()) {
+            Some(activity) => format!("{status} · {activity}"),
+            None => status.clone(),
+        }
+    }
+
+    /// SETTINGS' `Recent activity`: what the assistant did lately, newest first.
+    pub(super) fn control_activity(&self) -> Vec<String> {
+        self.control_state.activity.iter().rev().cloned().collect()
     }
 }
 
@@ -282,9 +365,37 @@ fn same_token(given: &str, token: &str) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
+/// A connection whose request must arrive by `until` ([`REQUEST_TIME`]): each read waits at most what is left.
+struct Conn {
+    stream: TcpStream,
+    until: Instant,
+    peer: Option<IpAddr>,
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left.min(Duration::from_secs(5))))?;
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 /// One connection, on its own thread.
 fn serve_stream(
-    mut stream: TcpStream,
+    stream: TcpStream,
     token: &str,
     tx: &Sender<Request>,
     ctx: &egui::Context,
@@ -292,15 +403,20 @@ fn serve_stream(
 ) {
     // macOS and Windows hand the listener's non-blocking mode to the stream.
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    connection(&mut stream, token, tx, ctx, wifi);
-    let _ = stream.flush();
+    let peer = stream.peer_addr().ok().map(|a| a.ip());
+    let mut conn = Conn {
+        stream,
+        until: Instant::now() + REQUEST_TIME,
+        peer,
+    };
+    connection(&mut conn, token, tx, ctx, wifi);
+    let _ = conn.flush();
 }
 
 /// One connection: an HTTP request (MCP), or a raw JSON one (the Python adapter).
 fn connection(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     token: &str,
     tx: &Sender<Request>,
     ctx: &egui::Context,
@@ -324,14 +440,14 @@ fn connection(
 
 /// The raw JSON request whose first bytes are `bytes`: read to its end, authenticated, and answered.
 fn serve(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     mut bytes: Vec<u8>,
     token: &str,
     tx: &Sender<Request>,
     ctx: &egui::Context,
 ) -> Value {
     let left = (MAX_REQUEST + 1).saturating_sub(bytes.len() as u64);
-    if stream.take(left).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_REQUEST {
+    if Read::take(&mut *stream, left).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_REQUEST {
         return json!({"error": "request too large or incomplete"});
     }
     let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
@@ -347,6 +463,7 @@ fn serve(
         .as_object_mut()
         .expect("token was present")
         .remove("token");
+    note_request(stream.peer);
     // A whole MCP message, which the Python adapter forwards: its JSON-RPC answer, or null for a notification.
     if value.get("action").and_then(Value::as_str) == Some("mcp") {
         let message = value.get("message").cloned().unwrap_or(Value::Null);
@@ -362,15 +479,21 @@ fn serve(
 /// `value` (an action) handed to the app, and its answer.
 fn ask(value: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Value {
     let (reply, receive) = mpsc::channel();
-    if tx.send(Request { value, reply }).is_err() {
+    let state = Arc::new(AtomicU8::new(WAITING));
+    let request = Request {
+        value,
+        reply,
+        state: Arc::clone(&state),
+    };
+    if tx.send(request).is_err() {
         return json!({"error": "Honeydew closed"});
     }
     ctx.request_repaint();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + ANSWER_TIME;
     loop {
         match receive.recv_timeout(Duration::from_millis(100)) {
             Ok(answer) => return answer,
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => return json!({"error": "Honeydew closed"}),
             Err(RecvTimeoutError::Timeout) => {}
         }
         if Instant::now() >= deadline {
@@ -381,7 +504,18 @@ fn ask(value: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Value {
             background();
         }
     }
-    json!({"error": "Honeydew did not respond"})
+    // Not taken in time: it never runs, so the client may retry it.
+    let given_up = state.compare_exchange(WAITING, GIVEN_UP, Ordering::AcqRel, Ordering::Acquire);
+    if given_up.is_ok() {
+        return json!({"error": "Honeydew did not respond in time; nothing was changed, so you may retry"});
+    }
+    // Taken just now: it runs, and its answer comes.
+    match receive.recv_timeout(FINISH_TIME) {
+        Ok(answer) => answer,
+        Err(_) => json!({
+            "error": "Honeydew is still working on it: read the song (get_song) before you retry"
+        }),
+    }
 }
 
 /// The host of an `Origin` or `Host` value's authority (`host`, `host:port`, `[v6]:port`), lower case.
@@ -451,7 +585,7 @@ fn read_chunked(stream: &mut impl Read, mut buf: Vec<u8>) -> Result<Vec<u8>, u16
 
 /// An HTTP request whose first bytes are `bytes`: MCP's Streamable HTTP, JSON answers only.
 fn http(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     mut bytes: Vec<u8>,
     token: &str,
     tx: &Sender<Request>,
@@ -520,6 +654,7 @@ fn http(
         let body = json!({"error": "authentication required"});
         return respond(stream, 401, "Unauthorized", Some(&body), cors);
     }
+    note_request(stream.peer);
     if let Some(version) = header("mcp-protocol-version")
         && !PROTOCOLS.contains(&version.as_str())
     {
@@ -580,7 +715,7 @@ fn mcp_message(message: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Opt
 
 /// `cors`: the request's `Origin`, already allowed ([`origin_allowed`]), which may read the answer.
 fn respond(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     code: u16,
     reason: &str,
     body: Option<&Value>,
@@ -719,10 +854,13 @@ fn tool_names() -> Vec<&'static str> {
 mod tests {
     use super::*;
 
+    /// The tools listed: `get_instrument_params` and `set_instrument_params` are only kept for older adapters.
+    const TOOL_COUNT: usize = 32;
+
     #[test]
     fn every_tool_has_a_schema_annotations_and_an_action() {
         let names = tool_names();
-        assert_eq!(names.len(), 27);
+        assert_eq!(names.len(), TOOL_COUNT);
         for tool in tools().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
