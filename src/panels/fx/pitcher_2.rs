@@ -772,5 +772,4 @@ mod tests {
         assert!(couple(&mut m, &mut state, &[KEY]).is_empty());
         assert_eq!(m.params, before);
     }
-
 }

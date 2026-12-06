@@ -805,8 +805,8 @@ const THREE_OSC: &[P] = &[
     P::cont("Osc 2 Detune", 0.5, DETUNE),                               // 11
     P::cont("Osc 3 Detune", 0.5, DETUNE),                               // 12
     P::cont("Osc 1 Coarse Pitch", 0.5, COARSE),                         // 13
-    P::cont("Osc 2 Coarse Pitch", 0.25, COARSE).with_origin(0.5),        // 14
-    P::cont("Osc 3 Coarse Pitch", 0.0, COARSE).with_origin(0.5),         // 15
+    P::cont("Osc 2 Coarse Pitch", 0.25, COARSE).with_origin(0.5),       // 14
+    P::cont("Osc 3 Coarse Pitch", 0.0, COARSE).with_origin(0.5),        // 15
     P::cont("Osc 1 Fine Pitch", 0.5, SIGNED_PERCENT),                   // 16
     P::cont("Osc 2 Fine Pitch", 0.5, SIGNED_PERCENT),                   // 17
     P::cont("Osc 3 Fine Pitch", 0.5, SIGNED_PERCENT),                   // 18
@@ -814,7 +814,7 @@ const THREE_OSC: &[P] = &[
     P::cont("Osc 2 Pan", 0.5, SIGNED_PERCENT),                          // 20
     P::cont("Osc 3 Pan", 0.5, SIGNED_PERCENT),                          // 21
     pct("Osc 2 Mix", 0.5),                                              // 22
-    pct("Osc 3 Mix", 0.25).with_origin(0.5),                             // 23
+    pct("Osc 3 Mix", 0.25).with_origin(0.5),                            // 23
     off_on("Osc 3 = amplitude modulation", 0.0),                        // 24
     off_on("HQ Mode", 0.0),                                             // 25
     pct("Stereo Phase Randomness", 0.0),                                // 26
@@ -897,7 +897,7 @@ const THREE_OSC: &[P] = &[
     P::cont("ModX Envelope Release Tension", 0.5, BIPOLAR_PERCENT),     // 103
     P::cont("ModY Envelope Release Tension", 0.5, BIPOLAR_PERCENT),     // 104
     P::cont("Pitch Envelope Release Tension", 0.5, BIPOLAR_PERCENT),    // 105
-    pct("Volume Envelope Amount", 1.0).with_origin(0.5),                 // 106
+    pct("Volume Envelope Amount", 1.0).with_origin(0.5),                // 106
     pct("ModX Envelope Amount", 0.5),                                   // 107
     pct("ModY Envelope Amount", 0.5),                                   // 108
     pct("Pitch Envelope Amount", 0.5),                                  // 109

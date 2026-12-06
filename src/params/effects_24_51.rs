@@ -552,11 +552,11 @@ const WAVESHAPER: &[P] = &[
     // The value after creation is −12 dB although the reset default is 0 dB: a new module starts at v = 1/6,
     // and 0.5 is the reset value.
     P::cont("Post Gain", 1.0 / 6.0, DB_18).with_origin(0.5), // 6
-    P::plain("Stereo Spread", 0.0),                         // 7
-    P::plain("Mix", 1.0),                                   // 8
-    P::cont("High Cut", 1.0, WS_CUT),                       // 9
-    P::cont("Low Cut", 0.0, WS_CUT),                        // 10
-    P::cont("Bass", 0.5, DB_18),                            // 11
+    P::plain("Stereo Spread", 0.0),                          // 7
+    P::plain("Mix", 1.0),                                    // 8
+    P::cont("High Cut", 1.0, WS_CUT),                        // 9
+    P::cont("Low Cut", 0.0, WS_CUT),                         // 10
+    P::cont("Bass", 0.5, DB_18),                             // 11
     // 500·4^v Hz: 500.0 Hz … 1.00 kHz … 2.00 kHz.
     P::cont(
         "Mid Freq",
