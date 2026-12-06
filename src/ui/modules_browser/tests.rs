@@ -1753,6 +1753,9 @@ fn the_dropdown_has_a_column_per_section_with_the_actions_first_and_only_what_th
 fn a_dropdown_pick_goes_first_in_recent_and_does_what_the_browsers_does() {
     let mut marks = Marks::default();
     assert_eq!(dropdown_pick(&mut marks, M(32)), BrowserAction::Pick(32));
-    assert_eq!(dropdown_pick(&mut marks, Entry::Paste), BrowserAction::Paste);
+    assert_eq!(
+        dropdown_pick(&mut marks, Entry::Paste),
+        BrowserAction::Paste
+    );
     assert_eq!(marks.recent, ["module:32"]);
 }
