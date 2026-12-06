@@ -2364,11 +2364,18 @@ mod tests {
         // The user turns it on again, and another module of the rack is left alone by a revert.
         app.song.channels[index].rack.modules[0].params[0] = 1.0;
         let refused = call(&mut app, "revert_sound_edit", json!({}));
-        assert!(refused["error"].as_str().unwrap().contains("force"), "{refused}");
+        assert!(
+            refused["error"].as_str().unwrap().contains("force"),
+            "{refused}"
+        );
         assert_eq!(app.song.channels[index].rack.modules[0].params[0], 1.0);
         ok(call(&mut app, "revert_sound_edit", json!({"force": true})));
         assert_eq!(app.song.channels[index].rack.modules[0].params[0], 1.0);
-        assert!(call(&mut app, "revert_sound_edit", json!({})).get("error").is_some());
+        assert!(
+            call(&mut app, "revert_sound_edit", json!({}))
+                .get("error")
+                .is_some()
+        );
     }
 
     #[test]
@@ -2389,7 +2396,10 @@ mod tests {
         assert_eq!(app.song.tempo_bpm, 100.0);
         // Noted, and its undo step named for it.
         let line = app.control_activity()[0].clone();
-        assert!(line.starts_with("Assistant: set the song's tempo"), "{line}");
+        assert!(
+            line.starts_with("Assistant: set the song's tempo"),
+            "{line}"
+        );
         assert_eq!(app.history.undo_label(), Some(line.as_str()));
     }
 
@@ -2401,7 +2411,11 @@ mod tests {
         let which = json!({"channel_id": channel_id, "module_id": module_id});
         let read = ok(call(&mut app, "get_module_params", which.clone()));
         let params = read["parameters"].as_array().unwrap();
-        assert!(params.iter().any(|p| p["index"] == -2 && p["name"] == "Mix"));
+        assert!(
+            params
+                .iter()
+                .any(|p| p["index"] == -2 && p["name"] == "Mix")
+        );
         let mut set = which;
         set["changes"] = json!([{"name": "mix", "value": 0.25}, {"index": -1, "value": 0.75}]);
         ok(call(&mut app, "set_module_params", set));
@@ -2425,7 +2439,9 @@ mod tests {
                 {"target_channel_id": 0, "remove": true}
             ]}),
         ));
-        let space = routed["created_channels"][0]["channel_id"].as_i64().unwrap() as i32;
+        let space = routed["created_channels"][0]["channel_id"]
+            .as_i64()
+            .unwrap() as i32;
         let sends = &app.song.channels[index].file.sends;
         assert_eq!(sends.len(), 1);
         assert_eq!((sends[0].target_channel_id, sends[0].level), (space, 0.5));
@@ -2448,7 +2464,10 @@ mod tests {
     #[test]
     fn notes_and_clips_are_edited_in_place() {
         let mut app = HoneydewApp::default();
-        app.control_call(json!({"action": "set_song", "args": {"beats_per_bar": 3}}), 0);
+        app.control_call(
+            json!({"action": "set_song", "args": {"beats_per_bar": 3}}),
+            0,
+        );
         assert_eq!(app.song.time_sig.beats_per_bar, 3);
         let made = ok(app.control_call(
             json!({"action": "arrange", "arrangement": {"tracks": [{
