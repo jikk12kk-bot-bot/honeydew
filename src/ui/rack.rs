@@ -1093,26 +1093,21 @@ fn key_layout(list: Rect, pads: Vec2, bounds: Rect) -> (f32, Pos2) {
 }
 
 /// The Sidechain pads dropdown `items` of popup `menu`, its top-left at `min` inside `bounds`, over the list. Returns
-/// the pad picked (as (source, pad)) and whether it closes: `all` for a double tap on a pad (everything closes), else
-/// `back` for a tap outside it (back to the list, where the caller acts on a tap that lands on it).
+/// the pad tapped and whether a tap (or Escape) landed outside it, which the caller resolves: on the list it acts
+/// there, anywhere else it closes both.
 fn key_pads_menu(
     ctx: &eframe::egui::Context,
     cx: &UiCtx,
     menu: Id,
     (min, bounds): (Pos2, Rect),
     items: &[PopupItem<KeyRow>],
-) -> (Option<KeyPick>, bool, bool) {
+) -> (Option<KeyRow>, bool) {
     let size = popup::popup_rect(ctx, items, bounds.center(), bounds, cx.m).size();
     let id = menu.with("pads");
     let r = popup::show(ctx, id, min + size / 2.0, bounds, items, cx);
     // Over the list and the list's blocker, so a tap on the list's place is outside the dropdown.
     popup::raise(ctx, id);
-    let picked = match r.selected {
-        Some(KeyRow::Pad(s, pad)) => Some((Some(s), Some(pad))),
-        _ => None,
-    };
-    let all = r.close && picked.is_some();
-    (picked, r.close && !all, all)
+    (r.selected, r.close)
 }
 
 /// A drum channel's pads as a sidechain menu offers them: (slot id, name).
@@ -1552,6 +1547,8 @@ pub struct RackPanel {
     key_menu: Option<(i32, Pos2)>,
     /// The drum channel (its id) whose pads dropdown the open sidechain menu shows.
     key_drum: Option<i32>,
+    /// The sidechain menu's row last tapped: a double tap closes the menu only on that same row.
+    key_last: Option<KeyRow>,
     /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
     drag: Option<Drag>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
@@ -2565,15 +2562,15 @@ impl RackPanel {
     /// The open sidechain menu of a card's module: `Off`, then each channel that may key it ([`SendTarget::key`]) by
     /// name, and each drum channel whose pads may key it alone ([`ModuleInstance::key_pad`]; the rack's own channel's
     /// first, and those are only that). Every row is a pick ([`popup::picks`]): a tap picks and keeps the menu open, a
-    /// double tap picks and closes it, a tap outside closes it. Names are cut to [`KEY_NAME_W`]. A drum channel's row
-    /// (marked `›`) picks the whole of it (where it may key it) and opens a dropdown of its pads beside the list, never
-    /// over it ([`key_layout`]), from its top, [`KEY_PAD_ROWS`] to a column ([`key_pads_menu`]); the menu opens with
-    /// it showing for a drum that keys the module already. With the dropdown open, a tap on the list closes it and
-    /// acts on the list as well, a tap anywhere else or Escape closes only it. The current pick shows current (a pad's
-    /// drum too). A pick is a final edit, which rebuilds the engine.
+    /// second tap on the same row soon after (a double tap; one on another row only picks that) picks and closes it.
+    /// Names are cut to [`KEY_NAME_W`]. A drum channel's row (marked `›`) picks the whole of it (where it may key it)
+    /// and opens a dropdown of its pads beside the list, never over it ([`key_layout`]), from its top, [`KEY_PAD_ROWS`]
+    /// to a column ([`key_pads_menu`]); the menu opens with it showing for a drum that keys the module already. With
+    /// the dropdown open, a tap on the list acts there; a tap outside both, or Escape, closes both. The current pick
+    /// shows current (a pad's drum too). A pick is a final edit, which rebuilds the engine.
     fn key_menu(&mut self, ui: &Ui, cx: &UiCtx, channel: &mut Channel, actions: &mut RackActions) {
         let Some((id, at)) = self.key_menu else {
-            self.key_drum = None;
+            (self.key_drum, self.key_last) = (None, None);
             return;
         };
         let painter = ui.painter();
@@ -2633,35 +2630,33 @@ impl RackPanel {
             None => (0.0, list.right_top()),
         };
         let (at, list) = (at + vec2(shift, 0.0), list.translate(vec2(shift, 0.0)));
-        // With the pads' dropdown open, Escape closes only it, back to the list.
-        let escape = pads.is_some() && crate::ui::close_pressed(ctx);
-        // The list first (it dims the screen under itself), then the pads' dropdown over it.
+        // The list first (it dims the screen under itself; it takes Escape, which closes both), then the pads' dropdown
+        // over it.
         let r = popup::show(ctx, menu, at, bounds, &items, cx);
         let (mut selected, mut close) = (r.selected, r.close);
-        let mut pick = None;
-        match pads {
-            Some(p) => {
-                let (picked, back, all) = key_pads_menu(ctx, cx, menu, (pads_min, bounds), &p);
-                pick = picked;
-                close |= all;
-                if back || escape {
-                    self.key_drum = None;
-                }
-                // A tap on the list (outside the dropdown) acts there too: a row picks, a double tap closes.
-                let tap = ctx
-                    .input(|i| i.pointer.interact_pos())
-                    .filter(|&q| list.contains(q));
-                if let (true, false, Some(tap)) = (back, escape, tap) {
-                    selected = popup::item_at(ctx, &items, (at, bounds), tap, cx.m);
-                    let double = ctx.input(|i| {
-                        i.pointer
-                            .button_double_clicked(eframe::egui::PointerButton::Primary)
-                    });
-                    close |= selected.is_some() && double;
-                }
+        if let Some(p) = pads {
+            let (pad, outside) = key_pads_menu(ctx, cx, menu, (pads_min, bounds), &p);
+            selected = selected.or(pad);
+            // A tap outside the dropdown acts on the list where it lands there, else closes both.
+            let tap = ctx.input(|i| i.pointer.interact_pos());
+            match tap.filter(|&q| outside && list.contains(q)) {
+                Some(q) => selected = popup::item_at(ctx, &items, (at, bounds), q, cx.m),
+                None => close |= outside,
             }
-            None => self.key_drum = None,
         }
+        // A double tap closes the menu only when both taps landed on the same row (another row's tap just picks).
+        if let Some(row) = selected {
+            let double = ctx.input(|i| {
+                i.pointer
+                    .button_double_clicked(eframe::egui::PointerButton::Primary)
+            });
+            close |= double && self.key_last == Some(row);
+            self.key_last = Some(row);
+        }
+        let mut pick: Option<KeyPick> = match selected {
+            Some(KeyRow::Pad(s, pad)) => Some((Some(s), Some(pad))),
+            _ => None,
+        };
         match selected {
             Some(KeyRow::Off) => pick = Some((None, None)),
             Some(KeyRow::Channel(source)) => {
@@ -2678,7 +2673,7 @@ impl RackPanel {
             actions.replace_song = true;
         }
         if close {
-            (self.key_menu, self.key_drum) = (None, None);
+            (self.key_menu, self.key_drum, self.key_last) = (None, None, None);
             ctx.request_repaint();
         }
     }
@@ -2821,16 +2816,8 @@ impl RackPanel {
             (_, name) => name.to_owned(),
         };
         let preset_w = preset_width(text_width(ui, &preset, m.font_id(FontSize::Pt10)), m.u(1.0));
-        let [
-            toggle,
-            icon,
-            name,
-            preset_rect,
-            menu,
-            popout,
-            previous,
-            next,
-        ] = header_row(card * ppp, u, preset_w, !plugin, has_popout).map(|r| r / ppp);
+        let [toggle, icon, name, preset_rect, menu, popout, ..] =
+            header_row(card * ppp, u, preset_w, false, has_popout).map(|r| r / ppp);
         // The module-name label (its cell in the header row) takes the card's own gestures, not the header's buttons.
         let header_id = base.with("header");
         let mut held = ui.interact(name, header_id, Sense::click());
@@ -2934,20 +2921,8 @@ impl RackPanel {
             5,
         );
         if !plugin || lemon_clap.is_some() {
+            // The name alone, a button that opens the preset browser: no ◀ / ▶ stepping (#98's are gone).
             preset_button(ui, cx, preset_rect, &preset, text);
-            // Issue #98 (Honeydew addition): ◀ and ▶ either side of the name step through its folder's presets.
-            for (rect, label, by) in [(previous, "Previous preset", -1), (next, "Next preset", 1)] {
-                let tip = step_triangle(rect, m.u(1.0), by > 0).to_vec();
-                ui.painter()
-                    .add(Shape::convex_polygon(tip, text, Stroke::NONE));
-                if ui
-                    .interact(rect, base.with(label), Sense::click())
-                    .clicked()
-                {
-                    edits.step = by;
-                }
-                crate::ui::tooltip::tip(ui, rect, label, None);
-            }
         }
         let preset_tap = (!plugin || lemon_clap.is_some())
             && (ui.interact(preset_rect, base.with("preset"), Sense::click())).clicked();
@@ -3301,6 +3276,7 @@ impl RackPanel {
                 self.key_menu = Some((id, at));
                 // A drum (or one of its pads) keying it opens with its pads dropdown showing too.
                 self.key_drum = channel.rack.get(id).and_then(|m| m.sidechain);
+                self.key_last = None;
             }
             if selected == Some(CardAction::NewFromSamples) {
                 actions.builder = Some(id);
@@ -3452,29 +3428,10 @@ fn header_row(card: Rect, u: f32, preset_w: f32, steps: bool, popout: bool) -> [
 /// The ◀ and ▶ cells' width beside the preset button, in U (#98).
 const STEP_W: f32 = 1.0;
 
-/// The preset button's width in U for a name `text` wide: the text width / U + 0.4, at most 4.5, leaving the ▶ to
-/// its own cell (#98). `text` and `u` in the same unit.
+/// The preset button's width in U for a name `text` wide: the text width / U + 0.4, at most 6.5 (the room the ◀ and ▶
+/// cells took too). `text` and `u` in the same unit.
 fn preset_width(text: f32, u: f32) -> f32 {
-    (text / u + 0.4).min(4.5)
-}
-
-/// The ▶ (`next`) or ◀ in its cell beside the preset button, pointing away from it: 0.175 U wide
-/// and 0.35 U tall, from 0.175 U past the button's edge, which is L for the ▶ cell and R for the ◀ cell; cy is the
-/// cell's centre line. Both clockwise on screen. `cell` and `u` in the same unit.
-fn step_triangle(cell: Rect, u: f32, next: bool) -> [Pos2; 3] {
-    let (x, d) = if next {
-        (cell.left(), 1.0)
-    } else {
-        (cell.right(), -1.0)
-    };
-    let (base, cy) = (x + d * 0.175 * u, cell.center().y);
-    let (top, bottom) = (pos2(base, cy - 0.175 * u), pos2(base, cy + 0.175 * u));
-    let tip = pos2(x + d * 0.35 * u, cy);
-    if next {
-        [top, bottom, tip]
-    } else {
-        [bottom, top, tip]
-    }
+    (text / u + 0.4).min(6.5)
 }
 
 fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
@@ -3484,8 +3441,7 @@ fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
-/// The preset button: the name left-aligned 0.2 U in, 10 pt, truncated with an end ellipsis, ending 0.2 U in (its ▶ is
-/// the ▶ cell's, [`step_triangle`]).
+/// The preset button: the name left-aligned 0.2 U in, 10 pt, truncated with an end ellipsis, ending 0.2 U in.
 fn preset_button(ui: &Ui, cx: &UiCtx, rect: Rect, name: &str, color: Color32) {
     let m = cx.m;
     let text = Rect::from_x_y_ranges(

@@ -325,7 +325,7 @@ fn hidden(r: &Row) -> bool {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 62] = {
+const ROWS: [Row; 63] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -402,6 +402,10 @@ const ROWS: [Row; 62] = {
         row(
             "Keyboard in front of pickers",
             Toggle(|s| &mut s.picker_keys),
+        ),
+        row(
+            "Pick modules from a dropdown",
+            Toggle(|s| &mut s.module_dropdown),
         ),
         row(
             "Continuous scrolling during playback",

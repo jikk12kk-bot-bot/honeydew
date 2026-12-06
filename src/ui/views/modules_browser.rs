@@ -1,13 +1,15 @@
 //! The Modules browser, adding to a channel's rack.
 
-use eframe::egui;
+use eframe::egui::{self, Id, Pos2};
 
 use super::{AppCtx, Nav, Overlay, preset_picker};
 use crate::plugins;
 use crate::song::ModuleInstance;
 use crate::ui::modules_browser::{
-    BrowserAction, InsertAt, Marks, ModulesBrowser, add_module, add_plugin,
+    BrowserAction, InsertAt, Marks, ModulesBrowser, add_module, add_plugin, dropdown_items,
+    dropdown_pick,
 };
+use crate::ui::popup;
 use crate::ui::rack::{Held, Outcome, PresetTarget, hold_removal, paste, takes};
 
 /// The flash of a `Paste` with nothing on the clipboard that the channel takes.
@@ -29,6 +31,8 @@ pub struct State {
     /// This opening's scroll as first drawn (the stored one, kept within this channel's list), and whether it moved
     /// since: only a move is stored, so a shorter list (a drum channel's) does not pull a longer one's place up.
     first: Option<(f32, bool)>,
+    /// The module dropdown's centre (Settings `Pick modules from a dropdown`): where the tap that opened it was.
+    dropdown_at: Option<Pos2>,
 }
 
 /// Draws the browser, modal, over the left of the screen. A pick adds the module to `channel`'s rack at `at` (an
@@ -55,6 +59,9 @@ pub fn show(
     clipboard: &[ModuleInstance],
 ) -> Option<Nav> {
     let pass = ui.ctx().cumulative_pass_nr();
+    if app.settings.module_dropdown {
+        return show_dropdown(state, picker, ui, app, (channel, at), clipboard);
+    }
     if state.pass + 1 != pass {
         // Its ordering is the stored one, applied at each opening. Back from a list in its place: no slide-in.
         let back = std::mem::take(&mut picker.back_to_modules);
@@ -101,6 +108,62 @@ pub fn show(
         }
         None => BrowserAction::Close,
     };
+    apply(state, picker, app, (channel, at), clipboard, action)
+}
+
+/// The module dropdown in the browser's place (Settings `Pick modules from a dropdown`): the grid of
+/// [`dropdown_items`], centred where the tap that opened it was and kept on the screen. A pick does what the browser's
+/// does ([`apply`]: `Rack Preset` and `Instrument` give way to their lists, whose Back brings the dropdown back) and
+/// closes it, an instrument, effect or plugin going first in RECENT; a tap outside, Escape or the channel being gone
+/// close it.
+fn show_dropdown(
+    state: &mut State,
+    picker: &mut preset_picker::State,
+    ui: &mut egui::Ui,
+    app: &mut AppCtx,
+    (channel, at): (usize, InsertAt),
+    clipboard: &[ModuleInstance],
+) -> Option<Nav> {
+    let ctx = ui.ctx().clone();
+    let pass = ctx.cumulative_pass_nr();
+    if state.pass + 1 != pass {
+        // Each opening adds one module: no earlier pick to replace.
+        picker.back_to_modules = false;
+        picker.added = None;
+        state.dropdown_at = ctx.input(|i| i.pointer.interact_pos());
+    }
+    state.pass = pass;
+    let Some(ch) = app.song.channels.get(channel) else {
+        return Some(Nav::Close);
+    };
+    let mut marks = Marks {
+        pinned: app.settings.pinned_modules.clone(),
+        recent: app.settings.recent_modules.clone(),
+    };
+    let items = dropdown_items(takes(ch), &marks);
+    let screen = ctx.content_rect();
+    let center = state.dropdown_at.unwrap_or_else(|| screen.center());
+    let id = Id::new("modules_dropdown");
+    let result = popup::show(&ctx, id, center, screen, &items, &app.cx);
+    let Some(entry) = result.selected else {
+        return result.close.then_some(Nav::Close);
+    };
+    let action = dropdown_pick(&mut marks, entry);
+    app.settings.recent_modules = marks.recent;
+    // A pick the browser stays open after closes the dropdown.
+    apply(state, picker, app, (channel, at), clipboard, action).or(Some(Nav::Close))
+}
+
+/// Does what the browser's or the dropdown's `action` asks for on `channel`'s rack at `at`. `None`: a pick, after
+/// which the browser stays open.
+fn apply(
+    state: &mut State,
+    picker: &mut preset_picker::State,
+    app: &mut AppCtx,
+    (channel, at): (usize, InsertAt),
+    clipboard: &[ModuleInstance],
+    action: BrowserAction,
+) -> Option<Nav> {
     let before = app.song.channels.get(channel).cloned();
     let edited = match (action, app.song.channels.get_mut(channel)) {
         (BrowserAction::Pick(type_id), Some(ch)) => {

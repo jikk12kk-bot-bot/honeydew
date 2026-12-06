@@ -873,8 +873,6 @@ mod tests {
                 wheels: centre(Part::Wheels),
                 two_rows: centre(Part::TwoRows),
                 chord_set: at(Part::ChordSet),
-                octave: at(Part::Octave),
-                velocity: at(Part::Velocity),
                 timing: at(Part::Timing),
                 hold: centre(Part::Hold),
             }
@@ -890,8 +888,6 @@ mod tests {
         wheels: Pos2,
         two_rows: Pos2,
         chord_set: Rect,
-        octave: Rect,
-        velocity: Rect,
         timing: Rect,
         hold: Pos2,
     }
@@ -921,36 +917,6 @@ mod tests {
         ] {
             assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
         }
-    }
-
-    #[test]
-    fn the_chevrons_step_the_key_and_the_keyboard_kind() {
-        let mut rig = Rig::new();
-        let l = rig.layout();
-        rig.click(chevrons(l.key).1);
-        rig.click(chevrons(l.key).1);
-        rig.click(chevrons(l.key).0);
-        assert_eq!(rig.actions, [A::Key(1), A::Key(2), A::Key(1)]);
-        assert_eq!(rig.settings.key, 1);
-        assert!(rig.texts().iter().any(|t| t == "C# / Db"));
-        // `Keyboard`: 0 Classic, 1 Scale, 2 Chords, 3 Strum.
-        for want in [
-            KeyboardMode::Scale,
-            KeyboardMode::Chords,
-            KeyboardMode::Strum,
-        ] {
-            // The chord kinds bring more controls: narrower cells.
-            rig.click(chevrons(rig.layout().mode).1);
-            assert_eq!(rig.settings.mode, want);
-            assert_eq!(rig.actions.last(), Some(&A::Mode(want)));
-        }
-        assert!(rig.texts().iter().any(|t| t == "Strum"));
-        rig.click(chevrons(rig.layout().mode).0);
-        assert_eq!(rig.settings.mode, KeyboardMode::Chords);
-        // The scale steps in reading order, column by column.
-        rig.click(chevrons(rig.layout().scale).0);
-        assert_eq!(rig.settings.scale, CHROMATIC - 1);
-        assert_eq!(rig.actions.last(), Some(&A::Scale(19)));
     }
 
     #[test]
@@ -1270,67 +1236,5 @@ mod tests {
                 "{at:?}"
             );
         }
-    }
-
-    #[test]
-    fn the_chord_controls_report_octave_velocity_timing_hold_and_the_chord_set_items() {
-        let mut rig = Rig::with(true, KeyboardMode::Chords);
-        let l = rig.layout();
-        // `v` steps down the list, `-2` … `+2`.
-        rig.click(chevrons(l.octave).1);
-        assert_eq!(rig.actions, [A::Octave(1)]);
-        assert!(rig.painted("+1"));
-        rig.click(l.hold);
-        assert_eq!(rig.actions.last(), Some(&A::Hold(true)));
-        assert!(rig.settings.chords.hold);
-        // The knobs drag up: more velocity, a later Timing.
-        let u = metrics().u(1.0);
-        for (r, what) in [(l.velocity, "Velocity"), (l.timing, "Timing")] {
-            let at = r.center() + vec2(0.0, 0.375 * u);
-            rig.run(|s, f| s.drag(at, &[vec2(0.0, -20.0), vec2(0.0, -60.0)], f));
-            match rig.actions.last() {
-                Some(A::Velocity(v)) if what == "Velocity" => assert!(*v > 0.5, "{v}"),
-                Some(A::Timing(ms)) if what == "Timing" => {
-                    assert!(*ms > 0.0 && *ms <= 40.0, "{ms}")
-                }
-                other => panic!("{what}: {other:?}"),
-            }
-        }
-        // ChordSet ≡: Default, Load, Save, Open Editor; the editor's item toggles it and reads `Close Editor` after.
-        rig.click(l.chord_set.center() + vec2(0.0, 0.375 * u));
-        for _ in 0..24 {
-            rig.frame();
-        }
-        for item in ["Default", "Load", "Save", "Open Editor"] {
-            assert!(rig.painted(item), "{item}");
-        }
-        let open = rig.text_at("Open Editor");
-        rig.click(open);
-        assert_eq!(rig.actions.last(), Some(&A::ChordSet(SetItem::Editor)));
-        assert!(rig.settings.editor);
-        rig.click(l.chord_set.center() + vec2(0.0, 0.375 * u));
-        for _ in 0..24 {
-            rig.frame();
-        }
-        assert!(rig.painted("Close Editor"));
-    }
-
-    #[test]
-    fn the_chord_editor_closes_on_reset_but_not_on_another_kind_and_chordset_has_no_box() {
-        let mut rig = Rig::with(true, KeyboardMode::Chords);
-        let fill = crate::theme::theme_by_id(0)
-            .colors
-            .control_fill
-            .to_color32();
-        let l = rig.layout();
-        assert!(!rig.shapes.iter().any(|s| matches!(&s.shape,
-            egui::Shape::Rect(r) if r.fill == fill && l.chord_set.contains_rect(r.rect))));
-        rig.settings.editor = true;
-        // Only `Close Editor`, `Reset` and gamepad Menu close it; another kind does not.
-        rig.click(chevrons(l.mode).1);
-        assert_eq!(rig.settings.mode, KeyboardMode::Strum);
-        assert!(rig.settings.editor);
-        rig.click(l.reset);
-        assert!(!rig.settings.editor);
     }
 }

@@ -1437,27 +1437,10 @@ fn the_header_row_follows_section_3_3() {
             r(1600.0, 88.0, 1700.0, 222.0)
         ]
     );
-    // The preset button is the name's 10 pt width + 0.4 U, at most 4.5 U.
+    // The preset button is the name's 10 pt width + 0.4 U, at most 6.5 U.
     assert_eq!(preset_width(150.0, 100.0), 1.9);
     assert_eq!(preset_width(400.0, 100.0), 4.4);
-    assert_eq!(preset_width(900.0, 100.0), 4.5);
-    // The ▶ (0.175 U wide, 0.35 U tall), 0.175 U past the button's edge: ▶ in its cell, ◀ mirrored.
-    assert_eq!(
-        step_triangle(next, 100.0, true),
-        [
-            pos2(1617.5, 137.5),
-            pos2(1617.5, 172.5),
-            pos2(1635.0, 155.0)
-        ]
-    );
-    assert_eq!(
-        step_triangle(previous, 100.0, false),
-        [
-            pos2(1382.5, 172.5),
-            pos2(1382.5, 137.5),
-            pos2(1365.0, 155.0)
-        ]
-    );
+    assert_eq!(preset_width(900.0, 100.0), 6.5);
 }
 
 #[test]
@@ -1597,20 +1580,6 @@ impl Rig {
             .unwrap()
     }
 
-    /// Whether a filled triangle with these corners (within 0.01) was painted.
-    fn triangle_drawn(&self, corners: [Pos2; 3]) -> bool {
-        self.shapes.iter().any(|c| match &c.shape {
-            egui::Shape::Path(p) => {
-                p.points.len() == 3
-                    && p.points
-                        .iter()
-                        .zip(corners)
-                        .all(|(a, b)| (*a - b).length() < 0.01)
-            }
-            _ => false,
-        })
-    }
-
     /// Presses `pos` with a finger and holds it still for a second.
     fn long_touch(&mut self, pos: Pos2) {
         use egui::{TouchDeviceId, TouchId, TouchPhase};
@@ -1638,43 +1607,6 @@ impl Rig {
         self.frame(vec![touch(TouchPhase::End), press(false)]);
         self.frame(vec![Event::PointerGone]);
     }
-}
-
-#[test]
-fn a_new_synth_channel_shows_its_instrument_card() {
-    let rig = Rig::synth(SynthKind::DwSampler);
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let card = rig.cards()[0];
-    assert_eq!(card.height(), (7.5 * U).floor());
-    // The name: 12 pt, 0.25 U past the toggle and the icon.
-    let name = rig.text("DW Sampler");
-    assert_eq!(rig.font_size("DW Sampler"), m.font_id(FontSize::Pt12).size);
-    assert!(
-        (name.left() - (card.left() + 3.25 * U)).abs() <= 1.0,
-        "{name:?}"
-    );
-    // The preset button left of the ▶ cell (#98) and the ≡: `Default` 10 pt, 0.2 U in; the ▶ 0.175 U past it.
-    let preset = rig.text("Default");
-    assert_eq!(rig.font_size("Default"), m.font_id(FontSize::Pt10).size);
-    let right = card.right() - 2.5 * U;
-    let left = right - (preset.width() + 0.4 * U);
-    assert!(
-        (preset.left() - (left + 0.2 * U)).abs() <= 1.0,
-        "{preset:?}"
-    );
-    let cy = card.top() + 0.75 * U;
-    assert!(rig.triangle_drawn([
-        pos2(right + 0.175 * U, cy - 0.175 * U),
-        pos2(right + 0.175 * U, cy + 0.175 * U),
-        pos2(right + 0.35 * U, cy),
-    ]));
-    // The body is the DW Sampler panel in the module area, its own tab strip on top; the card draws no strip and no
-    // placeholder.
-    let area = content_rect(card, 7.5, U);
-    let tab = rig.text("SAMPLE");
-    assert!(area.contains(tab.center()), "{tab:?} in {area:?}");
-    let fill = theme_by_id(0).colors.control_fill.to_color32();
-    assert!(!rig.rect_drawn(area, fill));
 }
 
 #[test]
@@ -2234,43 +2166,6 @@ fn ellipsis<'a>(shown: &'a str, full: &str) -> (&'a str, &'a str) {
 }
 
 #[test]
-fn a_card_name_wider_than_its_label_is_truncated_keeping_5_tail_characters() {
-    // A 15.5 U (full-screen) rack: 0.5 U margins and 14.5 U cards, whose name label (3.25 U in, up to the ◀ of the
-    // preset button) is narrower than `SoundFont Player` at 12 pt.
-    let mut song = crate::song::Song::default();
-    song.add_channel(ChannelKind::Synth(SynthKind::SoundFontPlayer));
-    let mut channel = song.channels.pop().unwrap();
-    let mut rack = RackPanel::default();
-    let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(15.5 * U, 800.0));
-    let texts = one_frame(|ui, cx| {
-        rack.show(ui, cx, view, CHANNEL, &mut channel);
-    });
-    let full = "SoundFont Player";
-    let (shown, rect, size) = texts
-        .iter()
-        .find(|t| t.0.starts_with("Sound"))
-        .expect("the name")
-        .clone();
-    let (head, tail) = ellipsis(&shown, full);
-    assert_eq!(tail, "layer", "{shown}");
-    assert!(head.len() > 5, "{shown}");
-    assert_eq!(size, 24.0);
-    let card = flow(
-        view,
-        0.0,
-        U,
-        false,
-        &[card_height(&channel.rack.modules[0])],
-        true,
-    )
-    .cards[0];
-    assert!(
-        (rect.left() - (card.left() + 3.25 * U)).abs() < 1e-3,
-        "{rect:?} {card:?}"
-    );
-}
-
-#[test]
 fn the_preset_name_is_truncated_with_an_end_ellipsis() {
     let full = "A preset name far too long";
     let button = Rect::from_min_size(pos2(100.0, 100.0), vec2(4.0 * U, 1.5 * U));
@@ -2509,35 +2404,6 @@ fn a_page_change_gives_a_module_at_its_new_settings_no_blob() {
         assert_eq!(state(&rig).tab, page);
     }
     assert_eq!(rig.module(2).file.custom_data, None);
-}
-
-#[test]
-fn the_preset_button_shows_the_modules_preset_name_and_is_as_wide_as_it() {
-    let mut channel = channel(ChannelKind::Instrument, &[6, 11]);
-    channel.rack.modules[0].file.preset_name = "Crunch".into();
-    let long = "A preset name far too long for the button";
-    channel.rack.modules[1].file.preset_name = long.into();
-    let rig = Rig::with(channel);
-    let cards = rig.cards();
-    // The name and its 0.4 U of room, left of the ▶ cell and the ≡; the name starts 0.2 U in. The layout snaps to
-    // pixels.
-    let crunch = rig.text("Crunch");
-    let width = preset_width(crunch.width(), U);
-    let left = cards[0].right() - (1.5 + 1.0 + width) * U + 0.2 * U;
-    assert!((crunch.left() - left).abs() < 1.0, "{crunch:?} {left}");
-    // At most 4.5 U, the name cut short.
-    let (shown, rect) = (rig.shapes.iter())
-        .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text().starts_with("A preset") => Some((
-                t.galley.text().to_owned(),
-                t.galley.rect.translate(t.pos.to_vec2()),
-            )),
-            _ => None,
-        })
-        .expect("drawn");
-    ellipsis(&shown, long);
-    let left = cards[1].right() - (1.5 + 1.0 + 4.5) * U + 0.2 * U;
-    assert!((rect.left() - left).abs() < 1.0, "{rect:?} {left}");
 }
 
 #[test]
@@ -3005,25 +2871,6 @@ fn a_pitcher_note_press_sends_its_setting_and_nothing_else_does() {
             value: 1.0,
         }
     ));
-}
-
-#[test]
-fn a_scale_change_sends_the_spinner_and_every_note_it_rewrote() {
-    let mut rig = with_blob(25, None);
-    // The `Scale` spinner's `v` chevron: Minor to Major, on C.
-    let r = control(&rig, 8.0, 20);
-    rig.click(pos2(r.center().x, r.bottom() - 0.1 * U));
-    // D#, G# and A# go off, E, A and B on.
-    let want = [
-        (8, 0.0),
-        (9, 1.0),
-        (13, 0.0),
-        (14, 1.0),
-        (15, 0.0),
-        (16, 1.0),
-        (20, 1.0),
-    ];
-    assert_eq!(sent(&rig), want);
 }
 
 #[test]

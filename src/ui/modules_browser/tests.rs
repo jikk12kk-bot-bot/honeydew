@@ -1693,3 +1693,69 @@ fn a_pick_is_recent_next_time_without_moving_the_open_list() {
     assert!(rig.shows("RECENT"));
     assert!(rig.text_at("RECENT").y < rig.text_at("SYNTH").y);
 }
+
+// ---- the module dropdown ----
+
+/// The headers of a dropdown grid, by column.
+fn dropdown_headers(items: &[PopupItem<Entry>]) -> Vec<(usize, String)> {
+    let mut v: Vec<_> = (items.iter())
+        .filter(|i| i.is_header())
+        .map(|i| (i.col, i.label.to_string()))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn the_dropdown_has_a_column_per_section_with_the_actions_first_and_only_what_the_channel_takes() {
+    let marks = Marks {
+        pinned: vec!["module:32".into()],
+        recent: vec!["module:32".into(), "synth:39".into(), "module:51".into()],
+    };
+    let notes = dropdown_items(Takes::Instruments, &marks);
+    let headers: Vec<String> = dropdown_headers(&notes).into_iter().map(|h| h.1).collect();
+    assert_eq!(
+        headers[..9],
+        [
+            "Pinned:",
+            "Recent:",
+            "Synth:",
+            "Echo:",
+            "Level:",
+            "Filter:",
+            "Misc:",
+            "Note effect:",
+            "Lemon Studio:"
+        ]
+    );
+    fn column(items: &[PopupItem<Entry>], col: usize) -> Vec<&str> {
+        let mut cells: Vec<_> = (items.iter())
+            .filter(|i| i.col == col && !i.is_header())
+            .map(|i| (i.row, &*i.label))
+            .collect();
+        cells.sort();
+        cells.into_iter().map(|c| c.1).collect()
+    }
+    // The actions under an empty header row, then PINNED, then RECENT without the pinned one.
+    assert_eq!(column(&notes, 0), ["Paste", "Rack Preset", "Instrument"]);
+    assert!(notes.iter().filter(|i| i.col == 0).all(|i| i.row > 0));
+    assert_eq!(column(&notes, 1).len(), 1);
+    assert_eq!(column(&notes, 2).len(), 2);
+    // An effect track: no Instrument, no instruments, no note effects.
+    let fx = dropdown_items(Takes::Effects, &marks);
+    let headers: Vec<String> = dropdown_headers(&fx).into_iter().map(|h| h.1).collect();
+    assert!(!headers.iter().any(|h| h == "Synth:" || h == "Note effect:"));
+    assert_eq!(column(&fx, 0), ["Paste", "Rack Preset"]);
+    assert_eq!(&headers[..2], ["Pinned:", "Echo:"]);
+}
+
+#[test]
+fn a_dropdown_pick_goes_first_in_recent_and_does_what_the_browsers_does() {
+    let mut marks = Marks::default();
+    assert_eq!(dropdown_pick(&mut marks, M(32)), BrowserAction::Pick(32));
+    assert_eq!(
+        dropdown_pick(&mut marks, Entry::Paste),
+        BrowserAction::Paste
+    );
+    assert_eq!(marks.recent, ["module:32"]);
+}

@@ -5,8 +5,8 @@
 //! hold the UI labels where the automation texts differ (MiniSynth `OSC Kind`, GMSynth `Filter Kind`, …), and
 //! `with_automation` keeps the automation texts for the automation lane; the tests list every such difference
 //! (`KIND_NOTES`). Where a param shows a unit on its default value but has a generic 0…100 (v×100) range (3x Osc
-//! "50%"), the unit comes from the default (the generic `%` law, `PERCENT_TIGHT`). `with_reset` marks the controls
-//! with a reset value other than the default.
+//! "50%"), the unit comes from the default (the generic `%` law, `PERCENT_TIGHT`). `with_origin` marks the controls
+//! whose ring or fill grows from somewhere other than the default (a double tap still resets to the default).
 
 use super::display::{count_index, half_up_index, trunc_index, trunc64_index};
 use super::effects::{AMOUNT_TRUNC, BIPOLAR_PERCENT, DB_12, OFF_ON, PERCENT_TIGHT};
@@ -62,7 +62,7 @@ const MINISYNTH: &[P] = &[
     P::plain("Slide Time", 0.0), // 3
     P::menu_by("MW Dest", 0.0, MS_DEST, trunc_index::<2>)
         .with_automation(texts(&["FLT", "LFO", "OSCMOD"])), // 4
-    P::plain("MW Amount", 0.0).with_reset(1.0), // 5
+    P::plain("MW Amount", 0.0), // 5
     P::menu_by(
         "OSC Kind",
         0.0,
@@ -92,8 +92,8 @@ const MINISYNTH: &[P] = &[
         "SAW SPREAD",
         "SAW SPREAD 2",
     ])), // 6
-    P::plain("OSC Mod", 0.0).with_reset(0.5), // 7
-    P::plain("OSC Noise", 0.0).with_reset(0.5), // 8
+    P::plain("OSC Mod", 0.0).with_origin(0.5), // 7
+    P::plain("OSC Noise", 0.0).with_origin(0.5), // 8
     P::plain("FLT Freq", 1.0), // 9
     P::plain("FLT Peak", 0.0), // 10
     P::plain("FLT Kbd", 0.0), // 11
@@ -107,36 +107,35 @@ const MINISYNTH: &[P] = &[
         .with_automation(texts(&["SINE", "SAW", "SQUARE"])), // 18
     P::menu_by("LFO Dest", 0.0, MS_DEST, trunc_index::<2>)
         .with_automation(texts(&["FLT", "FRQ", "OSCMOD"])), // 19
-    P::menu_by("LFO Rate", 0.25, MS_RATES, trunc_index::<12>).with_reset(0.5), // 20
+    P::menu_by("LFO Rate", 0.25, MS_RATES, trunc_index::<12>).with_origin(0.5), // 20
     P::cont("LFO Amnt", 0.5, AMOUNT_1), // 21
     P::plain("AMP Atk", 0.0), // 22
-    P::plain("AMP Dec", 1.0).with_reset(0.0), // 23
-    P::plain("AMP Sus", 1.0).with_reset(0.0), // 24
-    P::plain("AMP Rel", 0.07).with_reset(0.0), // 25
+    P::plain("AMP Dec", 1.0), // 23
+    P::plain("AMP Sus", 1.0), // 24
+    P::plain("AMP Rel", 0.07), // 25
     P::toggle("DIST", 0.0), // 26
-    P::plain("Overdrive", 0.0).with_reset(0.0), // 27
-    P::plain("Decimator", 0.0).with_reset(0.0), // 28
+    P::plain("Overdrive", 0.0), // 27
+    P::plain("Decimator", 0.0), // 28
     P::toggle("DELAY", 0.0), // 29
     P::menu_by(
         "DELAY Time",
         0.7,
         &["1/4", "2/4", "3/4", "1/1"],
         trunc_index::<3>,
-    )
-    .with_reset(0.0), // 30
-    P::plain("DELAY Fdbk", 0.5).with_reset(0.0), // 31
-    P::plain("DELAY Filter", 1.0).with_reset(0.0), // 32
-    P::plain("DELAY Mix", 0.5).with_reset(0.0), // 33
+    ), // 30
+    P::plain("DELAY Fdbk", 0.5).with_origin(0.0), // 31
+    P::plain("DELAY Filter", 1.0), // 32
+    P::plain("DELAY Mix", 0.5).with_origin(0.0), // 33
     P::toggle("CHORUS", 0.0), // 34
-    P::plain("CHORUS ModRate", 0.25).with_reset(0.0), // 35
-    P::plain("CHORUS ModDepth", 0.5).with_reset(0.0), // 36
-    P::plain("CHORUS Mix", 0.5).with_reset(0.0), // 37
+    P::plain("CHORUS ModRate", 0.25), // 35
+    P::plain("CHORUS ModDepth", 0.5).with_origin(0.0), // 36
+    P::plain("CHORUS Mix", 0.5).with_origin(0.0), // 37
     P::toggle("PHASER", 0.0), // 38
-    P::menu_by("PHASER ModSpeed", 0.1122, MS_RATES, trunc_index::<12>).with_reset(0.0), // 39
-    P::plain("PHASER ModWidth", 0.4).with_reset(0.0), // 40
-    P::plain("PHASER Fdbk", 0.1).with_reset(0.0), // 41
-    P::plain("PHASER Mix", 1.0).with_reset(0.0), // 42
-    P::plain("PHASER Freq", 0.5).with_reset(0.0), // 43
+    P::menu_by("PHASER ModSpeed", 0.1122, MS_RATES, trunc_index::<12>), // 39
+    P::plain("PHASER ModWidth", 0.4), // 40
+    P::plain("PHASER Fdbk", 0.1), // 41
+    P::plain("PHASER Mix", 1.0), // 42
+    P::plain("PHASER Freq", 0.5).with_origin(0.0), // 43
 ];
 
 // ---- 1 DW Sampler ----
@@ -806,8 +805,8 @@ const THREE_OSC: &[P] = &[
     P::cont("Osc 2 Detune", 0.5, DETUNE),                               // 11
     P::cont("Osc 3 Detune", 0.5, DETUNE),                               // 12
     P::cont("Osc 1 Coarse Pitch", 0.5, COARSE),                         // 13
-    P::cont("Osc 2 Coarse Pitch", 0.25, COARSE).with_reset(0.5),        // 14
-    P::cont("Osc 3 Coarse Pitch", 0.0, COARSE).with_reset(0.5),         // 15
+    P::cont("Osc 2 Coarse Pitch", 0.25, COARSE).with_origin(0.5),       // 14
+    P::cont("Osc 3 Coarse Pitch", 0.0, COARSE).with_origin(0.5),        // 15
     P::cont("Osc 1 Fine Pitch", 0.5, SIGNED_PERCENT),                   // 16
     P::cont("Osc 2 Fine Pitch", 0.5, SIGNED_PERCENT),                   // 17
     P::cont("Osc 3 Fine Pitch", 0.5, SIGNED_PERCENT),                   // 18
@@ -815,7 +814,7 @@ const THREE_OSC: &[P] = &[
     P::cont("Osc 2 Pan", 0.5, SIGNED_PERCENT),                          // 20
     P::cont("Osc 3 Pan", 0.5, SIGNED_PERCENT),                          // 21
     pct("Osc 2 Mix", 0.5),                                              // 22
-    pct("Osc 3 Mix", 0.25).with_reset(0.5),                             // 23
+    pct("Osc 3 Mix", 0.25).with_origin(0.5),                            // 23
     off_on("Osc 3 = amplitude modulation", 0.0),                        // 24
     off_on("HQ Mode", 0.0),                                             // 25
     pct("Stereo Phase Randomness", 0.0),                                // 26
@@ -898,7 +897,7 @@ const THREE_OSC: &[P] = &[
     P::cont("ModX Envelope Release Tension", 0.5, BIPOLAR_PERCENT),     // 103
     P::cont("ModY Envelope Release Tension", 0.5, BIPOLAR_PERCENT),     // 104
     P::cont("Pitch Envelope Release Tension", 0.5, BIPOLAR_PERCENT),    // 105
-    pct("Volume Envelope Amount", 1.0).with_reset(0.5),                 // 106
+    pct("Volume Envelope Amount", 1.0).with_origin(0.5),                // 106
     pct("ModX Envelope Amount", 0.5),                                   // 107
     pct("ModY Envelope Amount", 0.5),                                   // 108
     pct("Pitch Envelope Amount", 0.5),                                  // 109

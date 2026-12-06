@@ -39,7 +39,7 @@ static PARAM_SPECS: [P; PARAMS] = {
             fmt: Fmt::new(0, " %").sign(Sign::Positive),
         },
     )
-    .with_reset(0.5);
+    .with_origin(0.5);
     p[m::GAIN] = P::cont(
         "Gain",
         DEFAULTS[m::GAIN],

@@ -33,7 +33,7 @@
 //! half-size is its disc radius. Only a press that picks a handle takes the drag; one from elsewhere scrolls the rack
 //! as before. A drag moves the picked handle only when the pointer moves at least 0.1 s after the press. The double
 //! tap is two presses on the same handle less than 0.3 s apart, neither of which dragged, and a band's defaults are
-//! The registry's reset values.
+//! the registry's defaults, a new module's values.
 
 use std::f32::consts::PI;
 
@@ -214,7 +214,7 @@ pub(super) fn touch(
             if let (Some(k), true, Some(spec)) = (k, double, module_spec(module.type_id)) {
                 for p in [(h.gain)(k), (h.freq)(k)] {
                     if let Some(s) = spec.params.get(p) {
-                        write(module, p, s.reset, &mut set);
+                        write(module, p, s.default, &mut set);
                     }
                 }
             }

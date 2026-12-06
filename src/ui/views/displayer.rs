@@ -55,6 +55,24 @@ pub struct State {
 pub fn under_views(state: &mut State, ui: &egui::Ui, s: &DisplayerSettings) {
     state.slot = (s.display == Display::Background && s.file().is_some())
         .then(|| (ui.layer_id(), ui.painter().add(Shape::Noop)));
+    let ctx = ui.ctx();
+    let pass = state.slot.is_some().then(|| ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.insert_temp(Id::new(BEHIND), pass));
+}
+
+/// Where [`under_views`] notes the pass in which the picture lies behind the views.
+const BEHIND: &str = "displayer behind the views";
+
+/// The alpha a view draws a backdrop of small tiles at (the drum step grid's cells, the drum mixer's row bands), which
+/// [`behind`] cannot tell from buttons: [`BACKDROP_ALPHA`] while the picture lies behind the views this pass, else 1.
+pub fn backdrop_alpha(ctx: &egui::Context) -> f32 {
+    let pass = ctx
+        .data(|d| d.get_temp::<Option<u64>>(Id::new(BEHIND)))
+        .flatten();
+    match pass == Some(ctx.cumulative_pass_nr()) {
+        true => BACKDROP_ALPHA,
+        false => 1.0,
+    }
 }
 
 /// Each frame before the views: loads what the settings show and moves the video to the transport (`tick` at `bpm`).

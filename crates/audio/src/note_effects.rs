@@ -1474,11 +1474,14 @@ impl LiveNoteChain {
         let Some(arp) = self.stages[stage].arp.as_mut() else {
             return;
         };
-        // In time order, a note-off before a note-on at the same beat; none before where it stopped.
+        // In time order, events at the same beat in the order they happened (stable): a key let go and pressed again
+        // there is its note-off then its note-on, and one pressed and let go inside one block its note-on then its
+        // note-off (sorting every note-off first made that key held for good, and the arp played on). None before
+        // where it stopped.
         let input = &mut arp.input;
         for i in 1..input.len() {
             let mut j = i;
-            let key = |e: &InputNoteEvent| (e.beat, e.kind == NoteKind::On);
+            let key = |e: &InputNoteEvent| e.beat;
             while j > 0
                 && key(&input[j - 1])
                     .partial_cmp(&key(&input[j]))

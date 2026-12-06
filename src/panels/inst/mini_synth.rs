@@ -281,8 +281,8 @@ mod tests {
     use crate::panels::is_bipolar;
     use crate::params::module_spec;
 
-    /// A knob draws bipolar exactly when its reset is 0.5: MiniSynth passes 0.5 for `Modifier`, `Noise` and
-    /// `LFO Rate`, `Transp` and `AMNT` reset to their 0.5 default, and the FX knobs reset to 0.
+    /// A knob draws bipolar exactly when its origin is 0.5: `Modifier`, `Noise` and `LFO Rate` are drawn from 0.5,
+    /// `Transp` and `AMNT` from their 0.5 default, and the FX knobs from 0.
     #[test]
     fn the_knobs_that_reset_to_one_half_are_bipolar() {
         let spec = module_spec(0).unwrap();
@@ -293,11 +293,11 @@ mod tests {
             if leaf.widget == Widget::Knob {
                 assert_eq!(
                     is_bipolar(leaf, Some(pspec)),
-                    pspec.reset == 0.5,
+                    pspec.origin == 0.5,
                     "{}",
                     leaf.label
                 );
-                if pspec.reset == 0.5 {
+                if pspec.origin == 0.5 {
                     bipolar.push(leaf.label);
                 }
             }

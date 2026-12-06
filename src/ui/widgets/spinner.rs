@@ -1,14 +1,12 @@
-//! The spinner: a caption, the current item's text and a `^` and a `v` chevron. A tap on the text opens the inverted
-//! popup of items with the current one marked; a tap on a chevron steps to the previous or next item.
-//!
-//! `^` is the item above in the popup list (the previous one), `v` the next, and neither wraps. The chevron zones are
-//! the body above and below the value text, full width, which leaves the caption and the text to the popup.
+//! The spinner: a caption, the current item's text and a `^` and a `v` chevron. Honeydew change: the chevrons only
+//! mark it as a list; a tap anywhere on it (on a chevron too) opens the inverted popup of items with the current one
+//! marked, and nothing steps the value.
 //!
 //! The popup can run over several columns ([`Control::column_len`], the Arpeggiator's 3 × 8) and show items that
-//! cannot be picked ([`Control::disabled_items`], the Scale's `Custom`); the chevrons skip those.
+//! cannot be picked ([`Control::disabled_items`], the Scale's `Custom`).
 
 use eframe::egui::{
-    Align2, Id, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, WidgetInfo, WidgetType, pos2,
+    Align2, Id, Pos2, Response, Sense, Shape, Stroke, Ui, WidgetInfo, WidgetType, pos2,
 };
 
 use super::{Control, close_popup, popup_anchor, through_index};
@@ -22,10 +20,6 @@ const VALUE_FONT: FontSize = FontSize::Pt10;
 const APEX: f32 = 0.85;
 /// A chevron's arms reach this far sideways and back from the apex, in t (4 t by 4 t).
 const ARM: f32 = 4.0;
-/// Taps farther than this from the value centre, in U, are chevron taps: halfway between the text's edge and the
-/// chevron's inner end.
-const TEXT_ZONE: f32 = 0.5;
-
 /// Which chevron: `^` above the value or `v` below it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Chevron {
@@ -46,18 +40,6 @@ fn chevron(center: Pos2, which: Chevron, u: f32, t: f32) -> [Pos2; 3] {
         pos2(center.x, apex_y),
         pos2(center.x + arm, arm_y),
     ]
-}
-
-/// The tap zones of `^` and `v`: the parts of `body` more than half a U above and below its centre.
-fn zones(body: Rect, u: f32) -> (Rect, Rect) {
-    let (above, below) = (
-        body.center().y - TEXT_ZONE * u,
-        body.center().y + TEXT_ZONE * u,
-    );
-    (
-        body.with_max_y(above.clamp(body.top(), body.bottom())),
-        body.with_min_y(below.clamp(body.top(), body.bottom())),
-    )
 }
 
 /// The id of spinner `id`'s item popup.
@@ -112,18 +94,6 @@ pub(super) fn combo_info(c: &Control, item: &str) -> WidgetInfo {
     }
 }
 
-/// The item index after tapping `which` on a list of `len` items: the previous or the next one that is not
-/// `disabled`, and the end stays.
-fn step(index: usize, len: usize, which: Chevron, disabled: &[usize]) -> usize {
-    let index = index.min(len.saturating_sub(1));
-    let pickable = |i: &usize| !disabled.contains(i);
-    let next = match which {
-        Chevron::Up => (0..index).rev().find(pickable),
-        Chevron::Down => (index + 1..len).find(pickable),
-    };
-    next.unwrap_or(index)
-}
-
 /// The popup's items: one per label, `column_len` to a column (all in one when `None`), the current one flagged and
 /// the `disabled` ones dimmed. Each carries its own index, which is what picking it selects.
 fn popup_items(
@@ -152,8 +122,8 @@ pub fn spinner(ui: &mut Ui, cx: &UiCtx, c: &Control, items: &[&str], value: &mut
 }
 
 /// A spinner that is not a parameter: it edits the index of the current item. Only `c.id`, `c.rect`, `c.label`,
-/// `c.label_font`, `c.channel`, `c.disabled`, `c.value_text` (it reserves the bottom strip), and the popup's and
-/// chevrons' `c.column_len` and `c.disabled_items` matter. An index past the end reads as the last item, and is only
+/// `c.label_font`, `c.channel`, `c.disabled`, `c.value_text` (it reserves the bottom strip), and the popup's
+/// `c.column_len` and `c.disabled_items` matter. An index past the end reads as the last item, and is only
 /// replaced when the user picks one.
 pub fn spinner_index(
     ui: &mut Ui,
@@ -169,7 +139,7 @@ pub fn spinner_index(
 
 /// A [`spinner_index`] whose popup the caller lays out instead of one column of `items`: for pickers with columns and
 /// headers, such as `Project Scale`. `grid` builds the popup's items for the current index, only while the popup is
-/// open; each item's id is an index into `items`, which the chevrons step through in order.
+/// open; each item's id is an index into `items`.
 pub fn spinner_grid(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -178,7 +148,7 @@ pub fn spinner_grid(
     index: &mut usize,
     grid: impl FnOnce(usize) -> Vec<PopupItem<usize>>,
 ) -> Response {
-    let (m, n) = (cx.m, items.len());
+    let n = items.len();
     let current = (*index).min(n.saturating_sub(1));
     let sense = if c.disabled || n == 0 {
         Sense::hover()
@@ -186,23 +156,12 @@ pub fn spinner_grid(
         Sense::click()
     };
     let mut response = focus::interact(ui, c.rect, c.id, sense);
-    let (_, body, _) = c.strips(m);
-    let mut picked = None;
-
-    // The tap decides first: a chevron steps, anything else opens the popup, centred on the control.
+    // A tap anywhere opens the popup, centred on the control.
     if response.clicked() {
-        let at = response.interact_pointer_pos().unwrap_or(c.rect.center());
-        let (up, down) = zones(body, m.u(1.0));
-        if up.contains(at) {
-            picked = Some(step(current, n, Chevron::Up, c.disabled_items));
-        } else if down.contains(at) {
-            picked = Some(step(current, n, Chevron::Down, c.disabled_items));
-        } else {
-            open_popup(ui, c.id, c.rect.center());
-        }
+        open_popup(ui, c.id, c.rect.center());
     }
     // Act on what was picked, not on the fact that something was.
-    picked = grid_popup(ui, cx, c.id, || grid(current)).or(picked);
+    let picked = grid_popup(ui, cx, c.id, || grid(current));
     let current = match picked {
         Some(i) if i != current => {
             *index = i;
@@ -254,7 +213,7 @@ fn paint(ui: &Ui, cx: &UiCtx, c: &Control, item: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{pos2, vec2};
+    use eframe::egui::{Rect, pos2, vec2};
 
     fn near(a: Pos2, b: Pos2) -> bool {
         (a - b).length() < 1e-3
@@ -274,55 +233,6 @@ mod tests {
         assert!(near(down[1], pos2(300.0, 400.0 + 72.25)), "{down:?}");
         assert!(near(down[0], pos2(276.0, 400.0 + 72.25 - 24.0)), "{down:?}");
         assert!(near(down[2], pos2(324.0, 400.0 + 72.25 - 24.0)), "{down:?}");
-    }
-
-    #[test]
-    fn the_tap_zones_cover_the_chevrons_and_leave_the_value_to_the_popup() {
-        let (u, t) = (32.0, 2.0);
-        let body = Rect::from_min_size(pos2(100.0, 124.0), vec2(96.0, 104.0));
-        let centre = body.center();
-        let (up, down) = zones(body, u);
-        assert!(body.contains_rect(up) && body.contains_rect(down));
-        // Each chevron's three points are inside its own zone, and the value text is in neither.
-        for p in chevron(centre, Chevron::Up, u, t) {
-            assert!(up.contains(p) && !down.contains(p), "{p:?}");
-        }
-        for p in chevron(centre, Chevron::Down, u, t) {
-            assert!(down.contains(p) && !up.contains(p), "{p:?}");
-        }
-        assert!(!up.contains(centre) && !down.contains(centre));
-        // Full width: a tap beside the chevron counts too.
-        assert!(up.contains(pos2(body.left() + 1.0, body.top() + 1.0)));
-        assert!(down.contains(pos2(body.right() - 1.0, body.bottom() - 1.0)));
-    }
-
-    #[test]
-    fn up_steps_to_the_previous_item_down_to_the_next_and_both_clamp() {
-        use Chevron::{Down, Up};
-        let step = |index, len, which| step(index, len, which, &[]);
-        assert_eq!(step(2, 5, Up), 1);
-        assert_eq!(step(2, 5, Down), 3);
-        // The ends do not wrap.
-        assert_eq!(step(0, 5, Up), 0);
-        assert_eq!(step(4, 5, Down), 4);
-        assert_eq!(step(0, 1, Up), 0);
-        assert_eq!(step(0, 1, Down), 0);
-        assert_eq!(step(0, 0, Down), 0);
-        assert_eq!(step(3, 0, Up), 0);
-        // An index past the end (stale state) comes back into range.
-        assert_eq!(step(9, 5, Down), 4);
-        assert_eq!(step(9, 5, Up), 3);
-    }
-
-    #[test]
-    fn the_chevrons_skip_disabled_items_and_stay_when_none_is_left() {
-        use Chevron::{Down, Up};
-        assert_eq!(step(1, 5, Down, &[2]), 3);
-        assert_eq!(step(3, 5, Up, &[2]), 1);
-        assert_eq!(step(1, 5, Down, &[2, 3, 4]), 1);
-        assert_eq!(step(1, 5, Up, &[0]), 1);
-        // From a disabled current item (the Scale's `Custom`) the chevrons lead back to the others.
-        assert_eq!(step(4, 5, Up, &[4]), 3);
     }
 
     #[test]

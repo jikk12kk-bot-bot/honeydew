@@ -755,12 +755,12 @@ fn a_module_param_track_shows_a_menu_fill_slider_bound_to_the_param() {
     let v = rig.song.channels[1].param(target).unwrap();
     assert!((v - (v0 + 0.1).min(1.0)).abs() < 1e-3, "{v0} → {v}");
     assert_eq!(rig.changes.last(), Some(&(1, target, v)));
-    // A double tap: the param's reset value.
+    // A double tap: the param's default.
     let spec = crate::app::auto_record::spec(&rig.song.channels[1], target).unwrap();
     let at = pos2(module.left() + 0.5 * U + v * len, module.center().y);
     rig.tap(at);
     rig.tap(at);
-    assert_eq!(rig.song.channels[1].param(target), Some(spec.reset));
+    assert_eq!(rig.song.channels[1].param(target), Some(spec.default));
 }
 
 #[test]

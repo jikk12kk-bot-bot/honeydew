@@ -428,43 +428,6 @@ fn a_soundfont_cut_off_in_its_samples_shows_the_error_and_the_engine_stays_silen
 }
 
 #[test]
-fn the_cards_arrows_step_round_the_soundfont_files_of_its_folder() {
-    // Issue #120: ◀ and ▶ beside the card's name load the previous and next SoundFont file of the folder
-    // the one it plays is in, as the picker lists them, round and round; with none they do nothing. Each loads as a
-    // pick of it does, naming the module, with no undo step; one that does not read shows its error in the panel.
-    let mut rig = with_soundfonts();
-    let strings = soundfont(&[("Violin", 0, 0)]);
-    (rig.app.files).keep_user_file(Path::new("My SoundFonts/Strings.sf2"), strings);
-    let steps = rig.app.history.steps();
-    let card = Id::new(("rack", CHANNEL)).with(("rack card", PLAYER));
-    rig.click_id(card.with("Next preset"));
-    rig.frame(vec![]);
-    assert_eq!(sf2d(&rig), None);
-    assert_eq!(rig.take(), Vec::<String>::new());
-    // `Piano`'s first patch, from the spinner's picker (`My SoundFonts`: `Broken`, `Piano`, `Strings`).
-    rig.click_id(control(PATCH));
-    for row in [1, 1, 0] {
-        picker_row(&mut rig, row);
-    }
-    close_picker(&mut rig);
-    rig.take();
-    for (arrow, file) in [
-        ("Next preset", "Strings"),
-        ("Next preset", "Broken"),
-        ("Previous preset", "Strings"),
-    ] {
-        rig.click_id(card.with(arrow));
-        rig.frame(vec![]);
-        assert_eq!(sf2d(&rig), in_my_soundfonts(&format!("{file}.sf2"), 0));
-        assert_eq!(player_module(&rig).file.preset_name, file);
-        assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"], "{file}");
-    }
-    rig.frame(vec![]);
-    assert!(shows(&rig, "Violin"));
-    assert_eq!(rig.app.history.steps(), steps);
-}
-
-#[test]
 fn a_patch_pick_plays_a_short_note_of_it_until_the_next_pick_or_the_close() {
     // Issue #120: once the pick's engine is in, the patch plays note 60 on the channel, as a live note.
     let mut rig = with_soundfonts();

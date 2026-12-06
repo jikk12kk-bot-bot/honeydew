@@ -136,18 +136,11 @@ pub(crate) fn is_bipolar(leaf: &Leaf, pspec: Option<&ParamSpec>) -> bool {
     pspec.map_or(leaf.default == 0.5, ParamSpec::bipolar)
 }
 
-/// The Arpeggiator's module type.
-const ARPEGGIATOR_TYPE: u16 = 51;
-
-/// What a double tap and `Reset` set on `leaf` of a module of type `type_id`, bound to the param `pspec` describes
-/// (if any): the registry's ([`ParamSpec::reset`]), else for a control without a param its default. The
-/// Arpeggiator's knobs reset to 0; only the reset, their rings keep the registry's origin
-/// ([`is_bipolar`]).
-pub(crate) fn reset_of(leaf: &Leaf, pspec: Option<&ParamSpec>, type_id: u16) -> f32 {
-    if type_id == ARPEGGIATOR_TYPE && leaf.widget == Widget::Knob {
-        return 0.0;
-    }
-    pspec.map_or(leaf.default, |s| s.reset)
+/// What a double tap and `Reset` set on `leaf`, bound to the param `pspec` describes (if any): the value a new
+/// module starts with, the registry's default ([`ParamSpec::default`]), else for a control without a param its
+/// default. Every control of every module alike; the ring's origin ([`is_bipolar`]) is only the drawing.
+pub(crate) fn reset_of(leaf: &Leaf, pspec: Option<&ParamSpec>) -> f32 {
+    pspec.map_or(leaf.default, |s| s.default)
 }
 
 /// The item a setting is on: settings of lists and spinners hold the item index itself, toggles and buttons 0 or 1.
@@ -723,7 +716,7 @@ pub fn show(
         };
         // A DW Sampler's program resets its Attack and Release to the values it set.
         let program = leaf.param.and_then(|p| module.program_reset(p));
-        let reset = program.unwrap_or_else(|| reset_of(leaf, pspec, module.type_id));
+        let reset = program.unwrap_or_else(|| reset_of(leaf, pspec));
         // Honeydew change: every slider with a value shows it underneath, in its value strip, as `Reference`'s
         // `440 Hz`; a short one's strip narrows so its track keeps room ([`Control::strips`]).
         let has_text = leaf.value_fn.is_some() || pspec.is_some();

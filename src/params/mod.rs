@@ -117,10 +117,10 @@ pub struct ParamSpec {
     pub name: &'static str,
     pub default: f32,
     pub kind: ParamKind,
-    /// The value the control is created with besides the default: the
-    /// default, except for a few MiniSynth and 3x Osc controls. The knob ring and slider fill
-    /// grow away from it.
-    pub reset: f32,
+    /// Where the knob ring and slider fill grow from: the default, except for a few controls (3x Osc's coarse
+    /// pitches, the Modulator's Amount, …) drawn from the centre or from the start. Only the drawing: a double tap
+    /// and `Reset` set the default, the value a new module starts with.
+    pub origin: f32,
     /// The automation lane's value texts where they differ from the control's: `kind` holds the UI
     /// labels the panels show, this the automation texts (MiniSynth `OSC Kind` "SQR+SAW" for the UI's
     /// "SAW + SQUARE"; SuperSaw's mode menu reads "0…100"). `None`: the same as [`ParamSpec::display_text`].
@@ -139,7 +139,7 @@ impl ParamSpec {
             name,
             default,
             kind: ParamKind::Toggle,
-            reset: default,
+            origin: default,
             automation: None,
             record_snap: None,
         }
@@ -150,7 +150,7 @@ impl ParamSpec {
             name,
             default,
             kind: ParamKind::Menu { items },
-            reset: default,
+            origin: default,
             automation: None,
             record_snap: None,
         }
@@ -174,7 +174,7 @@ impl ParamSpec {
             name,
             default,
             kind: ParamKind::Continuous { display },
-            reset: default,
+            origin: default,
             automation: None,
             record_snap: None,
         }
@@ -185,9 +185,9 @@ impl ParamSpec {
         Self::cont(name, default, Display::Generic)
     }
 
-    /// The same param with reset value `reset` ([`ParamSpec::reset`]).
-    pub const fn with_reset(self, reset: f32) -> Self {
-        Self { reset, ..self }
+    /// The same param drawn from `origin` ([`ParamSpec::origin`]).
+    pub const fn with_origin(self, origin: f32) -> Self {
+        Self { origin, ..self }
     }
 
     /// The same param with automation texts `kind` ([`ParamSpec::automation`]).
@@ -206,10 +206,10 @@ impl ParamSpec {
         }
     }
 
-    /// Rests at the middle: knob rings and slider thumbs grow with |v − 0.5| and fills start at the centre. That is a
-    /// reset value of exactly 0.5, whatever the range.
+    /// Rests at the middle: knob rings and slider thumbs grow with |v − 0.5| and fills start at the centre. That is an
+    /// origin of exactly 0.5, whatever the range.
     pub fn bipolar(&self) -> bool {
-        self.reset == 0.5
+        self.origin == 0.5
     }
 
     /// The value text the control shows for normalised `v`, in the default [`TextCx`] (no module, 0 BPM, no audio).

@@ -779,7 +779,8 @@ pub(crate) fn row_headers(
         let page = Rect::from_x_y_ranges(l.header_right()..=l.column_right(), header.y_range());
         let band = page.with_max_y(page.bottom() - 1.0 / l.ppp);
         if band.is_positive() {
-            painter.rect_filled(band, 0.0, module_fill);
+            let alpha = crate::ui::views::displayer::backdrop_alpha(ui.ctx());
+            painter.rect_filled(band, 0.0, module_fill.gamma_multiply(alpha));
         }
         if selected {
             *press = response.is_pointer_button_down_on();
@@ -1138,7 +1139,11 @@ impl StepSeqView {
             hits: &hits,
             loop_steps: loop_beats * d as f64,
             d,
-            shades: [colors.control_fill, colors.module_fill].map(|c| c.to_color32()),
+            // See-through over the Displayer's background picture, as the other views' backdrops are.
+            shades: [colors.control_fill, colors.module_fill].map(|c| {
+                let alpha = crate::ui::views::displayer::backdrop_alpha(ui.ctx());
+                c.to_color32().gamma_multiply(alpha)
+            }),
             bg,
             text,
             tints: hit_tints(colors, color, prop),

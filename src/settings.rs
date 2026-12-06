@@ -443,6 +443,11 @@ pub struct Settings {
     /// default; off, they cover it.
     #[serde(rename = "pickerKeys")]
     pub picker_keys: bool,
+    /// `Pick modules from a dropdown` (our own key, 0.0.21): `Add Module`, `Insert above` / `Insert below` and `Replace`
+    /// open a dropdown grid of the modules, a column per section ([`crate::ui::modules_browser::dropdown_items`]),
+    /// instead of the Modules side browser. Off by default.
+    #[serde(rename = "moduleDropdown")]
+    pub module_dropdown: bool,
     /// The channel rack's edge tab's place (our own key, 0.5.3): where a drag left it, as a share of the
     /// space the content area leaves it down the screen's right edge, 0 at the top, 1 at the bottom, kept over restarts
     /// and resizes. 0.5 (centred) by default ([`crate::ui::rack::rack_tab`]).
@@ -583,6 +588,7 @@ impl Default for Settings {
             rack_tab_shift: 0.0,
             graph_tab_shift: 0.0,
             picker_keys: true,
+            module_dropdown: false,
             rack_tab_place: 0.5,
             write_tags: true,
             input_gain_db: 0.0,
@@ -1114,6 +1120,7 @@ mod tests {
             rack_tab_shift: 2.25,
             graph_tab_shift: -3.5,
             picker_keys: !d.picker_keys,
+            module_dropdown: !d.module_dropdown,
             rack_tab_place: 0.25,
             write_tags: !d.write_tags,
             input_gain_db: 6.5,
@@ -1151,6 +1158,7 @@ mod tests {
         assert!(!d.multi_core && d.low_latency == 0 && !d.background_audio);
         assert!(!d.multitrack_recording);
         assert!(!d.key_names && !d.middle_c_is_c4 && !d.continuous_scroll);
+        assert!(!d.module_dropdown);
         // `NATIVE`, `Classic Gray`, `100%`.
         assert_eq!(d.sound_mode, DEFAULT_SOUND_MODE);
         assert_eq!(d.theme, 0);

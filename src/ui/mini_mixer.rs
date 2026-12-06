@@ -751,7 +751,7 @@ fn sub_slider(
     let control = Control {
         menu: ParamMenu::bound(links::has(&linked, target.instance_id, target.param)),
         value_above: Some(Align::Min),
-        ..Control::new(id, r, "", ink, spec.reset)
+        ..Control::new(id, r, "", ink, spec.default)
     };
     // The slider's track and thumb rim are `controlFill`: lend it `menuFill` in that role.
     // ponytail: a theme clone per drawn sub-track slider; a slider colour option if it ever shows in a profile.

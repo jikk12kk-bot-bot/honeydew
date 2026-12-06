@@ -2,7 +2,6 @@
 //! module's `CSTM` `PATH` with no undo step (the rack is not covered by undo), the OSC tab names the file, and the
 //! rebuilt engine plays the shape.
 
-use std::f64::consts::TAU;
 use std::path::Path;
 
 use eframe::egui::Id;
@@ -14,14 +13,11 @@ use crate::flm::chunk::{ContentPath, ContentRoot};
 use crate::sample_cache::SampleKey;
 use crate::sample_cache::tests::wav;
 use crate::ui::picker_preview::LOADING;
-use honeydew_audio::builtin_shapes::VOWEL_A_FORMANTS;
 use honeydew_audio::device::AudioRenderer;
 
 /// The 3x Osc's channel (after the rig's MiniSynth), and its instrument's instance id.
 const CHANNEL: usize = 2;
 const OSC: i32 = 2;
-/// Osc 1's Shape spinner (`#2.1` on the OSC tab).
-const SHAPE_1: u32 = 12100;
 
 /// [`Rig::with_synth`] with our factory (the rig leaves it out), a 3x Osc channel (2), its rack open, with an empty log.
 fn with_three_osc() -> Rig {
@@ -35,25 +31,9 @@ fn with_three_osc() -> Rig {
     rig
 }
 
-fn control(n: u32) -> Id {
-    Id::new(("rack", CHANNEL))
-        .with(("module panel", OSC))
-        .with(n)
-}
-
 /// Waits out the picker's slide-in and clicks its row `i`; a pick decoding on the worker lands before it returns.
 fn picker_row(rig: &mut Rig, i: usize) {
     super::rack_wiring::picker_row(rig, i);
-}
-
-/// Osc 1's Shape `v` chevron: the next shape down the menu.
-fn next_shape(rig: &mut Rig) {
-    let r = rig.ctx.read_response(control(SHAPE_1)).unwrap().rect;
-    rig.click(pos2(r.center().x, r.bottom() - 0.1 * U));
-}
-
-fn osc(rig: &Rig) -> &crate::song::ModuleInstance {
-    rig.app.song.find_module(CHANNEL, OSC).unwrap()
 }
 
 fn picker() -> Overlay {
@@ -74,14 +54,6 @@ fn user_path(relative: &str) -> ContentPath {
     }
 }
 
-/// The message overlay's lines, if one shows.
-fn message(rig: &Rig) -> Option<Vec<String>> {
-    rig.overlays().into_iter().find_map(|o| match o {
-        Overlay::Message { lines, .. } => Some(lines),
-        _ => None,
-    })
-}
-
 fn app_path(relative: &str) -> ContentPath {
     ContentPath::Shorthand {
         root: ContentRoot::App,
@@ -96,118 +68,6 @@ fn texts(rig: &Rig) -> Vec<String> {
         _ => None,
     });
     texts.collect()
-}
-
-/// Steps osc 1's Shape from Sine to `Custom`, the last item: only that step opens the picker.
-fn pick_custom(rig: &mut Rig) {
-    for _ in 0..5 {
-        next_shape(rig);
-        assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
-    }
-    next_shape(rig);
-    assert_eq!(osc(rig).params[1], 1.0, "Custom");
-    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), picker()]);
-}
-
-#[test]
-fn custom_opens_the_picker_whose_pick_sets_the_path_with_no_undo_step() {
-    let mut rig = with_three_osc();
-    let steps = rig.app.history.steps();
-    pick_custom(&mut rig);
-    rig.take();
-    // My Files, then our six shapes in index order (`builtin_shapes::SHAPES` is definition order).
-    for _ in 0..3 {
-        rig.frame(vec![]);
-    }
-    let shown = texts(&rig);
-    let rows = [
-        "My Files",
-        "Glass",
-        "Grit",
-        "Reed",
-        "Thin Pulse",
-        "Vowel A",
-        "Vowel O",
-    ];
-    let at = |name: &str| shown.iter().position(|t| t == name);
-    let order: Vec<_> = rows
-        .iter()
-        .map(|r| at(r).unwrap_or_else(|| panic!("{r}")))
-        .collect();
-    assert!(order.is_sorted(), "{shown:?}");
-    picker_row(&mut rig, 5);
-    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
-    let vowel = app_path("Built-in/Shapes/Vowel A.wav");
-    assert_eq!(shape_path(osc(&rig)), Some(vowel.clone()));
-    assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
-    // The OSC tab names it.
-    rig.frame(vec![]);
-    assert!(texts(&rig).iter().any(|t| t == "Vowel A"));
-    // The `PATH` saves and loads.
-    let read = crate::flm::read(&crate::flm::write(&rig.app.song).unwrap()).unwrap();
-    assert_eq!(
-        shape_path(read.find_module(CHANNEL, OSC).unwrap()),
-        Some(vowel)
-    );
-    // No undo step, for the pick or for Custom.
-    assert_eq!(rig.app.history.steps(), steps);
-}
-
-#[test]
-fn a_cancel_changes_nothing_and_a_user_file_takes_its_user_path() {
-    let mut rig = with_three_osc();
-    let name = "A custom waveform with a long file name";
-    let file = format!("My Samples/{name}.wav");
-    rig.app
-        .files
-        .keep_user_file(Path::new(&file), wav(&[0, 9000, 0, -9000]));
-    pick_custom(&mut rig);
-    rig.frame(vec![]);
-    let song = rig.app.song.clone();
-    rig.take();
-    rig.frame(escape());
-    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
-    assert_eq!((rig.app.song == song, rig.take()), (true, vec![]));
-    // Custom again (away and back) opens it again: the shortcut `My Samples`, the file.
-    rig.app.song.channels[CHANNEL]
-        .rack
-        .get_mut(OSC)
-        .unwrap()
-        .params[1] = 5.0 / 6.0;
-    next_shape(&mut rig);
-    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), picker()]);
-    for row in [1, 0] {
-        picker_row(&mut rig, row);
-    }
-    assert_eq!(shape_path(osc(&rig)), Some(user_path(&file)));
-    // Truncated, keeping 5 tail characters.
-    rig.frame(vec![]);
-    let shown = texts(&rig);
-    let label = shown
-        .iter()
-        .find(|t| t.ends_with(" name") && t.contains("..."));
-    let (head, _) = label
-        .unwrap_or_else(|| panic!("{shown:?}"))
-        .split_once("...")
-        .unwrap();
-    assert!(name.starts_with(head) && head.len() > 5, "{head}");
-}
-
-#[test]
-fn the_picker_closes_when_its_module_goes_or_becomes_another_type() {
-    let mut rig = with_three_osc();
-    pick_custom(&mut rig);
-    rig.app.song.channels[CHANNEL].rack.modules.clear();
-    rig.frame(vec![]);
-    assert!(!rig.overlays().contains(&picker()));
-    // Another type under the same instance id (an undo under the picker): its pick would be no 3x Osc's.
-    let mut rig = with_three_osc();
-    pick_custom(&mut rig);
-    rig.frame(vec![]);
-    let module = rig.app.song.channels[CHANNEL].rack.get_mut(OSC).unwrap();
-    *module = crate::song::ModuleInstance::new(0, OSC);
-    rig.frame(vec![]);
-    assert!(!rig.overlays().contains(&picker()));
 }
 
 #[test]
@@ -233,147 +93,11 @@ fn the_picker_follows_its_channel_when_an_earlier_one_comes_back() {
     assert_eq!((path(&rig, 2), path(&rig, 3)), (None, Some(vowel)));
 }
 
-#[test]
-fn a_file_that_does_not_decode_shows_the_error_and_changes_nothing() {
-    let mut rig = with_three_osc();
-    rig.app
-        .files
-        .keep_user_file(Path::new("My Samples/Broken.wav"), b"RIFF".to_vec());
-    pick_custom(&mut rig);
-    rig.frame(vec![]);
-    let song = rig.app.song.clone();
-    rig.take();
-    for row in [1, 0] {
-        picker_row(&mut rig, row);
-    }
-    let lines = message(&rig).expect("a message");
-    assert_eq!(lines[0], crate::project_files::LOAD_FAILED);
-    assert!(!rig.overlays().contains(&picker()));
-    assert_eq!((rig.app.song == song, rig.take()), (true, vec![]));
-}
-
-#[test]
-fn a_pick_tries_a_missing_file_again() {
-    // A song's `PATH` names a file that is not there; once it is, picking it decodes it (a new pick forgets what
-    // was missing).
-    let mut rig = with_three_osc();
-    let file = "My Samples/Wave.wav";
-    let module = rig.app.song.channels[CHANNEL].rack.get_mut(OSC).unwrap();
-    crate::project_files::load_pick(module, Path::new(file), &[], Some(user_path(file))).unwrap();
-    rig.app.song_edited(SongEdit::Final, 0);
-    let key = SampleKey::File(user_path(file));
-    assert!(rig.app.audio.samples.missing().any(|k| *k == key));
-    rig.app
-        .files
-        .keep_user_file(Path::new(file), wav(&[0, 9000, 0, -9000]));
-    pick_custom(&mut rig);
-    for row in [1, 0] {
-        picker_row(&mut rig, row);
-    }
-    assert_eq!(shape_path(osc(&rig)), Some(user_path(file)));
-    assert!(rig.app.audio.samples.shape(&key).is_some());
-}
-
 /// Holds the pickers' worker until the guard drops: a pick stays loading.
 fn hold() -> std::sync::MutexGuard<'static, ()> {
     crate::ui::views::preset_picker::WORKER_HOLD
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-#[test]
-fn a_custom_shape_builds_its_table_on_the_worker_while_its_picker_hides_and_takes_every_click() {
-    // The picker closes on the pick but waits for it, drawing nothing and taking every click, then goes once it
-    // lands: the table built on the worker, with no undo step.
-    let mut rig = with_three_osc();
-    let file = Path::new("My Samples/Wave.wav");
-    (rig.app.files).keep_user_file(file, wav(&[0, 9000, 0, -9000]));
-    pick_custom(&mut rig);
-    // The shortcut `My Samples`.
-    picker_row(&mut rig, 1);
-    let (steps, shape) = (rig.app.history.steps(), osc(&rig).params[1]);
-    let held = hold();
-    super::rack_wiring::click_row(&mut rig, 0);
-    rig.frame(vec![]);
-    assert!(rig.app.slots.sample_picker.loading());
-    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), picker()]);
-    assert!(!rig.painted("Wave") && !rig.painted(LOADING), "hidden");
-    assert_eq!(shape_path(osc(&rig)), None);
-    // A click on the card under it reaches nothing.
-    next_shape(&mut rig);
-    assert_eq!(osc(&rig).params[1], shape);
-    // Only the worker's decode, from the bytes read at the pick, can build the table now.
-    (rig.app.files).keep_user_file(file, b"RIFF".to_vec());
-    drop(held);
-    super::rack_wiring::worker_done(&mut rig);
-    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
-    let wave = user_path("My Samples/Wave.wav");
-    assert_eq!(shape_path(osc(&rig)), Some(wave.clone()));
-    assert!(
-        rig.app
-            .audio
-            .samples
-            .shape(&SampleKey::File(wave))
-            .is_some()
-    );
-    assert_eq!(rig.app.history.steps(), steps);
-    assert_eq!(
-        crate::ui::views::sample_picker::decodes_here(),
-        0,
-        "decoded on the worker"
-    );
-}
-
-/// The amplitude of the component at `f` Hz in `x` (48 kHz, Hann-windowed DFT).
-fn amp(x: &[f32], f: f64) -> f64 {
-    let n = x.len();
-    let (mut re, mut im, mut sum) = (0.0, 0.0, 0.0);
-    for (i, &v) in x.iter().enumerate() {
-        let w = 0.5 - 0.5 * (TAU * i as f64 / n as f64).cos();
-        let a = TAU * f * i as f64 / 48_000.0;
-        (re, im, sum) = (
-            re + w * v as f64 * a.cos(),
-            im + w * v as f64 * a.sin(),
-            sum + w,
-        );
-    }
-    2.0 * re.hypot(im) / sum
-}
-
-/// Acceptance: a 3x Osc on `Vowel A` plays the vowel: of its first 16 harmonics at A4 the loudest is within one of
-/// The first formant the display draws, where a Saw's is the fundamental.
-#[test]
-fn a_three_osc_on_vowel_a_renders_its_formant() {
-    let mut rig = with_three_osc();
-    pick_custom(&mut rig);
-    picker_row(&mut rig, 5);
-    let harmonics = |song: &Song| {
-        let samples = &rig.app.audio.samples;
-        let mut engine = SongAudioEngine::with_samples(song, 48_000.0, samples).unwrap();
-        engine.note_on(CHANNEL, 69, 1.0);
-        let mut out = vec![0.0; 2 * 48_000];
-        engine.render(&mut out, 2);
-        // The second half, left channel.
-        let left: Vec<f32> = out.iter().step_by(2).skip(24_000).copied().collect();
-        (1..=16)
-            .map(|k| amp(&left, 440.0 * k as f64))
-            .collect::<Vec<_>>()
-    };
-    let loudest = |h: &[f64]| {
-        (1..=16)
-            .max_by(|&a, &b| h[a - 1].total_cmp(&h[b - 1]))
-            .unwrap()
-    };
-    let vowel = harmonics(&rig.app.song);
-    assert!(vowel[loudest(&vowel) - 1] > 0.01, "{vowel:?}");
-    let peak = loudest(&vowel) as f64;
-    assert!(
-        (peak - VOWEL_A_FORMANTS[0]).abs() <= 1.0,
-        "{peak}: {vowel:?}"
-    );
-    let mut saw = rig.app.song.clone();
-    saw.channels[CHANNEL].rack.get_mut(OSC).unwrap().params[1] = 0.5;
-    assert_eq!(loudest(&harmonics(&saw)), 1);
 }
 
 // The Slicer's `LOAD SAMPLE`: it opens the picker, whose pick sets the module's `CSTM` `PATH` with no
