@@ -352,6 +352,10 @@ fn serve(
         let message = value.get("message").cloned().unwrap_or(Value::Null);
         return mcp_message(message, tx, ctx).unwrap_or(Value::Null);
     }
+    // The tools as MCP lists them, and this app's version: the Python adapter lists these, not its own copy.
+    if value.get("action").and_then(Value::as_str) == Some("tools") {
+        return json!({"result": {"tools": tools(), "version": env!("CARGO_PKG_VERSION")}});
+    }
     ask(value, tx, ctx)
 }
 
@@ -517,11 +521,14 @@ fn http(
     if let Some(version) = header("mcp-protocol-version")
         && !PROTOCOLS.contains(&version.as_str())
     {
-        let error = json!({"jsonrpc": "2.0", "id": null,
-            "error": {"code": -32600, "message": format!("Unsupported MCP-Protocol-Version: {version}")}});
+        let message = format!("Unsupported MCP-Protocol-Version: {version}");
+        let error = json!({
+            "jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": message}
+        });
         return respond(stream, 400, "Bad Request", Some(&error), cors);
     }
-    let chunked = header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+    let chunked =
+        header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
     let body = if chunked {
         match read_chunked(stream, bytes[head_end..].to_vec()) {
             Ok(body) => body,
@@ -546,7 +553,9 @@ fn http(
         body
     };
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
-        let error = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}});
+        let error = json!({
+            "jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}
+        });
         return respond(stream, 400, "Bad Request", Some(&error), cors);
     };
     match mcp_message(message, tx, ctx) {
@@ -621,7 +630,9 @@ fn rpc(message: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Option<Valu
             json!({
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "honeydew", "title": "Honeydew", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {
+                    "name": "honeydew", "title": "Honeydew", "version": env!("CARGO_PKG_VERSION")
+                },
                 "instructions": INSTRUCTIONS,
             })
         }
@@ -657,7 +668,8 @@ fn tool_result(response: Value) -> Value {
         return json!({"content": [{"type": "text", "text": text}], "isError": true});
     }
     let result = response.get("result").cloned().unwrap_or(Value::Null);
-    let mut answer = json!({"content": [{"type": "text", "text": result.to_string()}], "isError": false});
+    let text = result.to_string();
+    let mut answer = json!({"content": [{"type": "text", "text": text}], "isError": false});
     if result.is_object() {
         answer["structuredContent"] = result;
     }
@@ -688,7 +700,9 @@ fn tool_action(name: &str, args: &Value) -> Option<Value> {
 /// The tools, as MCP lists them: `control/tools.json`, with their schemas and annotations.
 fn tools() -> &'static Value {
     static TOOLS: OnceLock<Value> = OnceLock::new();
-    TOOLS.get_or_init(|| serde_json::from_str(include_str!("control/tools.json")).expect("the tools are JSON"))
+    TOOLS.get_or_init(|| {
+        serde_json::from_str(include_str!("control/tools.json")).expect("the tools are JSON")
+    })
 }
 
 fn tool_names() -> Vec<&'static str> {

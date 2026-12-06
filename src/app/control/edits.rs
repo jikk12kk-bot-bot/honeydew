@@ -276,7 +276,9 @@ fn resolve_changes(
             (None, Some(name)) => (0..module.params.len())
                 .filter(|&i| module.param_spec(i).is_some())
                 .find(|&i| param_name(module, i).eq_ignore_ascii_case(name.trim()))
-                .ok_or_else(|| format!("{title} has no parameter {name:?}: see get_module_params"))?,
+                .ok_or_else(|| {
+                    format!("{title} has no parameter {name:?}: see get_module_params")
+                })?,
             _ => return Err("give each change an index or a name".into()),
         };
         let spec = (module.param_spec(index))
@@ -693,7 +695,9 @@ fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>
                 (Some(a), Some(b), _) => (a * bar_ticks, b * bar_ticks),
                 (Some(a), None, Some((_, b))) => (a * bar_ticks, b),
                 (None, Some(b), Some((a, _))) => (a, b * bar_ticks),
-                _ => return Err("there is no loop yet: give loop_start_bar and loop_end_bar".into()),
+                _ => {
+                    return Err("there is no loop yet: give loop_start_bar and loop_end_bar".into());
+                }
             };
             if !(a.is_finite() && b.is_finite() && 0.0 <= a && a < b && b <= 4096.0 * bar_ticks) {
                 return Err("the loop must start before it ends, within 4096 bars".into());
@@ -725,9 +729,13 @@ fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>
 }
 
 /// The note or drum clip `clip_id` of `channel`, on track `lane` or the first track holding one with that id.
-fn find_clip(channel: &Channel, clip_id: u32, lane: Option<usize>) -> Result<(usize, &Clip), String> {
+fn find_clip(
+    channel: &Channel,
+    clip_id: u32,
+    lane: Option<usize>,
+) -> Result<(usize, &Clip), String> {
     (channel.lanes.iter().enumerate())
-        .filter(|(i, l)| lane.is_none_or(|n| n == *i))
+        .filter(|(i, _)| lane.is_none_or(|n| n == *i))
         .filter(|(_, l)| matches!(l.kind, LaneKind::Notes | LaneKind::Drums))
         .find_map(|(i, l)| Some((i, l.clips.iter().find(|c| c.id == clip_id)?)))
         .ok_or_else(|| format!("clip {clip_id} is not on channel {}: see get_song", channel.id))
@@ -1015,7 +1023,9 @@ impl HoneydewApp {
         let (channel_id, module_id) = (arg_i32(args, "channel_id")?, arg_i32(args, "module_id")?);
         let ch = &self.song.channels[channel_index(&self.song, channel_id)?];
         let module = (ch.rack.get(module_id))
-            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+            .ok_or_else(|| {
+                format!("module {module_id} is not on channel {channel_id}: see get_rack")
+            })?;
         Ok(json!({
             "channel_id": channel_id,
             "module_id": module_id,
@@ -1079,7 +1089,13 @@ impl HoneydewApp {
     }
 
     /// Sets each (index, value) of `changes` on module `module_id` of channel `channel`, live.
-    fn apply_params(&mut self, channel: usize, module_id: i32, changes: &[(usize, f32)], tick: u64) {
+    fn apply_params(
+        &mut self,
+        channel: usize,
+        module_id: i32,
+        changes: &[(usize, f32)],
+        tick: u64,
+    ) {
         let Some(module) = self.song.channels[channel].rack.get_mut(module_id) else {
             return;
         };
@@ -1160,7 +1176,9 @@ impl HoneydewApp {
             InsertAt::Below(own(id)?)
         } else if let Some(id) = request.replace_module_id {
             if automated(ch, own(id)?) {
-                return Err(format!("module {id} has automation lanes: remove them in Honeydew first"));
+                return Err(format!(
+                    "module {id} has automation lanes: remove them in Honeydew first"
+                ));
             }
             InsertAt::Replace(id)
         } else if let Some(position) = request.position {
@@ -1225,7 +1243,9 @@ impl HoneydewApp {
         let index = channel_index(&self.song, channel_id)?;
         let ch = &self.song.channels[index];
         let module = (ch.rack.get(module_id))
-            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+            .ok_or_else(|| {
+                format!("module {module_id} is not on channel {channel_id}: see get_rack")
+            })?;
         let name = module.title().to_owned();
         if automated(ch, module_id) {
             return Err(format!(
@@ -1246,7 +1266,9 @@ impl HoneydewApp {
         let index = channel_index(&self.song, channel_id)?;
         let rack = &self.song.channels[index].rack;
         let pad = (rack.get(module_id).map(|m| m.pad))
-            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+            .ok_or_else(|| {
+                format!("module {module_id} is not on channel {channel_id}: see get_rack")
+            })?;
         let chain: Vec<i32> = rack.chain(pad).map(|m| m.instance_id).collect();
         let mut from = chain.iter().position(|&id| id == module_id).expect("in its chain");
         let to = position.min(chain.len() - 1);
@@ -1270,7 +1292,9 @@ impl HoneydewApp {
         let (channel_id, module_id) = (request.channel_id, request.module_id);
         let index = channel_index(&self.song, channel_id)?;
         let module = (self.song.channels[index].rack.get(module_id))
-            .ok_or_else(|| format!("module {module_id} is not on channel {channel_id}: see get_rack"))?;
+            .ok_or_else(|| {
+                format!("module {module_id} is not on channel {channel_id}: see get_rack")
+            })?;
         let changes = resolve_changes(module, &request.changes, 64)?;
         self.remember_sound("set module parameters", &[index]);
         self.apply_params(index, module_id, &changes, tick);
@@ -1366,7 +1390,8 @@ impl HoneydewApp {
         })?;
         let name = request.name.as_deref().map(valid_name).transpose()?;
         let at = self.song.channels.len();
-        let index = (self.song.insert_channel(at, kind)).ok_or("the song has all the channels it can")?;
+        let index = (self.song.insert_channel(at, kind))
+            .ok_or("the song has all the channels it can")?;
         if let Some(name) = name {
             self.song.channels[index].name = name;
         }
@@ -1663,18 +1688,18 @@ mod tests {
                 "notes": [{"beat": 0.5, "length_beats": 1.0, "key": 64, "velocity": 200}]}]}}),
             0,
         ));
-        let (channel_id, clip_id) = (made["created"][0]["channel_id"].clone(), made["created"][0]["clip_id"].clone());
-        let clip = ok(call(&mut app, "get_clip", json!({"channel_id": channel_id, "clip_id": clip_id})));
+        let created = &made["created"][0];
+        let (channel_id, clip_id) = (created["channel_id"].clone(), created["clip_id"].clone());
+        let which = json!({"channel_id": channel_id, "clip_id": clip_id});
+        let clip = ok(call(&mut app, "get_clip", which.clone()));
         assert_eq!(clip["start_bar"], 1.0);
         assert_eq!(clip["notes"][0]["key"], 64);
         assert_eq!(clip["notes"][0]["beat"], 0.5);
         let song = ok(call(&mut app, "song", json!({})));
         assert_eq!(song["channels"][0]["clips"][0]["id"], clip_id);
         assert_eq!(song["key"], "C");
-        ok(call(&mut app, "delete_clip", json!({"channel_id": channel_id, "clip_id": clip_id})));
-        assert!(call(&mut app, "get_clip", json!({"channel_id": channel_id, "clip_id": clip_id}))
-            .get("error")
-            .is_some());
+        ok(call(&mut app, "delete_clip", which.clone()));
+        assert!(call(&mut app, "get_clip", which).get("error").is_some());
     }
 
     #[test]
@@ -1690,7 +1715,8 @@ mod tests {
         assert_eq!(app.song.key_root, 6);
         assert!(app.song.play_loop.is_some());
         assert!(call(&mut app, "set_song", json!({"key": "H"})).get("error").is_some());
-        assert_eq!(parse_scale("harmonic minor"), SCALES.iter().position(|s| *s == "Minor Harmonic"));
+        let harmonic = SCALES.iter().position(|s| *s == "Minor Harmonic");
+        assert_eq!(parse_scale("harmonic minor"), harmonic);
         let made = ok(call(&mut app, "create_channel", json!({"kind": "Effect", "name": "Space"})));
         let id = made["channel_id"].clone();
         assert_eq!(made["kind"], "effect");

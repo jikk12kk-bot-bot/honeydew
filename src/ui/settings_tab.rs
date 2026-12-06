@@ -330,7 +330,8 @@ fn hidden(r: &Row) -> bool {
 
 /// Every row of the SETTINGS tab, in order.
 /// `Allow over Wi-Fi`'s warning ([`Kind::McpWifiWarning`]).
-const MCP_WIFI_WARNING: &str = "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
+const MCP_WIFI_WARNING: &str =
+    "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
 const ROWS: [Row; 64] = {
     use Kind::*;
