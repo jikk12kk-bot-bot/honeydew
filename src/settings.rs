@@ -444,8 +444,8 @@ pub struct Settings {
     #[serde(rename = "pickerKeys")]
     pub picker_keys: bool,
     /// `Pick modules from a dropdown` (our own key, 0.0.21): `Add Module`, `Insert above` / `Insert below` and `Replace`
-    /// open a dropdown grid of the modules, a column per section ([`crate::ui::modules_browser::dropdown_items`]),
-    /// instead of the Modules side browser. Off by default.
+    /// open a dropdown of the actions and the module categories, each category's modules opening beside it
+    /// ([`crate::ui::modules_browser::dropdown`]), instead of the Modules side browser. Off by default.
     #[serde(rename = "moduleDropdown")]
     pub module_dropdown: bool,
     /// The channel rack's edge tab's place (our own key, 0.5.3): where a drag left it, as a share of the

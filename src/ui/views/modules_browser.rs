@@ -1,16 +1,16 @@
 //! The Modules browser, adding to a channel's rack.
 
-use eframe::egui::{self, Id, Pos2};
+use eframe::egui::{self, Id, Pos2, vec2};
 
 use super::{AppCtx, Nav, Overlay, preset_picker};
 use crate::plugins;
 use crate::song::ModuleInstance;
 use crate::ui::modules_browser::{
-    BrowserAction, InsertAt, Marks, ModulesBrowser, add_module, add_plugin, dropdown_items,
-    dropdown_pick,
+    BrowserAction, DropdownRow, InsertAt, Marks, ModulesBrowser, add_module, add_plugin, dropdown,
+    dropdown_entries, dropdown_list, dropdown_pick,
 };
 use crate::ui::popup;
-use crate::ui::rack::{Held, Outcome, PresetTarget, hold_removal, paste, takes};
+use crate::ui::rack::{Held, Outcome, PresetTarget, hold_removal, key_layout, paste, takes};
 
 /// The flash of a `Paste` with nothing on the clipboard that the channel takes.
 pub const CANNOT_PASTE: &str = "Cannot paste module";
@@ -33,6 +33,9 @@ pub struct State {
     first: Option<(f32, bool)>,
     /// The module dropdown's centre (Settings `Pick modules from a dropdown`): where the tap that opened it was.
     dropdown_at: Option<Pos2>,
+    /// The module dropdown's open category, by name: kept when it closes, so the next opening shows it open again
+    /// (where the channel has it).
+    dropdown_open: Option<String>,
 }
 
 /// Draws the browser, modal, over the left of the screen. A pick adds the module to `channel`'s rack at `at` (an
@@ -111,11 +114,14 @@ pub fn show(
     apply(state, picker, app, (channel, at), clipboard, action)
 }
 
-/// The module dropdown in the browser's place (Settings `Pick modules from a dropdown`): the grid of
-/// [`dropdown_items`], centred where the tap that opened it was and kept on the screen. A pick does what the browser's
-/// does ([`apply`]: `Rack Preset` and `Instrument` give way to their lists, whose Back brings the dropdown back) and
-/// closes it, an instrument, effect or plugin going first in RECENT; a tap outside, Escape or the channel being gone
-/// close it.
+/// The module dropdown in the browser's place (Settings `Pick modules from a dropdown`): one column of the actions and
+/// the categories ([`dropdown_list`]), centred where the tap that opened it was and kept on the screen. A category's
+/// tap opens its modules in a dropdown beside the list, never over it, from its top, a column to each
+/// [`crate::ui::modules_browser::DROPDOWN_ROWS`] ([`key_layout`], as the Sidechain menu's pads), and keeps the list
+/// open; another category's tap opens that one instead. The category stays open for the next opening. With it open, a
+/// tap on the list acts there; a tap outside both, or Escape, closes both. An action's or module's tap does what the
+/// browser's does ([`apply`]: `Rack Preset` and `Instrument` give way to their lists, whose Back brings the dropdown
+/// back) and closes it, an instrument, effect or plugin going first in RECENT; the channel being gone closes it.
 fn show_dropdown(
     state: &mut State,
     picker: &mut preset_picker::State,
@@ -140,13 +146,60 @@ fn show_dropdown(
         pinned: app.settings.pinned_modules.clone(),
         recent: app.settings.recent_modules.clone(),
     };
-    let items = dropdown_items(takes(ch), &marks);
-    let screen = ctx.content_rect();
-    let center = state.dropdown_at.unwrap_or_else(|| screen.center());
+    let (actions, categories) = dropdown(takes(ch), &marks);
+    let open =
+        (state.dropdown_open.as_ref()).and_then(|o| categories.iter().position(|c| c.0 == *o));
+    let items = dropdown_list(&actions, &categories, open);
+    let bounds = ctx.content_rect();
+    let center = state.dropdown_at.unwrap_or_else(|| bounds.center());
+    let m = app.cx.m;
+    let entries = open.map(|i| dropdown_entries(&categories[i].1));
+    // The list moves aside, if it must, so that the category's dropdown fits beside it.
+    let list = popup::popup_rect(&ctx, &items, center, bounds, m);
+    let (shift, entries_min) = match &entries {
+        Some(e) => key_layout(
+            list,
+            popup::popup_rect(&ctx, e, center, bounds, m).size(),
+            bounds,
+        ),
+        None => (0.0, list.right_top()),
+    };
+    let (center, list) = (center + vec2(shift, 0.0), list.translate(vec2(shift, 0.0)));
+    // The list first (it dims the screen under itself and takes Escape, which closes both), then the category's
+    // dropdown over it.
     let id = Id::new("modules_dropdown");
-    let result = popup::show(&ctx, id, center, screen, &items, &app.cx);
-    let Some(entry) = result.selected else {
-        return result.close.then_some(Nav::Close);
+    let r = popup::show(&ctx, id, center, bounds, &items, &app.cx);
+    let (mut selected, mut close) = (r.selected, r.close);
+    if let Some(e) = entries {
+        let size = popup::popup_rect(&ctx, &e, bounds.center(), bounds, m).size();
+        // Its own popup per category: another one opens afresh.
+        let sub = id.with(("category", open));
+        let r = popup::show(&ctx, sub, entries_min + size / 2.0, bounds, &e, &app.cx);
+        // Over the list and the list's blocker, so a tap on the list's place is outside the dropdown.
+        popup::raise(&ctx, sub);
+        selected = selected.or(r.selected);
+        close |= r.selected.is_some();
+        // A tap outside the dropdown acts on the list where it lands there, else closes both.
+        let tap = ctx.input(|i| i.pointer.interact_pos());
+        match tap.filter(|&q| r.close && r.selected.is_none() && list.contains(q)) {
+            Some(q) => {
+                selected = popup::item_at(&ctx, &items, (center, bounds), q, m);
+                close = matches!(selected, Some(DropdownRow::Entry(_)));
+            }
+            None => close |= r.close,
+        }
+    }
+    let entry = match selected {
+        Some(DropdownRow::Category(i)) => {
+            state.dropdown_open = Some(categories[i].0.clone());
+            ctx.request_repaint();
+            None
+        }
+        Some(DropdownRow::Entry(entry)) => Some(entry),
+        None => None,
+    };
+    let Some(entry) = entry else {
+        return close.then_some(Nav::Close);
     };
     let action = dropdown_pick(&mut marks, entry);
     app.settings.recent_modules = marks.recent;
