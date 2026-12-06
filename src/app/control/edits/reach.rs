@@ -385,7 +385,8 @@ impl HoneydewApp {
         }
         if pts.is_empty() {
             return Err(
-                "an automation clip keeps at least one point: delete the clip with delete_clip".into(),
+                "an automation clip keeps at least one point: delete the clip with delete_clip"
+                    .into(),
             );
         }
         pts.sort_by_key(|p| p.tick);
@@ -436,8 +437,8 @@ impl HoneydewApp {
     pub(super) fn control_drum_pads(&self, args: &Value) -> Answer {
         let request: ChannelArgs = parse(args)?;
         let ch = &self.song.channels[channel_index(&self.song, request.channel_id)?];
-        let kit = (ch.drum_kit.as_ref())
-            .ok_or_else(|| format!("channel {} has no drum pads", ch.id))?;
+        let kit =
+            (ch.drum_kit.as_ref()).ok_or_else(|| format!("channel {} has no drum pads", ch.id))?;
         let pads: Vec<Value> = (kit.slots.iter().enumerate())
             .map(|(i, slot)| pad_json(ch, i, slot))
             .collect();
@@ -447,7 +448,10 @@ impl HoneydewApp {
     /// `list_samples`: the sample files a drum pad can take, a page at a time.
     pub(super) fn control_list_samples(&mut self, args: &Value) -> Answer {
         let request: ListArgs = parse(args)?;
-        let all = matching(sample_files(&mut self.files, 20_000), request.query.as_deref());
+        let all = matching(
+            sample_files(&mut self.files, 20_000),
+            request.query.as_deref(),
+        );
         let mut answer = page(&all, request.offset.unwrap_or(0));
         answer["built_in"] = json!(BUILT_IN_PADS);
         Ok(answer)
@@ -459,10 +463,7 @@ impl HoneydewApp {
         let request: EditPads = parse(args)?;
         let index = channel_index(&self.song, request.channel_id)?;
         if self.song.channels[index].drum_kit.is_none() {
-            return Err(format!(
-                "channel {} has no drum pads",
-                request.channel_id
-            ));
+            return Err(format!("channel {} has no drum pads", request.channel_id));
         }
         if request.changes.is_empty() || request.changes.len() > 64 {
             return Err("provide 1–64 pad changes".into());
@@ -508,7 +509,9 @@ impl HoneydewApp {
                     }
                     let mut slot = SamplerSlot::default();
                     match (&sample, &built_in) {
-                        (Some(_), Some(_)) => return Err("give sample or built_in, not both".into()),
+                        (Some(_), Some(_)) => {
+                            return Err("give sample or built_in, not both".into());
+                        }
                         (None, Some(b)) => give_built_in(&mut slot, b)?,
                         _ => {}
                     }
@@ -568,7 +571,9 @@ impl HoneydewApp {
                     }
                     let slot = &mut kit.slots[pad];
                     match (&sample, &built_in) {
-                        (Some(_), Some(_)) => return Err("give sample or built_in, not both".into()),
+                        (Some(_), Some(_)) => {
+                            return Err("give sample or built_in, not both".into());
+                        }
                         (None, Some(b)) => give_built_in(slot, b)?,
                         _ => {}
                     }
@@ -760,7 +765,8 @@ impl HoneydewApp {
             _ => return Err("give one of module_id, rack: true or drum_kit: true".into()),
         };
         let channel_id = ch.id;
-        let path = (self.files).save_preset_now(source, channel_id, &request.name, request.replace)?;
+        let path =
+            (self.files).save_preset_now(source, channel_id, &request.name, request.replace)?;
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         Ok(json!({
             "path": path.to_string_lossy(),
@@ -777,9 +783,8 @@ impl HoneydewApp {
             let mut entries = library.list(folder.as_deref()).unwrap_or_default();
             entries.retain(|e| !e.name.starts_with('.') && e.name != "Recently Deleted");
             entries.sort_by(|a, b| crate::ui::preset_picker::natural(&a.name, &b.name));
-            let songs = (entries.iter()).filter(|e| {
-                !e.is_folder && file_kind(&e.path) == Some(FileKind::Song)
-            });
+            let songs = (entries.iter())
+                .filter(|e| !e.is_folder && file_kind(&e.path) == Some(FileKind::Song));
             found.extend(songs.map(|e| e.path.clone()));
             if depth < 6 {
                 let inner = entries.into_iter().filter(|e| e.is_folder).rev();
@@ -854,7 +859,11 @@ impl HoneydewApp {
         let request: OpenSong = parse(args)?;
         let all = self.library_songs();
         let path = pick(&all, &request.song, "song", "list_songs")?.to_owned();
-        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         self.control_replace(Replace::Open(path), &name)
     }
 
@@ -933,7 +942,10 @@ mod tests {
         let mut edit = which.clone();
         edit["set"] = json!([{"beat": 2.0, "value": 0.5}]);
         edit["remove"] = json!([4.0]);
-        assert_eq!(ok(call(&mut app, "edit_automation", edit))["point_count"], 2);
+        assert_eq!(
+            ok(call(&mut app, "edit_automation", edit))["point_count"],
+            2
+        );
         let clip = &app.song.channels[index].lanes[lane].clips[0];
         let ticks: Vec<u32> = points::points(clip, PointKey::Automation)
             .iter()
@@ -966,7 +978,11 @@ mod tests {
         let mut app = HoneydewApp::default();
         let index = app.song.insert_channel(1, ChannelKind::Drums).unwrap();
         let channel_id = app.song.channels[index].id;
-        let read = ok(call(&mut app, "get_drum_pads", json!({"channel_id": channel_id})));
+        let read = ok(call(
+            &mut app,
+            "get_drum_pads",
+            json!({"channel_id": channel_id}),
+        ));
         let pads = read["pads"].as_array().unwrap().len();
         assert!(pads > 2, "{read}");
         assert_eq!(read["pads"][0]["name"], "Kick");

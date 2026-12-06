@@ -586,8 +586,8 @@ impl HoneydewApp {
                     _ => None,
                 };
                 let all: Vec<&str> = names.iter().map(|s| s.name).collect();
-                let found = found
-                    .ok_or_else(|| format!("a drum pad's parameters: {}", all.join(", ")))?;
+                let found =
+                    found.ok_or_else(|| format!("a drum pad's parameters: {}", all.join(", ")))?;
                 found as i32
             }
             (0, None, Some(_)) if tempo => crate::song::TEMPO_PARAM,
@@ -829,7 +829,8 @@ impl HoneydewApp {
             note.slide = change.slide.or(note.slide);
             note.pitch_semitones = change.pitch_semitones.or(note.pitch_semitones);
             note.repeat = change.repeat.or(note.repeat);
-            if kind != LaneKind::Drums && (change.pitch_semitones.is_some() || change.repeat.is_some())
+            if kind != LaneKind::Drums
+                && (change.pitch_semitones.is_some() || change.repeat.is_some())
             {
                 return Err("pitch_semitones and repeat are for drum hits".into());
             }

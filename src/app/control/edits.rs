@@ -1293,7 +1293,9 @@ impl HoneydewApp {
         };
         let mut answer = self.control_song_settings(tick);
         answer["master"] = channel(song.master());
-        answer["file"] = (self.files.song_file()).map(|p| p.to_string_lossy().into_owned()).into();
+        answer["file"] = (self.files.song_file())
+            .map(|p| p.to_string_lossy().into_owned())
+            .into();
         answer["unsaved_changes"] = self.files.modified().into();
         answer["channels"] = song.channels.iter().skip(1).map(channel).collect();
         answer
@@ -1943,9 +1945,10 @@ impl HoneydewApp {
                 .map(|p| json!({"beat": f64::from(p.tick) / ppq, "value": unit(p.value)}))
                 .collect();
             answer["label"] = track.label.clone().into();
-            answer["target"] = track.target.map_or(Value::Null, |t| {
-                json!({"module_id": t.instance_id, "parameter": t.param})
-            });
+            answer["target"] = track.target.map_or(
+                Value::Null,
+                |t| json!({"module_id": t.instance_id, "parameter": t.param}),
+            );
             answer["points"] = points.into();
             return Ok(answer);
         }

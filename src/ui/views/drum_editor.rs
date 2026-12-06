@@ -123,7 +123,11 @@ fn edit_kit(kit: &mut DrumKit, action: &StepAction) {
 /// hits of `song.channels[channel]`, as the editor makes it, a cloned pad's own rack copied with it. False, and no
 /// change, without a kit.
 pub(crate) fn edit_pads(song: &mut Song, channel: usize, action: &StepAction) -> bool {
-    if song.channels.get(channel).is_none_or(|c| c.drum_kit.is_none()) {
+    if song
+        .channels
+        .get(channel)
+        .is_none_or(|c| c.drum_kit.is_none())
+    {
         return false;
     }
     StepSeqView::default().apply(song, channel, action);

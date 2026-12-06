@@ -352,7 +352,9 @@ impl ProjectFiles {
         }
         let ext = source.kind().ext();
         let name = super::plain_name(name, ext)?;
-        let dir = self.dir_of(&source).ok_or("there is no user folder to save presets in")?;
+        let dir = self
+            .dir_of(&source)
+            .ok_or("there is no user folder to save presets in")?;
         let path = dir.join(format!("{name}.{ext}"));
         if !replace && self.taken(&path) {
             return Err(format!(
