@@ -45,6 +45,9 @@ mod control;
 /// MCP's address for SETTINGS ([`control::mcp_url`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub use control::mcp_url;
+/// The user's instructions for assistants ([`control::INSTRUCTIONS_FILE`]) and SETTINGS' restore.
+#[cfg(not(target_arch = "wasm32"))]
+pub use control::{INSTRUCTIONS_FILE, restore_instructions};
 /// The background notification's Stop ([`control::stop_in_background`]).
 #[cfg(target_os = "android")]
 pub(crate) use control::stop_in_background;

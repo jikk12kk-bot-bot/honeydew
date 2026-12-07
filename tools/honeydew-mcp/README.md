@@ -99,7 +99,9 @@ tool validates all it was given before it changes anything: a bad request change
 shows a notice in the app ("Assistant: added Reverb to Bass"), is listed under Settings, MCP, Recent activity, and
 names its undo step. With Settings, MCP, Allow edits off, only reads and the transport work. While the app is in the
 background, exports and drum pad removals wait for the user to open it (on Android, Settings, MCP, Keep running in
-background keeps the app answering there). The older `get_instrument_params` and `set_instrument_params` are still accepted but no longer
+background keeps the app answering there). The instructions an assistant gets when it connects start with the user's
+own `MCP Instructions.txt` in the user folder (read on every connection; Settings, MCP, Instructions, Restore default
+puts the built-in text back), followed by Honeydew's guide to its tools. The older `get_instrument_params` and `set_instrument_params` are still accepted but no longer
 listed.
 
 ## Example request

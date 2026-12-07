@@ -11,4 +11,7 @@
 ## MCP
 - **Keep running in background** (Settings, MCP), off by default: with MCP on, Honeydew keeps running off the screen (with the background notification), so an assistant in another app can go on working.
 - **An assistant can edit while Honeydew is in the background.** Only exporting and removing drum pads wait for you to open the app; opening or starting a song and overwriting a preset still ask you first, and you answer when you come back. Edits made in the background are kept at once, as unsaved changes.
-- **Built-in producer instructions:** an assistant that connects is told how to work like a producer in Honeydew: plan, build in passes (drums, bass, chords, lead, effects, sounds, mix, automation), write varied 4- or 8-bar phrases, keep the mix tidy with a shared reverb, never delete or replace things unasked, and be honest that it cannot hear the result.
+- **Producer instructions you can edit:** an assistant that connects is told how to work like a producer in Honeydew: plan, build in passes (drums, bass, chords, lead, effects, sounds, mix, automation), write varied 4- or 8-bar phrases, keep the mix tidy with a shared reverb, never delete or replace things unasked, and be honest that it cannot hear the result.
+  - The text is saved as **`MCP Instructions.txt` in your user folder** (beside My Songs) once MCP is on. Edit it with any text editor; the assistant reads it each time it connects, no restart needed. Lines starting with `#` are notes for you and are not sent.
+  - Honeydew always adds its own guide to its tools after your text, so it stays correct after updates.
+  - An empty or missing file uses the built-in text, and **Settings, MCP, Instructions, Restore default** writes it back.

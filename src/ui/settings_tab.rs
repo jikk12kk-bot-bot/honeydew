@@ -172,6 +172,9 @@ enum Kind {
     McpStatus,
     /// MCP's last edit, and `Show`, which lists the recent ones ([`SettingsTab::set_mcp_status`]).
     McpActivity,
+    /// MCP's `Instructions`: the user's instructions file ([`crate::app::INSTRUCTIONS_FILE`], in the user folder) and
+    /// its `Restore default` button, which writes the built-in text back.
+    McpInstructions,
     /// MCP's address (with `Allow over Wi-Fi`, this device's on the network), `Copy`, and `QR` showing it as a code.
     McpAddress,
     /// The warning under `Allow over Wi-Fi` while it is on: MCP is plain HTTP, readable on the network. The row is
@@ -338,6 +341,7 @@ fn hidden(r: &Row) -> bool {
                     | "Allow edits"
                     | "Allow files"
                     | "Recent activity"
+                    | "Instructions"
             )
         || !android && android_only
 }
@@ -347,7 +351,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 70] = {
+const ROWS: [Row; 71] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -468,6 +472,7 @@ const ROWS: [Row; 70] = {
         row("Address", McpAddress),
         row("Status", McpStatus),
         row("Recent activity", McpActivity),
+        row("Instructions", McpInstructions),
         row("Advanced:", Header),
         row("Share logs", DisabledButton),
         row("Restore demo songs", RestoreDemos),
@@ -548,6 +553,8 @@ pub struct SettingsTab {
     reveal: Option<PathBuf>,
     /// `Restore demo songs` was tapped, until [`Self::take_restore_demos`].
     restore_demos: bool,
+    /// MCP's `Instructions` after its `Restore default`: restored, or why not.
+    instructions_note: Option<String>,
     /// `Sound credits` was tapped, until [`Self::take_credits`].
     credits: bool,
     /// `Install sound library…` was tapped, until [`Self::take_install_sounds`].
@@ -1267,6 +1274,22 @@ impl SettingsTab {
                     text,
                 );
             }
+            Kind::McpInstructions => {
+                let room = before(button_rect);
+                match self.instructions_note.clone() {
+                    Some(note) => {
+                        let pt = FontSize::Pt10.points() as u8;
+                        shrink(ui.painter(), m, room, Align2::LEFT_CENTER, &note, pt, text);
+                    }
+                    None => label(ui, room, FontSize::Pt10),
+                }
+                let user = self.content.as_deref().and_then(Path::parent);
+                if light_button(ui, button_rect, "Restore default", user.is_some())
+                    && let Some(user) = user
+                {
+                    self.instructions_note = Some(restore_instructions(user));
+                }
+            }
             Kind::McpActivity => {
                 let show = Rect::from_min_size(
                     button_rect.right_center() - vec2(m.u(3.0), m.u(BUTTON_H / 2.0)),
@@ -1696,6 +1719,21 @@ impl Choice {
         let (current, mut items) = (self.get(s), self.items());
         let pos = items.iter().position(|&(v, _)| v == current).unwrap_or(0);
         items.swap_remove(pos).1
+    }
+}
+
+/// MCP's `Instructions` `Restore default`: the built-in text written back to the user folder `user`'s instructions
+/// file, and what the row says then.
+fn restore_instructions(user: &Path) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    match crate::app::restore_instructions(user) {
+        Ok(()) => "Default instructions restored".into(),
+        Err(e) => format!("Not restored: {e}"),
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = user;
+        "Not available".into()
     }
 }
 

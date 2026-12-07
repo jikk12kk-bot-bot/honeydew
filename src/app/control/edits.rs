@@ -1041,6 +1041,9 @@ struct SetModuleParams {
 impl HoneydewApp {
     /// The requests that came in, answered. Returns a `seek`'s tick, for the transport to go to this frame.
     pub(in crate::app) fn control_frame(&mut self, tick: u64) -> Option<u64> {
+        if self.control.is_some() {
+            super::note_instructions(self.files.disk_user_dir());
+        }
         self.control_requests(tick, false)
     }
 
