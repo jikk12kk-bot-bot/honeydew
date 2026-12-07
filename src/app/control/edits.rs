@@ -95,7 +95,10 @@ fn is_edit(action: &str) -> bool {
 fn waits_for_user(value: &Value) -> bool {
     let removes = |args: &Value| {
         let changes = args.get("changes").and_then(Value::as_array);
-        changes.is_some_and(|c| c.iter().any(|c| c.get("action").and_then(Value::as_str) == Some("remove")))
+        changes.is_some_and(|c| {
+            c.iter()
+                .any(|c| c.get("action").and_then(Value::as_str) == Some("remove"))
+        })
     };
     match value.get("action").and_then(Value::as_str) {
         Some("export_song") => true,

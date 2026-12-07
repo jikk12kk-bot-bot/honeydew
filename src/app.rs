@@ -3129,7 +3129,9 @@ impl HoneydewApp {
             // MCP's `Keep running in background`: the assistant goes on being answered off the screen.
             let mcp = self.settings.mcp_keep_running && self.control.is_some();
             crate::android::set_keep_alive(self.main_screen.playing, busy || mcp);
-            crate::android::keep_screen_on(self.settings.screen_on(self.main_screen.playing || busy));
+            crate::android::keep_screen_on(
+                self.settings.screen_on(self.main_screen.playing || busy),
+            );
             if paused {
                 self.export_leave();
             }
