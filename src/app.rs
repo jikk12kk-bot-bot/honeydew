@@ -45,6 +45,12 @@ mod control;
 /// MCP's address for SETTINGS ([`control::mcp_url`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub use control::mcp_url;
+/// The background notification's Stop ([`control::stop_in_background`]).
+#[cfg(target_os = "android")]
+pub(crate) use control::stop_in_background;
+/// The user's instructions for assistants ([`control::INSTRUCTIONS_FILE`]) and SETTINGS' restore.
+#[cfg(not(target_arch = "wasm32"))]
+pub use control::{INSTRUCTIONS_FILE, restore_instructions};
 /// The web serves no MCP; its SETTINGS hide the rows.
 #[cfg(target_arch = "wasm32")]
 pub fn mcp_url(port: u16, _wifi: bool) -> String {
@@ -2150,6 +2156,8 @@ impl eframe::App for HoneydewApp {
         #[cfg(not(target_arch = "wasm32"))]
         let _held = control::frame_lock(self);
         #[cfg(target_os = "android")]
+        self.notification_stop();
+        #[cfg(target_os = "android")]
         crate::android_text::begin_frame(ctx);
         let sound_mode = self.settings.sound_mode;
         let low_latency = self.settings.low_latency;
@@ -2229,6 +2237,17 @@ impl eframe::App for HoneydewApp {
 }
 
 impl HoneydewApp {
+    /// The background notification's Stop was pressed (`android::take_stop`): the transport stops as a frame's Stop
+    /// does. Each frame's start runs it, and the notification itself while no frame runs
+    /// ([`control::stop_in_background`]).
+    #[cfg(target_os = "android")]
+    fn notification_stop(&mut self) {
+        if crate::android::take_stop() && self.main_screen.playing {
+            self.main_screen.playing = false;
+            self.audio.send(AudioCommand::Stop);
+        }
+    }
+
     /// [`eframe::App::on_exit`].
     fn exit(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -3105,7 +3124,17 @@ impl HoneydewApp {
         #[cfg(target_os = "android")]
         {
             let busy = self.export.is_some() || self.export_away.is_some();
-            crate::android::set_keep_alive(self.main_screen.playing || busy);
+            // `Play in background` off: leaving the screen stops the song.
+            if paused && self.main_screen.playing && !self.settings.play_in_background {
+                self.main_screen.playing = false;
+                self.audio.send(AudioCommand::Stop);
+            }
+            // MCP's `Keep running in background`: the assistant goes on being answered off the screen.
+            let mcp = self.settings.mcp_keep_running && self.control.is_some();
+            crate::android::set_keep_alive(self.main_screen.playing, busy || mcp);
+            crate::android::keep_screen_on(
+                self.settings.screen_on(self.main_screen.playing || busy),
+            );
             if paused {
                 self.export_leave();
             }

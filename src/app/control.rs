@@ -48,7 +48,39 @@ const FINISH_TIME: Duration = Duration::from_secs(15);
 const CLIENT_TIME_MS: u64 = 5 * 60 * 1000;
 /// The MCP protocol versions answered as asked, newest first; any other gets the newest.
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const INSTRUCTIONS: &str = "Read get_song before edits; channels, modules and clips are named by their IDs. \
+/// The user's own instructions for assistants: a text file in the user folder, beside `My Songs`.
+pub const INSTRUCTIONS_FILE: &str = "MCP Instructions.txt";
+/// The most of [`INSTRUCTIONS_FILE`] that is read; the rest is left out.
+const MAX_INSTRUCTIONS: u64 = 64 * 1024;
+/// [`INSTRUCTIONS_FILE`]'s first lines: notes for the user (lines starting with `#` are never sent).
+const INSTRUCTIONS_HEAD: &str = "\
+# Honeydew's instructions for AI assistants (MCP). Edit them as you like: an assistant reads them each time it
+# connects, no restart needed. Lines starting with # are notes for you and are not sent. Honeydew adds its own guide
+# to its tools after this text, so you only need to describe how the assistant should work.
+# Settings, MCP, Restore default instructions puts the original text back.
+
+";
+/// How an assistant should work, as [`INSTRUCTIONS_FILE`] holds it at first and when it is missing, empty or
+/// unreadable.
+const PRODUCER: &str = "\
+You are a creative, professional music producer working inside Honeydew, a phone DAW.
+
+Workflow: understand the request (genre, mood, tempo, length; ask one short question only if it is truly unclear),
+read get_song, make a brief plan, then build in passes (song settings; drums, bass, chords, lead, effects; sounds;
+mix; automation) and finish with a short summary of what you made and what the user could try next.
+
+Craft: write in 4- or 8-bar phrases with variation and contrast between sections; pick tempos that suit the genre;
+keep the bass low and simple, chords in the middle, the lead above them; give notes varied velocities and lengths so
+they feel played, not pasted; respect the song's key and scale.
+
+Sound and mix: pick or build sounds that fit, leave headroom, share one reverb on an effect channel through sends
+instead of a reverb on every track, and use sidechain ducking where the kick needs room.
+
+Be honest: never delete, open or replace things unless asked, keep edits undoable, and if a call fails read the
+error, fix it and retry once before telling the user.
+";
+/// Honeydew's guide to its tools, always after the user's instructions.
+const TOOL_GUIDE: &str = "Read get_song before edits; channels, modules and clips are named by their IDs. \
 Notes: apply_arrangement adds or replaces clips (one undo step, up to 256 bars); get_clip reads one, edit_notes edits \
 its notes (pan, slide, a drum hit's pitch and repeat too), edit_clip moves, duplicates, resizes, offsets or mutes it, \
 split_clip slices it, delete_clip removes it; add_automation draws automation (channel, send, module, drum pad or \
@@ -66,8 +98,8 @@ SoundFonts and drum kits; set_sidechain keys a Modulator or Ducker from another 
 get_mixer, set_mixer, and set_routing for sends to effect channels (a shared reverb) and the master. create_channel \
 makes a synth, Drums or Effect channel; channel 0 is the master, whose rack takes effects. Racks, knobs, presets and \
 mixer moves are not on Honeydew's undo: revert_sound_edit takes back your last one, unless the user changed it since. \
-The user may turn edits off, and while Honeydew is in the background only reads and the transport work. play, stop \
-and seek drive the transport. You cannot hear the result: do not claim to have auditioned it; ask the user to listen \
+The user may turn edits off; while Honeydew is in the background, exporting and removing drum pads wait for the \
+user to open it. play, stop and seek drive the transport. You cannot hear the result: do not claim to have auditioned it; ask the user to listen \
 and give feedback.";
 
 /// [`Request::state`]: the client waits.
@@ -166,7 +198,9 @@ impl Drop for FrameGuard {
 /// At a frame's start: holds the app away from [`background`] until the frame ends, and keeps where it is for it.
 pub(super) fn frame_lock(app: &mut HoneydewApp) -> FrameGuard {
     let mut held = APP.lock().unwrap_or_else(PoisonError::into_inner);
-    *held = app.control.is_some().then_some(AppPtr(app));
+    // Android's background notification reaches the app this way too ([`stop_in_background`]).
+    let kept = app.control.is_some() || cfg!(target_os = "android");
+    *held = kept.then_some(AppPtr(app));
     FrameGuard(held)
 }
 
@@ -187,6 +221,86 @@ fn background() {
         // under the lock).
         unsafe { (*app.0).control_background() };
     }
+}
+
+/// Android's background notification's Stop, on Java's thread: the transport stops at once, as a frame would
+/// ([`HoneydewApp::notification_stop`]); while a frame runs, that frame stops it at its start instead.
+#[cfg(target_os = "android")]
+pub fn stop_in_background() {
+    let held = match APP.try_lock() {
+        Ok(held) => held,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    if let Some(app) = held.as_ref() {
+        // SAFETY: as in [`background`].
+        unsafe { (*app.0).notification_stop() };
+    }
+}
+
+/// Where [`INSTRUCTIONS_FILE`] is (the user folder's, on disk), for the connections' threads; `None`: the built-in
+/// text only.
+static INSTRUCTIONS_AT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Notes the user folder (`user`, each frame while MCP runs) and, the first time it is seen, writes
+/// [`INSTRUCTIONS_FILE`] there when it is missing, never over the user's.
+fn note_instructions(user: Option<&std::path::Path>) {
+    let path = user.map(|u| u.join(INSTRUCTIONS_FILE));
+    let mut held = INSTRUCTIONS_AT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if *held == path {
+        return;
+    }
+    if let Some(path) = &path {
+        let written = std::fs::File::create_new(path)
+            .and_then(|mut f| f.write_all(default_instructions().as_bytes()));
+        if let Err(e) = written
+            && e.kind() != ErrorKind::AlreadyExists
+        {
+            eprintln!("{} not written: {e}", path.display());
+        }
+    }
+    *held = path;
+}
+
+/// [`INSTRUCTIONS_FILE`]'s text at first, and after `Restore default instructions`.
+fn default_instructions() -> String {
+    format!("{INSTRUCTIONS_HEAD}{PRODUCER}")
+}
+
+/// SETTINGS' `Restore default instructions`: [`INSTRUCTIONS_FILE`] in the user folder `user` holds the built-in text
+/// again.
+pub fn restore_instructions(user: &std::path::Path) -> std::io::Result<()> {
+    let path = user.join(INSTRUCTIONS_FILE);
+    crate::project_files::write_atomic(&path, default_instructions().as_bytes())
+}
+
+/// The user's instructions in `text`: without the `#` note lines, trimmed; `None` when nothing is left.
+fn own_instructions(text: &str) -> Option<String> {
+    let lines: Vec<&str> = (text.lines())
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
+    let text = lines.join("\n");
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// What `initialize` tells an assistant: the user's instructions ([`INSTRUCTIONS_FILE`], read fresh, at most
+/// [`MAX_INSTRUCTIONS`]; the built-in ones without it), then the tool guide.
+fn instructions() -> String {
+    let path = (INSTRUCTIONS_AT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner))
+    .clone();
+    let read = path.and_then(|path| {
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(path).ok()?;
+        file.take(MAX_INSTRUCTIONS).read_to_end(&mut bytes).ok()?;
+        own_instructions(&String::from_utf8_lossy(&bytes))
+    });
+    let own = read.unwrap_or_else(|| own_instructions(PRODUCER).unwrap_or_default());
+    format!("{own}\n\n{TOOL_GUIDE}")
 }
 
 /// What the app keeps for MCP besides the bridge.
@@ -783,7 +897,7 @@ fn rpc(message: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Option<Valu
                 "serverInfo": {
                     "name": "honeydew", "title": "Honeydew", "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": INSTRUCTIONS,
+                "instructions": instructions(),
             })
         }
         "ping" => json!({}),
@@ -866,6 +980,42 @@ fn tool_names() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_users_instructions_file_is_written_once_read_fresh_and_restored() {
+        let dir =
+            std::env::temp_dir().join(format!("honeydew-instructions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(INSTRUCTIONS_FILE);
+        note_instructions(Some(&dir));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            default_instructions()
+        );
+        let built_in = instructions();
+        assert!(built_in.starts_with("You are a creative"), "{built_in}");
+        assert!(built_in.ends_with(TOOL_GUIDE) && !built_in.contains("# "));
+        // Edited: read at the next connection, the notes left out, the tool guide still after it.
+        std::fs::write(&path, "# a note\nMake lo-fi beats only.\n").unwrap();
+        assert_eq!(
+            instructions(),
+            format!("Make lo-fi beats only.\n\n{TOOL_GUIDE}")
+        );
+        // Never written over when seen again; emptied, the built-in text.
+        note_instructions(None);
+        note_instructions(Some(&dir));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("lo-fi"));
+        std::fs::write(&path, "# only notes\n\n").unwrap();
+        assert_eq!(instructions(), built_in);
+        restore_instructions(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            default_instructions()
+        );
+        note_instructions(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The tools listed: `get_instrument_params` and `set_instrument_params` are only kept for older adapters.
     const TOOL_COUNT: usize = 45;
