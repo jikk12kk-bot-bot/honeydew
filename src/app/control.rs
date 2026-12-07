@@ -246,7 +246,9 @@ static INSTRUCTIONS_AT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 /// [`INSTRUCTIONS_FILE`] there when it is missing, never over the user's.
 fn note_instructions(user: Option<&std::path::Path>) {
     let path = user.map(|u| u.join(INSTRUCTIONS_FILE));
-    let mut held = INSTRUCTIONS_AT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut held = INSTRUCTIONS_AT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if *held == path {
         return;
     }
@@ -287,7 +289,10 @@ fn own_instructions(text: &str) -> Option<String> {
 /// What `initialize` tells an assistant: the user's instructions ([`INSTRUCTIONS_FILE`], read fresh, at most
 /// [`MAX_INSTRUCTIONS`]; the built-in ones without it), then the tool guide.
 fn instructions() -> String {
-    let path = (INSTRUCTIONS_AT.lock().unwrap_or_else(PoisonError::into_inner)).clone();
+    let path = (INSTRUCTIONS_AT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner))
+    .clone();
     let read = path.and_then(|path| {
         let mut bytes = Vec::new();
         let file = std::fs::File::open(path).ok()?;
@@ -978,18 +983,25 @@ mod tests {
 
     #[test]
     fn the_users_instructions_file_is_written_once_read_fresh_and_restored() {
-        let dir = std::env::temp_dir().join(format!("honeydew-instructions-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("honeydew-instructions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(INSTRUCTIONS_FILE);
         note_instructions(Some(&dir));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), default_instructions());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            default_instructions()
+        );
         let built_in = instructions();
         assert!(built_in.starts_with("You are a creative"), "{built_in}");
         assert!(built_in.ends_with(TOOL_GUIDE) && !built_in.contains("# "));
         // Edited: read at the next connection, the notes left out, the tool guide still after it.
         std::fs::write(&path, "# a note\nMake lo-fi beats only.\n").unwrap();
-        assert_eq!(instructions(), format!("Make lo-fi beats only.\n\n{TOOL_GUIDE}"));
+        assert_eq!(
+            instructions(),
+            format!("Make lo-fi beats only.\n\n{TOOL_GUIDE}")
+        );
         // Never written over when seen again; emptied, the built-in text.
         note_instructions(None);
         note_instructions(Some(&dir));
@@ -997,7 +1009,10 @@ mod tests {
         std::fs::write(&path, "# only notes\n\n").unwrap();
         assert_eq!(instructions(), built_in);
         restore_instructions(&dir).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), default_instructions());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            default_instructions()
+        );
         note_instructions(None);
         let _ = std::fs::remove_dir_all(&dir);
     }
