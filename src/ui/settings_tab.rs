@@ -279,6 +279,8 @@ enum Choice {
     AudioDriver,
     /// `Screen orientation:` (#41): `Auto`, `Portrait` or `Landscape` ([`crate::settings::ORIENTATIONS`]).
     Orientation,
+    /// `Keep screen on:` (Android): `Always`, `While playing` or `Off` ([`crate::settings::SCREEN_ON`]).
+    ScreenOn,
     /// `Project version size limit:` (#69), in MB ([`crate::settings::VERSION_SIZE_LIMITS`]).
     VersionSize,
     /// `Plugin editor resolution:`, in percent ([`crate::settings::EDITOR_RESOLUTIONS`]): what the full-screen plugin
@@ -305,7 +307,14 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 fn hidden(r: &Row) -> bool {
     let (web, desktop) = (cfg!(target_arch = "wasm32"), cfg!(desktop));
     let android = cfg!(target_os = "android");
-    let android_only = matches!(r.label, "Enable low latency mode" | "Audio driver:");
+    let android_only = matches!(
+        r.label,
+        "Enable low latency mode"
+            | "Audio driver:"
+            | "Play in background"
+            | "Keep screen on:"
+            | "Keep running in background"
+    );
     web
         && matches!(
             r.kind,
@@ -338,7 +347,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 67] = {
+const ROWS: [Row; 70] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -364,6 +373,8 @@ const ROWS: [Row; 67] = {
                 FixedToggle(false)
             },
         ),
+        // Android: the song plays on off the screen (the foreground service), or stops there.
+        row("Play in background", Toggle(|s| &mut s.play_in_background)),
         row("Sound mode:", Dropdown(Choice::SoundMode)),
         row(
             "Enable low latency mode",
@@ -397,6 +408,7 @@ const ROWS: [Row; 67] = {
         row("Scaling:", Scaling),
         row("Scale is currently limited to", ScaleLimit),
         row("Animation:", Dropdown(Choice::Animation)),
+        row("Keep screen on:", Dropdown(Choice::ScreenOn)),
         row(
             "Plugin editor resolution:",
             Dropdown(Choice::EditorResolution),
@@ -448,6 +460,10 @@ const ROWS: [Row; 67] = {
         row(MCP_WIFI_WARNING, McpWifiWarning),
         row("Allow edits", Toggle(|s| &mut s.mcp_allow_edits)),
         row("Allow files", Toggle(|s| &mut s.mcp_allow_files)),
+        row(
+            "Keep running in background",
+            Toggle(|s| &mut s.mcp_keep_running),
+        ),
         row("Authentication token", McpToken),
         row("Address", McpAddress),
         row("Status", McpStatus),
@@ -1617,6 +1633,10 @@ impl Choice {
                 .map(|&(label, _)| label.to_owned())
                 .enumerate()
                 .collect(),
+            Choice::ScreenOn => (crate::settings::SCREEN_ON.iter())
+                .map(|&label| label.to_owned())
+                .enumerate()
+                .collect(),
             Choice::VersionSize => (crate::settings::VERSION_SIZE_LIMITS.iter())
                 .map(|&mb| (mb as usize, format!("{mb} MB")))
                 .collect(),
@@ -1645,6 +1665,7 @@ impl Choice {
             Choice::SampleMemory => usize::from(s.sample_memory_limit),
             Choice::SampleRate => s.sample_rate as usize,
             Choice::Orientation => usize::from(s.screen_orientation),
+            Choice::ScreenOn => usize::from(s.keep_screen_on),
             Choice::VersionSize => s.version_size_limit as usize,
             Choice::EditorResolution => usize::from(s.plugin_editor_resolution),
             Choice::AudioDriver => usize::from(s.audio_driver),
@@ -1663,6 +1684,7 @@ impl Choice {
             Choice::SampleMemory => s.sample_memory_limit = value as u8,
             Choice::SampleRate => s.sample_rate = value as u32,
             Choice::Orientation => s.screen_orientation = value as u8,
+            Choice::ScreenOn => s.keep_screen_on = value as u8,
             Choice::VersionSize => s.version_size_limit = value as u32,
             Choice::EditorResolution => s.plugin_editor_resolution = value as u8,
             Choice::AudioDriver => s.audio_driver = value as u8,

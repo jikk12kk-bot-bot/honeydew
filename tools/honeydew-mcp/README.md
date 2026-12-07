@@ -97,8 +97,9 @@ Song, channel and clip edits are Honeydew undo steps, as the app's own edits are
 moves are not on Honeydew's undo (the app's own rack edits never are): `revert_sound_edit` takes MCP's back. Every
 tool validates all it was given before it changes anything: a bad request changes nothing and says why. Each edit
 shows a notice in the app ("Assistant: added Reverb to Bass"), is listed under Settings, MCP, Recent activity, and
-names its undo step. With Settings, MCP, Allow edits off, or while the app is in the background, only reads and the
-transport work. The older `get_instrument_params` and `set_instrument_params` are still accepted but no longer
+names its undo step. With Settings, MCP, Allow edits off, only reads and the transport work. While the app is in the
+background, exports and drum pad removals wait for the user to open it (on Android, Settings, MCP, Keep running in
+background keeps the app answering there). The older `get_instrument_params` and `set_instrument_params` are still accepted but no longer
 listed.
 
 ## Example request

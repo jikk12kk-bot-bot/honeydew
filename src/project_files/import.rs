@@ -14,7 +14,8 @@
 //!   leaves none, so the next start tries again and goes on where it stopped; until then that archive is left alone
 //!   unless it is replaced (one message a session, however often SETTINGS comes up).
 //! - **Never over the user's files.** A file already there stays: each file is written to a hidden temp file and
-//!   hard-linked into place, which never replaces anything (a link included), so quitting mid-import never leaves
+//!   hard-linked into place (where links are refused, as on Android's shared storage, renamed onto a new empty file
+//!   made just before), which never replaces anything (a link included), so quitting mid-import never leaves
 //!   half a file that a later import would keep either. An APK's container is read whole first, so a damaged copy (its
 //!   CRC) writes nothing. Nothing is written through a link that leads out of the content folder
 //!   ([`ProjectFiles::resolve`]'s guard), nor where a file or a dangling link stands in for a folder: such an entry is
@@ -154,14 +155,33 @@ fn write_new<R: Read>(path: &Path, data: &mut io::Take<R>) -> io::Result<bool> {
             // ponytail: a sync per file (seconds over a full container's 5571 files); drop it if it drags.
             file.sync_all()
         })
-        // ponytail: a file system without hard links fails the import; a create_new copy if one turns up.
-        .and_then(|()| std::fs::hard_link(&tmp, path));
+        .and_then(|()| place(&tmp, path));
     let _ = std::fs::remove_file(&tmp);
     match made {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// Puts the finished temp file `tmp` at `path`, never over anything there: a hard link, which fails on anything
+/// already there. A file system that takes no hard links (Android's shared storage refuses one with "Operation not
+/// permitted") gets [`place_by_rename`] instead.
+fn place(tmp: &Path, path: &Path) -> io::Result<()> {
+    match std::fs::hard_link(tmp, path) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => place_by_rename(tmp, path),
+        linked => linked,
+    }
+}
+
+/// Reserves `path` with a new, empty file (which fails on anything already there, a link included) and renames
+/// `tmp` over that reservation, which replaces only the empty file just made. Only quitting between the two leaves
+/// an empty file, which a later import keeps like any other.
+fn place_by_rename(tmp: &Path, path: &Path) -> io::Result<()> {
+    File::create_new(path)?;
+    std::fs::rename(tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 /// Unpacks the container `obb` (`len` bytes) into `content`, counting what it writes and skips in `counts`.
@@ -599,6 +619,21 @@ mod tests {
             &["Gen New.wav", "Gen.wav"]
         };
         assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn without_hard_links_a_rename_onto_a_new_reservation_places_the_file() {
+        let tmp = Temp::new("import-rename");
+        let (from, to) = (tmp.0.join(".Gen.wav.tmp"), tmp.0.join("Gen.wav"));
+        put(&from, b"new");
+        place_by_rename(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        assert!(!from.exists());
+        // Never over a file already there.
+        put(&from, b"theirs");
+        let kept = place_by_rename(&from, &to).unwrap_err();
+        assert_eq!(kept.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
     }
 
     /// Runs `files`' frames until the import hands its result over, at most half a minute.

@@ -47,9 +47,9 @@ const NOTE_NAMES: [&str; 12] = [
 
 /// How many lines SETTINGS' `Recent activity` keeps.
 pub(super) const ACTIVITY: usize = 30;
-/// The answer to an edit while the app is in the background.
-const BACKGROUND: &str = "Honeydew is in the background: open it to make edits (reading the song, play, stop and \
-seek still work)";
+/// The answer to an edit that waits for the user while the app is in the background ([`waits_for_user`]).
+const BACKGROUND: &str = "Honeydew is in the background: exporting and removing drum pads wait until the user opens it \
+(every other edit works)";
 /// The answer to an edit while SETTINGS' `Allow edits` is off.
 const READ_ONLY: &str = "Edits are turned off in Honeydew (Settings, MCP: Allow edits): you can read the song and \
 drive the transport only";
@@ -87,6 +87,21 @@ const READS: [&str; 16] = [
 /// Whether `action` changes the song (or the app's sound).
 fn is_edit(action: &str) -> bool {
     !READS.contains(&action)
+}
+
+/// The edits refused while the app is in the background, which the user should see happen: an export (its render
+/// runs with the frames) and removing drum pads (with their hits). Opening or starting a song and replacing a preset
+/// ask the user anyway, who answers on coming back.
+fn waits_for_user(value: &Value) -> bool {
+    let removes = |args: &Value| {
+        let changes = args.get("changes").and_then(Value::as_array);
+        changes.is_some_and(|c| c.iter().any(|c| c.get("action").and_then(Value::as_str) == Some("remove")))
+    };
+    match value.get("action").and_then(Value::as_str) {
+        Some("export_song") => true,
+        Some("edit_drum_pads") => value.get("args").is_some_and(removes),
+        _ => false,
+    }
 }
 
 /// What a param edit changes of a module: its params, common params and sidechain.
@@ -1048,11 +1063,15 @@ impl HoneydewApp {
     }
 
     /// The requests answered while no frame runs ([`super::background`]), and the transport moved as a frame would:
-    /// Play, Stop and a seek go to the engine at once.
+    /// Play, Stop and a seek go to the engine at once. An edit made here is kept in the working copy at once, as no
+    /// frame keeps it before the user comes back.
     pub(super) fn control_background(&mut self) {
+        #[cfg(target_os = "android")]
+        self.notification_stop();
         let tick = self.audio.poll().map_or(0, |s| s.transport_tick);
         let was_playing = self.main_screen.playing;
         let seek = self.control_requests(tick, true);
+        let _ = self.files.keep_session(&self.song, self.now, true);
         let playing = self.main_screen.playing;
         if playing != was_playing {
             if playing {
@@ -1090,15 +1109,16 @@ impl HoneydewApp {
         self.control_call_as(value, tick, false)
     }
 
-    /// One action, answered. An edit is refused in the `background` and with `Allow edits` off; one made is noted
-    /// (SETTINGS' `Recent activity`, a flash, and the name of the undo step it made).
+    /// One action, answered. An edit is refused with `Allow edits` off, and in the `background` one that waits for the
+    /// user ([`waits_for_user`]); one made is noted (SETTINGS' `Recent activity`, a flash, and the name of the undo
+    /// step it made).
     fn control_call_as(&mut self, value: Value, tick: u64, background: bool) -> Value {
         let action = value
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let edit = is_edit(action);
-        if edit && background {
+        if background && waits_for_user(&value) {
             return json!({"error": BACKGROUND});
         }
         if edit && !self.settings.mcp_allow_edits {
@@ -2465,11 +2485,18 @@ mod tests {
     }
 
     #[test]
-    fn edits_are_refused_in_the_background_and_when_turned_off() {
+    fn edits_work_in_the_background_but_exports_and_pad_removals_and_none_when_turned_off() {
         let mut app = HoneydewApp::default();
+        let edit = json!({"action": "set_song", "args": {"tempo_bpm": 90.0}});
+        ok(app.control_call_as(edit, 0, true));
+        assert_eq!(app.song.tempo_bpm, 90.0);
         let edit = json!({"action": "set_song", "args": {"tempo_bpm": 100.0}});
-        let refused = app.control_call_as(edit.clone(), 0, true);
-        assert_eq!(refused["error"], BACKGROUND);
+        let export = json!({"action": "export_song", "args": {"format": "wav"}});
+        assert_eq!(app.control_call_as(export, 0, true)["error"], BACKGROUND);
+        let remove = json!({"action": "edit_drum_pads", "args": {"channel_id": 1, "changes": [{"action": "remove", "pad": 0}]}});
+        assert_eq!(app.control_call_as(remove, 0, true)["error"], BACKGROUND);
+        let add = json!({"action": "edit_drum_pads", "args": {"channel_id": 1, "changes": [{"action": "add"}]}});
+        assert_ne!(app.control_call_as(add, 0, true)["error"], BACKGROUND);
         let read = app.control_call_as(json!({"action": "song"}), 0, true);
         assert!(read.get("error").is_none(), "{read}");
         app.settings.mcp_allow_edits = false;

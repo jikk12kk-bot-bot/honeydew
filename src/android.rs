@@ -209,14 +209,58 @@ pub fn max_output_rate() -> Option<u32> {
     u32::try_from(rate).ok().filter(|&r| r > 0)
 }
 
-/// The app has something to keep doing off the screen: the song plays, or an export renders. `HoneydewActivity`'s
-/// `onPause` asks ([`Java_dev_daijro_honeydew_HoneydewActivity_keepAlive`]) and starts the foreground service that keeps
-/// the process running (and its audio playing) while it is in the background; `onResume` stops it.
+/// The app has something to keep doing off the screen: the song plays, an export renders, or MCP's `Keep running in
+/// background` keeps answering an assistant. `HoneydewActivity`'s `onPause` asks
+/// ([`Java_dev_daijro_honeydew_HoneydewActivity_keepAlive`]) and starts the foreground service that keeps the process
+/// running (and its audio playing) while it is in the background; `onResume` stops it.
 static KEEP_ALIVE: AtomicBool = AtomicBool::new(false);
+/// What keeps the app running besides the song ([`KEEP_ALIVE`]): the service stays after the notification's Stop.
+static KEEP_OTHER: AtomicBool = AtomicBool::new(false);
 
-/// Sets what `onPause` reads ([`KEEP_ALIVE`]), every frame.
-pub fn set_keep_alive(on: bool) {
-    KEEP_ALIVE.store(on, Ordering::Release);
+/// Sets what `onPause` reads ([`KEEP_ALIVE`]), every frame: the song `playing`, and `other` work (an export, MCP).
+pub fn set_keep_alive(playing: bool, other: bool) {
+    KEEP_OTHER.store(other, Ordering::Release);
+    KEEP_ALIVE.store(playing || other, Ordering::Release);
+}
+
+/// The background notification's Stop was pressed (`HoneydewService`), for the next frame or the notification itself
+/// ([`crate::app::stop_in_background`]).
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// The notification's Stop was pressed since the last call.
+pub fn take_stop() -> bool {
+    STOP.swap(false, Ordering::AcqRel)
+}
+
+/// The notification's Stop: the song stops at once. Returns whether the service should stay (an export renders, or
+/// MCP keeps running); otherwise it stops itself.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewService_onStopPressed(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+) -> jni::sys::jboolean {
+    STOP.store(true, Ordering::Release);
+    crate::app::stop_in_background();
+    KEEP_OTHER.load(Ordering::Acquire).into()
+}
+
+/// The screen's keep-on flag as last asked: 0 off, 1 on, 2 not asked yet.
+static SCREEN_ON: AtomicU8 = AtomicU8::new(2);
+
+/// `Keep screen on:`, every frame: the screen stays on (`on`), or dims and locks by the phone's own timeout. The
+/// Activity is asked only on a change (`HoneydewActivity.keepScreenOn`, which posts it to its UI thread); a failure is
+/// only logged.
+pub fn keep_screen_on(on: bool) {
+    if SCREEN_ON.swap(u8::from(on), Ordering::AcqRel) == u8::from(on) {
+        return;
+    }
+    let asked = with_activity(|env, activity| {
+        env.call_method(activity, "keepScreenOn", "(Z)V", &[on.into()])
+            .map(drop)
+    });
+    if let Err(err) = asked {
+        eprintln!("keep screen on not set: {err}");
+    }
 }
 
 #[unsafe(no_mangle)]

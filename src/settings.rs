@@ -223,6 +223,10 @@ pub struct Settings {
     /// (with `Allow edits` on too). Off by default.
     #[serde(rename = "mcpAllowFiles")]
     pub mcp_allow_files: bool,
+    /// MCP's `Keep running in background` (our own key; Android only): with MCP on, the app keeps running off the
+    /// screen (its foreground service) so an assistant can go on reading and editing the song. Off by default.
+    #[serde(rename = "mcpKeepRunning")]
+    pub mcp_keep_running: bool,
     #[serde(skip)]
     pub mcp_token: String,
     /// The selected output buffer target: an index into [`BUFFER_SIZES`]. Zero keeps the device default.
@@ -376,6 +380,13 @@ pub struct Settings {
     /// `Screen orientation:` (our own key; #41, Android only): an index into [`ORIENTATIONS`], `Auto` (0) by default.
     #[serde(rename = "screenOrientation")]
     pub screen_orientation: u8,
+    /// `Keep screen on:` (our own key; Android only): an index into [`SCREEN_ON`], `While playing` (1) by default.
+    #[serde(rename = "keepScreenOn")]
+    pub keep_screen_on: u8,
+    /// `Play in background` (our own key; Android only): the song plays on when the app leaves the screen (its
+    /// foreground service); off, leaving the screen stops it. On by default.
+    #[serde(rename = "playInBackground")]
+    pub play_in_background: bool,
     /// The song file open at the last exit (our own key; #58), which the next start opens again; ""
     /// for none.
     #[serde(rename = "lastSong")]
@@ -523,6 +534,10 @@ pub const VERSION_SIZE_LIMITS: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
 /// way up (`SENSOR_PORTRAIT`, `SENSOR_LANDSCAPE`).
 pub const ORIENTATIONS: [(&str, i32); 3] = [("Auto", 13), ("Portrait", 7), ("Landscape", 6)];
 
+/// `Keep screen on:`'s items: the screen never dims and locks by itself always, only while the song plays (or records),
+/// or as the phone's own timeout says.
+pub const SCREEN_ON: [&str; 3] = ["Always", "While playing", "Off"];
+
 impl Default for Settings {
     /// The fresh-install state: ghost notes, range labels, the count-in, the recording's metronome and the CPU and RAM
     /// meters on, the latency toggle unset (shown ON, compensating), the other toggles off, `NATIVE`, `Classic Gray`
@@ -536,6 +551,7 @@ impl Default for Settings {
             mcp_wifi: false,
             mcp_allow_edits: true,
             mcp_allow_files: false,
+            mcp_keep_running: false,
             mcp_token: String::new(),
             low_latency: 0,
             background_audio: false,
@@ -580,6 +596,8 @@ impl Default for Settings {
             sample_memory_limit: 0,
             sample_rate: 0,
             screen_orientation: 0,
+            keep_screen_on: 1,
+            play_in_background: true,
             last_song: String::new(),
             interrupted_loading: false,
             grid_size: GridSize::Auto,
@@ -752,6 +770,9 @@ impl Settings {
         if usize::from(s.screen_orientation) >= ORIENTATIONS.len() {
             s.screen_orientation = d.screen_orientation;
         }
+        if usize::from(s.keep_screen_on) >= SCREEN_ON.len() {
+            s.keep_screen_on = d.keep_screen_on;
+        }
         if !VERSION_SIZE_LIMITS.contains(&s.version_size_limit) {
             s.version_size_limit = d.version_size_limit;
         }
@@ -783,6 +804,15 @@ impl Settings {
     pub fn android_orientation(&self) -> i32 {
         let item = ORIENTATIONS.get(usize::from(self.screen_orientation));
         item.unwrap_or(&ORIENTATIONS[0]).1
+    }
+
+    /// Whether `Keep screen on:` keeps the screen on now, `playing` or not (an unknown index is the default's).
+    pub fn screen_on(&self, playing: bool) -> bool {
+        match self.keep_screen_on {
+            0 => true,
+            2 => false,
+            _ => playing,
+        }
     }
 
     /// The `Keyboard` choice the `keyboardKind` setting names (an unknown one is `Classic`).
@@ -1058,6 +1088,7 @@ mod tests {
             mcp_wifi: !d.mcp_wifi,
             mcp_allow_edits: !d.mcp_allow_edits,
             mcp_allow_files: !d.mcp_allow_files,
+            mcp_keep_running: !d.mcp_keep_running,
             mcp_token: String::new(),
             low_latency: if d.low_latency == 0 { 1 } else { 0 },
             background_audio: !d.background_audio,
@@ -1114,6 +1145,8 @@ mod tests {
             sample_memory_limit: 3,
             sample_rate: 48_000,
             screen_orientation: 2,
+            keep_screen_on: 0,
+            play_in_background: !d.play_in_background,
             last_song: "/songs/Beat.flm".into(),
             interrupted_loading: true,
             grid_size: GridSize::Note(16, true),
@@ -1340,6 +1373,26 @@ mod tests {
             r#"{"preferredKbdSize": 7.5, "preferredKbdSizeCells": 6.0, "demoSongsRestored": false}"#,
         ));
         assert_eq!((s.preferred_kbd_size, s.demo_songs_version), (6.0, 0));
+    }
+
+    #[test]
+    fn keep_screen_on_is_while_playing_by_default_and_an_unknown_index_is_that_too() {
+        let d = Settings::default();
+        assert_eq!(SCREEN_ON[usize::from(d.keep_screen_on)], "While playing");
+        assert!(d.screen_on(true) && !d.screen_on(false));
+        assert!(d.play_in_background && !d.mcp_keep_running);
+        let mem = stored(r#"{"keepScreenOn": 9}"#);
+        assert_eq!(Settings::load(&mem).keep_screen_on, 1);
+        let always = Settings {
+            keep_screen_on: 0,
+            ..d.clone()
+        };
+        assert!(always.screen_on(false));
+        let off = Settings {
+            keep_screen_on: 2,
+            ..d
+        };
+        assert!(!off.screen_on(true));
     }
 
     #[test]

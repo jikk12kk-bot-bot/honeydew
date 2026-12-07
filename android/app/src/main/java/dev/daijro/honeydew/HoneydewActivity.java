@@ -283,6 +283,19 @@ public final class HoneydewActivity extends NativeActivity {
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
     }
 
+    // Settings' "Keep screen on": the native side asks from its own thread on a change (always, while playing, or
+    // never); the window's flag is set on the UI thread, as every other call from that side is posted.
+    public void keepScreenOn(final boolean on) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (on) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        });
+    }
+
     // PR #87: the native side asks for an orientation (Settings' "Screen orientation") from its own thread; the window
     // turns on the UI thread only, as every other call from that side is posted (see editText and openDocument).
     public void requestOrientation(final int orientation) {

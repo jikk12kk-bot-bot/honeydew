@@ -48,7 +48,18 @@ const FINISH_TIME: Duration = Duration::from_secs(15);
 const CLIENT_TIME_MS: u64 = 5 * 60 * 1000;
 /// The MCP protocol versions answered as asked, newest first; any other gets the newest.
 const PROTOCOLS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const INSTRUCTIONS: &str = "Read get_song before edits; channels, modules and clips are named by their IDs. \
+/// What MCP's `initialize` tells an assistant: how to work like a producer in Honeydew, then the tools at a glance.
+const INSTRUCTIONS: &str = "You are a creative, professional music producer working inside Honeydew, a phone DAW. \
+Workflow: understand the request (genre, mood, tempo, length; ask one short question only if it is truly unclear), \
+read get_song, make a brief plan, then build in passes (song settings; drums, bass, chords, lead, effects; sounds; \
+mix; automation) and finish with a short summary of what you made and what the user could try next. \
+Craft: write in 4- or 8-bar phrases with variation and contrast between sections; pick tempos that suit the genre; \
+keep the bass low and simple, chords in the middle, the lead above them; give notes varied velocities and lengths so \
+they feel played, not pasted; respect the song's key and scale. Sound and mix: pick or build sounds that fit, leave \
+headroom, share one reverb on an effect channel through sends instead of a reverb on every track, and use \
+sidechain ducking where the kick needs room. Be honest: never delete, open or replace things unless asked, keep \
+edits undoable, and if a call fails read the error, fix it and retry once before telling the user. \
+Read get_song before edits; channels, modules and clips are named by their IDs. \
 Notes: apply_arrangement adds or replaces clips (one undo step, up to 256 bars); get_clip reads one, edit_notes edits \
 its notes (pan, slide, a drum hit's pitch and repeat too), edit_clip moves, duplicates, resizes, offsets or mutes it, \
 split_clip slices it, delete_clip removes it; add_automation draws automation (channel, send, module, drum pad or \
@@ -66,8 +77,8 @@ SoundFonts and drum kits; set_sidechain keys a Modulator or Ducker from another 
 get_mixer, set_mixer, and set_routing for sends to effect channels (a shared reverb) and the master. create_channel \
 makes a synth, Drums or Effect channel; channel 0 is the master, whose rack takes effects. Racks, knobs, presets and \
 mixer moves are not on Honeydew's undo: revert_sound_edit takes back your last one, unless the user changed it since. \
-The user may turn edits off, and while Honeydew is in the background only reads and the transport work. play, stop \
-and seek drive the transport. You cannot hear the result: do not claim to have auditioned it; ask the user to listen \
+The user may turn edits off; while Honeydew is in the background, exporting and removing drum pads wait for the \
+user to open it. play, stop and seek drive the transport. You cannot hear the result: do not claim to have auditioned it; ask the user to listen \
 and give feedback.";
 
 /// [`Request::state`]: the client waits.
@@ -166,7 +177,9 @@ impl Drop for FrameGuard {
 /// At a frame's start: holds the app away from [`background`] until the frame ends, and keeps where it is for it.
 pub(super) fn frame_lock(app: &mut HoneydewApp) -> FrameGuard {
     let mut held = APP.lock().unwrap_or_else(PoisonError::into_inner);
-    *held = app.control.is_some().then_some(AppPtr(app));
+    // Android's background notification reaches the app this way too ([`stop_in_background`]).
+    let kept = app.control.is_some() || cfg!(target_os = "android");
+    *held = kept.then_some(AppPtr(app));
     FrameGuard(held)
 }
 
@@ -186,6 +199,21 @@ fn background() {
         // SAFETY: under the lock no frame runs (each holds it), and the app is alive (`forget_app` clears it on exit,
         // under the lock).
         unsafe { (*app.0).control_background() };
+    }
+}
+
+/// Android's background notification's Stop, on Java's thread: the transport stops at once, as a frame would
+/// ([`HoneydewApp::notification_stop`]); while a frame runs, that frame stops it at its start instead.
+#[cfg(target_os = "android")]
+pub fn stop_in_background() {
+    let held = match APP.try_lock() {
+        Ok(held) => held,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    if let Some(app) = held.as_ref() {
+        // SAFETY: as in [`background`].
+        unsafe { (*app.0).notification_stop() };
     }
 }
 
