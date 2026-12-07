@@ -90,6 +90,8 @@ struct Snapshot {
     /// An edit in a plugin module's own window ([`History::plugin_edited`]): the module it made, which an undo or redo
     /// of it restores although no undo step covers the rack ([`keep_live`]).
     plugin: Option<PluginStep>,
+    /// What made this step, when it is named ([`History::label_current`]): an assistant's edit.
+    label: Option<String>,
 }
 
 /// The module a plugin step ([`History::plugin_edited`]) edited: its channel's id, its instance id, and whether the
@@ -146,6 +148,7 @@ impl Snapshot {
             channels,
             restored: false,
             plugin: None,
+            label: None,
         }
     }
 
@@ -194,6 +197,8 @@ pub struct History {
     pub limit: usize,
     /// The plugin step the last undo or redo restored a module of ([`Self::take_plugin_step`]).
     plugin_restored: Option<PluginStep>,
+    /// The steps saved so far ([`Self::pushed`]).
+    pushed: u64,
 }
 
 #[cfg(test)]
@@ -356,6 +361,7 @@ impl History {
             open: false,
             limit: size_limit(),
             plugin_restored: None,
+            pushed: 0,
         }
     }
 
@@ -399,7 +405,29 @@ impl History {
             .push_back(std::mem::replace(&mut self.current, next));
         self.redo.clear();
         self.trim();
+        self.pushed += 1;
         true
+    }
+
+    /// How many steps were saved so far: an edit that changes it made one.
+    pub fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
+    /// Names the current step `label` (the one an edit just saved): an undo or redo of it shows the name.
+    pub fn label_current(&mut self, label: String) {
+        self.current.label = Some(label);
+    }
+
+    /// The name of the step an undo would take back, if it has one.
+    pub fn undo_label(&self) -> Option<&str> {
+        let whole_step = !self.open && !self.undo.is_empty();
+        self.current.label.as_deref().filter(|_| whole_step)
+    }
+
+    /// The name of the step a redo would bring back, if it has one.
+    pub fn redo_label(&self) -> Option<&str> {
+        self.redo.last()?.label.as_deref()
     }
 
     /// The app replaced the song with `song`, a version restored, as one step. An undo or a redo across it restores a
@@ -519,6 +547,7 @@ impl History {
         self.current = Snapshot {
             restored: self.current.restored,
             plugin: self.current.plugin,
+            label: self.current.label.clone(),
             ..Snapshot::new(song, &self.current.channels)
         };
         self.redo.clear();
@@ -554,6 +583,7 @@ impl History {
         let next = Snapshot {
             restored: self.current.restored,
             plugin: self.current.plugin,
+            label: self.current.label.clone(),
             ..Snapshot::new(song, &self.current.channels)
         };
         self.carry(song, &was, (!stepped).then_some(&next));
@@ -740,6 +770,25 @@ mod tests {
             tempo_bpm: bpm,
             ..song.clone()
         }
+    }
+
+    #[test]
+    fn a_named_step_keeps_its_name_through_undo_and_redo() {
+        let start = song_with(0);
+        let mut history = History::new(&start);
+        assert_eq!(history.pushed(), 0);
+        assert!(history.edited(&with_tempo(&start, 90.0), true));
+        assert_eq!(history.pushed(), 1);
+        history.label_current("Assistant: set the tempo".into());
+        assert_eq!(history.undo_label(), Some("Assistant: set the tempo"));
+        history.undo().unwrap();
+        assert_eq!(history.undo_label(), None);
+        assert_eq!(history.redo_label(), Some("Assistant: set the tempo"));
+        history.redo().unwrap();
+        assert_eq!(history.undo_label(), Some("Assistant: set the tempo"));
+        // An unnamed step after it has no name.
+        assert!(history.edited(&with_tempo(&start, 100.0), true));
+        assert_eq!(history.undo_label(), None);
     }
 
     /// An edit in a plugin's window is an undo step of its module, although the rack is not covered by undo: an undo

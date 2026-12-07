@@ -738,7 +738,7 @@ impl HoneydewApp {
     }
 
     /// Deletes track `lane` of `channel`; never a channel's last track.
-    fn delete_track(&mut self, channel: usize, lane: usize, tick: u64) {
+    pub(super) fn delete_track(&mut self, channel: usize, lane: usize, tick: u64) {
         let Some(ch) = self.song.channels.get_mut(channel) else {
             return;
         };

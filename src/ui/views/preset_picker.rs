@@ -1831,11 +1831,19 @@ fn load_rack_preset(
 /// channel output (the file's send targets name another song's channels). The hits stay as they are, those on pads past
 /// the new kit too: they play nothing, as after a `Delete`, and play again if the kit grows.
 fn load_drumset(app: &mut AppCtx, channel: usize, file: DrumKit) -> Result<usize, String> {
-    let Some(ch) = app.song.channels.get_mut(channel) else {
-        return Ok(0);
+    if put_drumset(app.song, channel, file) {
+        app.song_edited(true);
+    }
+    Ok(0)
+}
+
+/// [`load_drumset`]'s change of `song`, without its report: whether the kit changed (an empty kit loads nothing).
+pub(crate) fn put_drumset(song: &mut crate::song::Song, channel: usize, file: DrumKit) -> bool {
+    let Some(ch) = song.channels.get_mut(channel) else {
+        return false;
     };
     if file.slots.is_empty() {
-        return Ok(0);
+        return false;
     }
     let kit = ch.drum_kit.get_or_insert_with(DrumKit::default);
     kit.slots.clear();
@@ -1845,8 +1853,131 @@ fn load_drumset(app: &mut AppCtx, channel: usize, file: DrumKit) -> Result<usize
         (slot.file.output_bus, slot.file.send_target) = (-1, -1);
         kit.insert_slot(kit.slots.len(), slot);
     }
-    app.song_edited(true);
-    Ok(0)
+    true
+}
+
+/// The preset files an assistant may load (MCP's `list_presets`): module type `type_id`'s (`None`: drum kits), from the
+/// folders its picker lists at its root, ours, the content folder's and the user's, depth first, at most `max`. Hidden
+/// files and `Recently Deleted` are left out.
+pub(crate) fn preset_files(
+    files: &mut ProjectFiles,
+    type_id: Option<u16>,
+    max: usize,
+) -> Vec<PathBuf> {
+    let (target, exts) = match type_id {
+        Some(t) => (
+            PresetTarget::Module(0),
+            exts(PresetTarget::Module(0), Some(t)),
+        ),
+        None => (PresetTarget::Drumset, exts(PresetTarget::Drumset, None)),
+    };
+    let user = files.user_dir().map(Path::to_owned);
+    let mut roots: Vec<PathBuf> = built_in_folder(target, type_id).into_iter().collect();
+    match type_id {
+        Some(t) => {
+            roots.extend(files.factory_presets(t));
+            let own = preset_folder(t).map(|f| format!("{PRESETS_FOLDER}/{f}"));
+            let more = match t {
+                DW => Some(INSTRUMENTS_FOLDER.to_owned()),
+                SOUNDFONT_PLAYER => Some(SOUNDFONTS_FOLDER.to_owned()),
+                _ => None,
+            };
+            let mine = own.into_iter().chain(more);
+            roots.extend(mine.filter_map(|f| Some(user.as_ref()?.join(f))));
+        }
+        None => {
+            roots.extend(files.content_folder(DRUM_TEMPLATES));
+            roots.extend(user.as_ref().map(|u| u.join(DRUMSETS_FOLDER)));
+        }
+    }
+    files_under(files, roots, exts, max)
+}
+
+/// The `exts` files under `roots` in the user folder and our own (an assistant's lists: [`preset_files`],
+/// [`super::sample_picker::sample_files`]), depth first, at most `max`. Hidden files and `Recently Deleted` are left out.
+pub(crate) fn files_under(
+    files: &mut ProjectFiles,
+    roots: Vec<PathBuf>,
+    exts: &[&'static str],
+    max: usize,
+) -> Vec<PathBuf> {
+    let wanted = |path: &Path| {
+        (path.extension()).is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    };
+    files.with_preset_files("", exts, |library| {
+        let mut found = Vec::new();
+        let mut folders: Vec<(PathBuf, usize)> = roots.into_iter().rev().map(|r| (r, 0)).collect();
+        while let Some((folder, depth)) = folders.pop() {
+            let mut entries = library.list(Some(&folder)).unwrap_or_default();
+            entries.retain(|e| !e.name.starts_with('.') && e.name != "Recently Deleted");
+            entries.sort_by(|a, b| crate::ui::preset_picker::natural(&a.name, &b.name));
+            for entry in entries.iter().filter(|e| !e.is_folder && wanted(&e.path)) {
+                if found.len() >= max {
+                    return found;
+                }
+                found.push(entry.path.clone());
+            }
+            if depth < 6 {
+                let inner = entries.into_iter().filter(|e| e.is_folder).rev();
+                folders.extend(inner.map(|e| (e.path, depth + 1)));
+            }
+        }
+        found
+    })
+}
+
+/// An assistant's pick of preset file `path` ([`preset_files`]) for module `id` of `channel`, as the module's picker
+/// loads it: at once, or on a worker (DW Sampler programs, Slicer loops, 3x Osc shapes), landing as a card's ◀ ▶ step
+/// does ([`land_close_grands`]). Returns whether it loads on a worker. No undo step, as for a pick.
+pub(crate) fn load_preset_file(
+    state: &mut State,
+    files: &mut ProjectFiles,
+    song: &mut crate::song::Song,
+    (channel, id): (usize, i32),
+    path: &Path,
+) -> Result<bool, String> {
+    let ch = song.channels.get(channel).ok_or("no such channel")?;
+    let channel_id = ch.id;
+    let module = ch.rack.get(id).ok_or("no such module")?;
+    let type_id = module.type_id;
+    let exts = exts(PresetTarget::Module(id), Some(type_id));
+    // A SoundFont is named by its path, not read here (it may be large).
+    let soundfont = type_id == SOUNDFONT_PLAYER;
+    let bytes = match soundfont {
+        true => Vec::new(),
+        false => files
+            .with_preset_files("", exts, |library| library.read(path))
+            .map_err(|e| format!("the preset could not be read: {e}"))?,
+    };
+    state
+        .steps
+        .retain(|l| (l.channel_id, l.id) != (channel_id, id));
+    if !soundfont && ON_WORKER.contains(&type_id) && worker_loads(type_id, path) {
+        let into = sample_picker::slicer_pick(module, path, files);
+        let loading = start(files, channel_id, id, type_id, path.to_owned(), bytes, into);
+        state.steps.push(loading);
+        return Ok(true);
+    }
+    let module = (song.channels[channel].rack.get_mut(id)).expect("checked");
+    let plugin_preset =
+        (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case(crate::plugins::presets::EXT));
+    if module.file.plugin.is_some() || plugin_preset {
+        load_plugin_preset(module, channel_id, Some((path, &bytes)))?;
+        files.name_module(module, path);
+    } else {
+        load_pick(module, path, &bytes, files.shorthand(path))?;
+        let fst = (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case(FST_EXT));
+        let category = module.file.category.clone();
+        files.name_module(module, path);
+        if fst {
+            let file = &mut module.file;
+            file.provenance = format!("{category}/{}", file.preset_name);
+            file.category = category;
+        }
+    }
+    let name = module.file.preset_name.clone();
+    name_for(song, channel, name, type_id, false);
+    Ok(false)
 }
 
 /// What a chord set pick stores in `KEYB`: the set's JSON as [`ChordSet::to_json`] writes it, and its name. `Default`

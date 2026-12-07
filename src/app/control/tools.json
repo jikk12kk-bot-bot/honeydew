@@ -1,0 +1,1924 @@
+[
+ {
+  "name": "get_song",
+  "title": "Get song",
+  "description": "Inspect the open song: title, its file and whether it has unsaved changes, tempo, key and scale, time signature, loop, transport, the master and every channel (ID, kind, name, colour, instrument, module count, drum pads, note clips with lane and ID, automation tracks with their clips). Read this before any edit.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Get song",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_transport",
+  "title": "Get transport",
+  "description": "Read whether Honeydew is playing, the song position (zero-based bar and tick), the tempo and the loop.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Get transport",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_song",
+  "title": "Set song settings",
+  "description": "Set the title, the tempo, the time signature (beats per bar, steps per beat), the project key and scale (the piano roll's scale lock and the chord keyboard follow it) and the play loop, as one undoable step. Give only what changes.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string",
+     "description": "The song's title, which saving names its file after."
+    },
+    "tempo_bpm": {
+     "type": "number",
+     "minimum": 10,
+     "maximum": 999
+    },
+    "beats_per_bar": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16,
+     "description": "Beats in a bar (the top of the time signature)."
+    },
+    "steps_per_beat": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 16,
+     "description": "Grid steps per beat: the step sequencer's and the grid's subdivision."
+    },
+    "key": {
+     "type": "string",
+     "description": "Root note: C, C#, Db, D, ... B."
+    },
+    "scale": {
+     "type": "string",
+     "description": "A scale name, e.g. Major, Minor Natural, Dorian, Minor Pentatonic, Blues, Chromatic (Chromatic turns the scale lock off)."
+    },
+    "loop_start_bar": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 4095
+    },
+    "loop_end_bar": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 4096
+    },
+    "clear_loop": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set song settings",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "list_instruments",
+  "title": "List instruments",
+  "description": "List Honeydew's built-in synths (usable as create_channel kinds) and the installed and built-in (Lemon Studio) instrument plugins (usable with add_module).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List instruments",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "list_modules",
+  "title": "List modules",
+  "description": "List every module that can be added to a rack: built-in synths, effects, note effects, Lemon Studio plugins and installed plugins, by category. Each has a `module` identifier for add_module. With channel_id, `fits` says whether that channel takes it (instruments and note effects only go on note channels; note effects also on drum channels).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List modules",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_rack",
+  "title": "Get rack",
+  "description": "Read a channel's rack (its signal chain, top to bottom): each module's module_id, name, kind, position, whether it is enabled, and its drum pad when it is in a pad's own rack.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id"
+   ]
+  },
+  "annotations": {
+   "title": "Get rack",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_module_params",
+  "title": "Get module parameters",
+  "description": "Read one module's parameters: index, name, kind (continuous, menu, toggle), options, normalized value (0-1), default, and display text, with the text at 0 and at 1 for continuous ones. Index 0 is Enable. Works for instruments, effects, note effects and plugins. Instruments and effects also list Post Gain, Mix and Wet Pan (indices -1, -2, -3).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "module_id"
+   ]
+  },
+  "annotations": {
+   "title": "Get module parameters",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "add_module",
+  "title": "Add module",
+  "description": "Add a module to a channel's rack to build a synth or an effect chain: an effect, note effect, instrument or plugin, by name or by list_modules' identifier (module:32, synth:39, plugin:<uid>). An effect goes at the end of the chain, a note effect after the note effects, an instrument before the first effect; or give before/after/in place of a module, or a position. With pad, it goes into that drum pad's own rack (effects and note effects). Returns its module_id and parameters. The rack is not on Honeydew's undo; revert_sound_edit takes it back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module": {
+     "type": "string"
+    },
+    "position": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Zero-based place in the chain."
+    },
+    "before_module_id": {
+     "type": "integer"
+    },
+    "after_module_id": {
+     "type": "integer"
+    },
+    "replace_module_id": {
+     "type": "integer"
+    },
+    "pad": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "A drum pad's index (get_song's drum_pads): the module goes into that pad's own rack."
+    },
+    "changes": {
+     "type": "array",
+     "maxItems": 512,
+     "items": {
+      "type": "object",
+      "properties": {
+       "index": {
+        "type": "integer",
+        "minimum": -3,
+        "description": "Parameter index; -1 Post Gain, -2 Mix (dry/wet), -3 Wet Pan for instruments and effects."
+       },
+       "name": {
+        "type": "string",
+        "description": "The parameter's name, instead of index (Post Gain, Mix and Wet Pan too)."
+       },
+       "value": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "option": {
+        "type": "string",
+        "description": "For a menu parameter: the option's name, instead of value."
+       },
+       "on": {
+        "type": "boolean",
+        "description": "For a toggle (Enable is index 0), instead of value."
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Parameter values to set on the new module at once."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "module"
+   ]
+  },
+  "annotations": {
+   "title": "Add module",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "remove_module",
+  "title": "Remove module",
+  "description": "Remove a module from a channel's rack. Refused while automation lanes target it. revert_sound_edit takes it back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "module_id"
+   ]
+  },
+  "annotations": {
+   "title": "Remove module",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "move_module",
+  "title": "Move module",
+  "description": "Move a module to a zero-based position in its rack (the signal flows top to bottom).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer"
+    },
+    "position": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "module_id",
+    "position"
+   ]
+  },
+  "annotations": {
+   "title": "Move module",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "set_module_params",
+  "title": "Set module parameters",
+  "description": "Set 1-512 parameters of any module (instrument, effect, note effect or plugin): by index or name, as a normalized value (0-1), a menu option's name (a GMSynth program, a waveform …), or on/off. Post Gain, Mix (dry/wet) and Wet Pan are indices -1, -2 and -3. All changes validate before any applies; they sound at once. Call get_module_params first. revert_sound_edit takes them back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer"
+    },
+    "changes": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 512,
+     "items": {
+      "type": "object",
+      "properties": {
+       "index": {
+        "type": "integer",
+        "minimum": -3,
+        "description": "Parameter index; -1 Post Gain, -2 Mix (dry/wet), -3 Wet Pan for instruments and effects."
+       },
+       "name": {
+        "type": "string",
+        "description": "The parameter's name, instead of index (Post Gain, Mix and Wet Pan too)."
+       },
+       "value": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "option": {
+        "type": "string",
+        "description": "For a menu parameter: the option's name, instead of value."
+       },
+       "on": {
+        "type": "boolean",
+        "description": "For a toggle (Enable is index 0), instead of value."
+       }
+      },
+      "additionalProperties": false
+     }
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "module_id",
+    "changes"
+   ]
+  },
+  "annotations": {
+   "title": "Set module parameters",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "revert_sound_edit",
+  "title": "Revert sound edit",
+  "description": "Take back the last sound edit made through MCP (a module added, removed or moved, module parameters, a preset, a sidechain, or mixer changes), up to 64 steps back, module by module. It refuses when the user changed the same thing since (it would undo their change); force: true reverts anyway. Honeydew's own Undo does not cover racks and mixer moves.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "force": {
+     "type": "boolean",
+     "description": "Revert even though it was changed since."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Revert sound edit",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "list_presets",
+  "title": "List presets",
+  "description": "List the presets a module can load (synth presets, effect presets, DW Sampler programs and samples, SoundFonts, Slicer loops, 3x Osc shapes), or with no module_id a drum channel's drum kits: Honeydew's own, the content folder's and the user's, 100 at a time. Filter with query. Load one with load_preset.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer",
+     "description": "Leave out on a drum channel to list drum kits."
+    },
+    "query": {
+     "type": "string",
+     "description": "Part of the name or folder, any case."
+    },
+    "offset": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "channel_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List presets",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_sidechain",
+  "title": "Set sidechain",
+  "description": "Choose what keys a module that takes a sidechain (the Modulator's envelope, the Spectral Ducker, a vocoder's carrier …): another channel (source_channel_id), one drum pad of a drum channel (also pad), or its own input (no source). Loops are refused. revert_sound_edit takes it back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer"
+    },
+    "source_channel_id": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "pad": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "A drum pad's index on the source drum channel: only that pad keys it."
+    }
+   },
+   "required": [
+    "channel_id",
+    "module_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set sidechain",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "load_preset",
+  "title": "Load preset",
+  "description": "Load a preset list_presets listed into a module (by its preset value, or its name), or with no module_id a drum kit into a drum channel (one undoable step, the hits stay). A module's preset is not on Honeydew's undo; revert_sound_edit takes it back. Large programs load in a moment (loading: true).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer"
+    },
+    "preset": {
+     "type": "string",
+     "description": "As list_presets lists it (its preset value), or its name."
+    }
+   },
+   "required": [
+    "channel_id",
+    "preset"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Load preset",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "get_mixer",
+  "title": "Get mixer",
+  "description": "Read the mixer: each channel's ID (0 is the master), name, level and pan (normalized 0-1, with their display text), mute, solo, and its sends (target channel, level, on/off). A channel plays to the master through its send to channel 0.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Get mixer",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_mixer",
+  "title": "Set mixer",
+  "description": "Set 1-32 mixer changes: per channel ID (0 is the master), any of level (0-1, 0.8531 is 0 dB), pan (0-1, 0.5 centred), mute and solo. All validate before any applies. revert_sound_edit takes them back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "changes": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 32,
+     "items": {
+      "type": "object",
+      "properties": {
+       "channel_id": {
+        "type": "integer"
+       },
+       "level": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "pan": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "mute": {
+        "type": "boolean"
+       },
+       "solo": {
+        "type": "boolean"
+       }
+      },
+      "additionalProperties": false,
+      "required": [
+       "channel_id"
+      ]
+     }
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "changes"
+   ]
+  },
+  "annotations": {
+   "title": "Set mixer",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "set_routing",
+  "title": "Set routing",
+  "description": "Route a channel: add, change or remove its sends. A send goes to an effect channel (a new one with new_effect_channel, whose rack then takes effects such as a shared reverb) or to the master (channel 0). Every channel starts with a send to the master: remove it (remove: true, target_channel_id: 0) to play only through an effect channel. Level is normalized (0.8531 is 0 dB). Loops are refused. One undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "changes": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 64,
+     "items": {
+      "type": "object",
+      "properties": {
+       "target_channel_id": {
+        "type": "integer",
+        "description": "An effect channel's ID, or 0 for the master."
+       },
+       "new_effect_channel": {
+        "type": "string",
+        "description": "Create an effect channel with this name and send to it."
+       },
+       "level": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "enabled": {
+        "type": "boolean"
+       },
+       "remove": {
+        "type": "boolean",
+        "description": "Remove the send to target_channel_id."
+       }
+      },
+      "additionalProperties": false
+     }
+    }
+   },
+   "required": [
+    "channel_id",
+    "changes"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set routing",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "create_channel",
+  "title": "Create channel",
+  "description": "Add a channel, one undoable step: a built-in synth by name (MiniSynth, SuperSaw, 3x Osc, Transistor Bass, GMSynth, DW Sampler, ...), Drums, or Effect (an empty send/FX channel whose rack you build with add_module). Returns its channel_id.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 80
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "kind"
+   ]
+  },
+  "annotations": {
+   "title": "Create channel",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "rename_channel",
+  "title": "Rename channel",
+  "description": "Rename a channel, one undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 80
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "name"
+   ]
+  },
+  "annotations": {
+   "title": "Rename channel",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "delete_channel",
+  "title": "Delete channel",
+  "description": "Delete a channel (never the master), one undoable step: undo brings it back.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id"
+   ]
+  },
+  "annotations": {
+   "title": "Delete channel",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "get_clip",
+  "title": "Get clip",
+  "description": "Read a clip: its start bar, length, loop, offset and mute. A note clip lists each note's beat (from the clip start), length in beats, key (the pad index on drums), velocity (1-255) and pan (-1..1), with slide on pitched notes and pitch_semitones and repeat on drum hits. An automation clip lists its points (beat, value 0-1) and what it automates.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "clip_id": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "lane": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "The track the clip is on (get_song's lane); each track numbers its own clips."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "clip_id"
+   ]
+  },
+  "annotations": {
+   "title": "Get clip",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "apply_arrangement",
+  "title": "Apply arrangement",
+  "description": "Add or replace note/drum clips of 1-256 bars on up to 64 tracks (16384 notes a track, 65536 in all) and optionally set the tempo, as one undoable step. Use an existing channel ID to keep its sound; or a new built-in synth or Drums channel. Call get_song first. Bars are zero-based; note beats are quarter notes from each clip's start. On drums, key is the pad index from get_drum_pads. Notes may carry pan, slide (pitched) or pitch_semitones and repeat (drum hits). To revise a clip, pass replace_clip_id with its start_bar and bars. Clips may not overlap.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "tempo_bpm": {
+     "type": "number",
+     "minimum": 10,
+     "maximum": 999
+    },
+    "tracks": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 64,
+     "items": {
+      "type": "object",
+      "properties": {
+       "target": {
+        "oneOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "existing"
+           },
+           "channel_id": {
+            "type": "integer"
+           },
+           "replace_clip_id": {
+            "type": "integer",
+            "minimum": 1
+           }
+          },
+          "additionalProperties": false,
+          "required": [
+           "kind",
+           "channel_id"
+          ]
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "new"
+           },
+           "instrument": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "additionalProperties": false,
+          "required": [
+           "kind",
+           "instrument"
+          ]
+         }
+        ]
+       },
+       "start_bar": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4095
+       },
+       "bars": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 256
+       },
+       "notes": {
+        "type": "array",
+        "maxItems": 16384,
+        "items": {
+         "type": "object",
+         "properties": {
+          "beat": {
+           "type": "number",
+           "minimum": 0,
+           "description": "Quarter-note beats from the clip start."
+          },
+          "length_beats": {
+           "type": "number",
+           "exclusiveMinimum": 0
+          },
+          "key": {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 127,
+           "description": "MIDI key (60 = middle C); on a drum channel the pad index from get_song."
+          },
+          "velocity": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 255,
+           "description": "Honeydew's velocity scale: 1-255 (204 is the default, 255 the loudest)."
+          },
+          "pan": {
+           "type": "number",
+           "minimum": -1,
+           "maximum": 1,
+           "description": "-1 (left) to 1 (right); 0, the centre, is the default."
+          },
+          "slide": {
+           "type": "boolean",
+           "description": "Pitched tracks: a slide note, which the notes sounding glide to."
+          },
+          "pitch_semitones": {
+           "type": "number",
+           "minimum": -12,
+           "maximum": 12,
+           "description": "Drum hits: the hit's own pitch in semitones (0 the default)."
+          },
+          "repeat": {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 7,
+           "description": "Drum hits: how many times the hit repeats within its length (0 the default)."
+          }
+         },
+         "additionalProperties": false,
+         "required": [
+          "beat",
+          "length_beats",
+          "key",
+          "velocity"
+         ]
+        }
+       }
+      },
+      "additionalProperties": false,
+      "required": [
+       "target",
+       "start_bar",
+       "bars",
+       "notes"
+      ]
+     }
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "tracks"
+   ]
+  },
+  "annotations": {
+   "title": "Apply arrangement",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "delete_clip",
+  "title": "Delete clip",
+  "description": "Delete a note, drum or automation clip from a channel, one undoable step. Give lane when an automation clip shares its ID with a note clip.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "clip_id": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "lane": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "The track the clip is on (get_song's lane); each track numbers its own clips."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "channel_id",
+    "clip_id"
+   ]
+  },
+  "annotations": {
+   "title": "Delete clip",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "edit_notes",
+  "title": "Edit notes",
+  "description": "Edit one clip's notes in place: clear them, remove notes (by beat and key), change notes (move, re-pitch, lengthen, velocity, pan, slide; a drum hit's pitch_semitones and repeat), add notes, or transpose all by semitones. Up to 16384 edits; a clip holds up to 16384 notes. On a drum channel key is the pad index. Notes must fit in the clip's loop. One undoable step; read get_clip first.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "clip_id": {
+     "type": "integer"
+    },
+    "lane": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "clear": {
+     "type": "boolean"
+    },
+    "remove": {
+     "type": "array",
+     "maxItems": 16384,
+     "items": {
+      "type": "object",
+      "properties": {
+       "beat": {
+        "type": "number",
+        "minimum": 0
+       },
+       "key": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127
+       }
+      },
+      "required": [
+       "beat",
+       "key"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "change": {
+     "type": "array",
+     "maxItems": 16384,
+     "items": {
+      "type": "object",
+      "properties": {
+       "beat": {
+        "type": "number",
+        "minimum": 0
+       },
+       "key": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127
+       },
+       "new_beat": {
+        "type": "number",
+        "minimum": 0
+       },
+       "new_key": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127
+       },
+       "length_beats": {
+        "type": "number",
+        "exclusiveMinimum": 0
+       },
+       "velocity": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255
+       },
+       "pan": {
+        "type": "number",
+        "minimum": -1,
+        "maximum": 1,
+        "description": "-1 (left) to 1 (right); 0, the centre, is the default."
+       },
+       "slide": {
+        "type": "boolean",
+        "description": "Pitched tracks: a slide note, which the notes sounding glide to."
+       },
+       "pitch_semitones": {
+        "type": "number",
+        "minimum": -12,
+        "maximum": 12,
+        "description": "Drum hits: the hit's own pitch in semitones (0 the default)."
+       },
+       "repeat": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 7,
+        "description": "Drum hits: how many times the hit repeats within its length (0 the default)."
+       }
+      },
+      "required": [
+       "beat",
+       "key"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "add": {
+     "type": "array",
+     "maxItems": 16384,
+     "items": {
+      "type": "object",
+      "properties": {
+       "beat": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Start, in beats from the clip's start."
+       },
+       "length_beats": {
+        "type": "number",
+        "exclusiveMinimum": 0
+       },
+       "key": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127,
+        "description": "MIDI key, or a drum pad's index on a drum channel."
+       },
+       "velocity": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255
+       },
+       "pan": {
+        "type": "number",
+        "minimum": -1,
+        "maximum": 1,
+        "description": "-1 (left) to 1 (right); 0, the centre, is the default."
+       },
+       "slide": {
+        "type": "boolean",
+        "description": "Pitched tracks: a slide note, which the notes sounding glide to."
+       },
+       "pitch_semitones": {
+        "type": "number",
+        "minimum": -12,
+        "maximum": 12,
+        "description": "Drum hits: the hit's own pitch in semitones (0 the default)."
+       },
+       "repeat": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 7,
+        "description": "Drum hits: how many times the hit repeats within its length (0 the default)."
+       }
+      },
+      "required": [
+       "beat",
+       "length_beats",
+       "key",
+       "velocity"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "transpose": {
+     "type": "integer",
+     "minimum": -127,
+     "maximum": 127
+    }
+   },
+   "required": [
+    "channel_id",
+    "clip_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Edit notes",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "edit_clip",
+  "title": "Edit clip",
+  "description": "Move a note, drum or automation clip to another bar, duplicate it to a bar (the length, loop and mute given apply to the copy), change how long it shows (length_bars, the content repeats inside), its loop (loop_bars) or where its content starts (offset_beats), or mute it. Up to 256 bars. Clips may not overlap. One undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "clip_id": {
+     "type": "integer"
+    },
+    "lane": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "The track the clip is on (get_song's lane); each track numbers its own clips."
+    },
+    "move_to_bar": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 4095
+    },
+    "duplicate_to_bar": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 4095
+    },
+    "length_bars": {
+     "type": "number",
+     "minimum": 0.0625,
+     "maximum": 256
+    },
+    "loop_bars": {
+     "type": "number",
+     "minimum": 0.0625,
+     "maximum": 256
+    },
+    "muted": {
+     "type": "boolean"
+    },
+    "offset_beats": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Where in its content the clip starts playing, in beats (wraps at the loop)."
+    }
+   },
+   "required": [
+    "channel_id",
+    "clip_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Edit clip",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "add_automation",
+  "title": "Add automation",
+  "description": "Draw automation: a clip of points (beat in the clip, value 0-1) on the automation track of a channel parameter (Level, Pan, Mute, Solo, Pitch Bend, Aftertouch; Tempo on the master, 0-1 over 10-999 BPM), a send's level (send_to_channel_id), a module parameter (module_id with its name or index, Post Gain/Mix/Wet Pan too) or a drum pad's parameter (pad). The track is made if there is none. Give more points for a smooth ramp; edit_automation changes the points later. One undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer",
+     "description": "Leave out (or 0) for the channel's own parameters."
+    },
+    "parameter": {
+     "type": [
+      "string",
+      "integer"
+     ],
+     "description": "The parameter's name or index."
+    },
+    "send_to_channel_id": {
+     "type": "integer",
+     "description": "Automate the level of the send to this channel instead."
+    },
+    "start_bar": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 4095
+    },
+    "bars": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 256
+    },
+    "points": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 8192,
+     "items": {
+      "type": "object",
+      "properties": {
+       "beat": {
+        "type": "number",
+        "minimum": 0
+       },
+       "value": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       }
+      },
+      "required": [
+       "beat",
+       "value"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "pad": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "A drum pad's index: automate one of the pad's own parameters (Level, Pan, Speed, Mute, Solo, Length, EG A, EG D, EG S, EG R, Sample Start)."
+    }
+   },
+   "required": [
+    "channel_id",
+    "start_bar",
+    "bars",
+    "points"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Add automation",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "edit_automation",
+  "title": "Edit automation",
+  "description": "Edit one automation clip's points in place: clear them, remove points (by beat), or set points (a point at that beat takes the new value, else one is added). The curve between points is rebuilt as Honeydew's automation editor does. Read get_clip first. One undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "clip_id": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "lane": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "The track the clip is on (get_song's lane); each track numbers its own clips."
+    },
+    "clear": {
+     "type": "boolean"
+    },
+    "remove": {
+     "type": "array",
+     "maxItems": 8192,
+     "items": {
+      "type": "number",
+      "minimum": 0
+     },
+     "description": "The beats of the points to remove."
+    },
+    "set": {
+     "type": "array",
+     "maxItems": 8192,
+     "items": {
+      "type": "object",
+      "properties": {
+       "beat": {
+        "type": "number",
+        "minimum": 0
+       },
+       "value": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       }
+      },
+      "required": [
+       "beat",
+       "value"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "required": [
+    "channel_id",
+    "clip_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Edit automation",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "delete_automation_track",
+  "title": "Delete automation track",
+  "description": "Delete a whole automation track (get_song's automation lane) and its clips, as the track menu's Delete does. One undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "lane": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "channel_id",
+    "lane"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Delete automation track",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "get_drum_pads",
+  "title": "Get drum pads",
+  "description": "Read a drum channel's pads: index (the key its hits use), name, sample, cut group, MIDI note, how many modules its own rack has, and its parameters (Level, Pan, Speed, Mute, Solo, Length, EG A/D/S/R, Sample Start) with their values and display text.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "channel_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Get drum pads",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "list_samples",
+  "title": "List samples",
+  "description": "List the sample files a drum pad can play (Honeydew's own, imported content's Drum Samples, the user's My Samples and My Recordings), 100 at a time, filtered by query; and the built-in synthesized one-shots.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "offset": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List samples",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "edit_drum_pads",
+  "title": "Edit drum pads",
+  "description": "Change a drum channel's pads, in order: add a pad (a sample from list_samples, a built-in one-shot, or empty), clone a pad (with_hits copies its hits too), remove a pad (its hits go too and later pads move up; this clears Honeydew's undo history, as the drum editor's Delete does), move a pad (its hits follow), or set a pad's name, sample, cut group (0 none, 1-3), MIDI note (-1 the default) and parameters. Pad indices count after the changes before. Pad settings alone are not on Honeydew's undo; adding, cloning, moving and renaming is one undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "changes": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 64,
+     "items": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "action": {
+          "const": "add"
+         },
+         "sample": {
+          "type": "string",
+          "description": "A path or name from list_samples."
+         },
+         "built_in": {
+          "type": "string",
+          "description": "Kick, Snare, Clap, Closed Hat, Open Hat, Tom, Perc or Crash."
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "action"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "action": {
+          "const": "clone"
+         },
+         "pad": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "with_hits": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "action",
+         "pad"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "action": {
+          "const": "remove"
+         },
+         "pad": {
+          "type": "integer",
+          "minimum": 0
+         }
+        },
+        "required": [
+         "action",
+         "pad"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "action": {
+          "const": "move"
+         },
+         "pad": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "to": {
+          "type": "integer",
+          "minimum": 0
+         }
+        },
+        "required": [
+         "action",
+         "pad",
+         "to"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "object",
+        "properties": {
+         "action": {
+          "const": "set"
+         },
+         "pad": {
+          "type": "integer",
+          "minimum": 0
+         },
+         "name": {
+          "type": "string",
+          "description": "A custom pad name; empty removes it."
+         },
+         "sample": {
+          "type": "string"
+         },
+         "built_in": {
+          "type": "string"
+         },
+         "cut_group": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+         },
+         "midi_note": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 127
+         },
+         "params": {
+          "type": "array",
+          "maxItems": 11,
+          "items": {
+           "type": "object",
+           "properties": {
+            "name": {
+             "type": "string",
+             "description": "Level, Pan, Speed, Mute, Solo, Length, EG A, EG D, EG S, EG R or Sample Start."
+            },
+            "index": {
+             "type": "integer",
+             "minimum": 0,
+             "maximum": 10
+            },
+            "value": {
+             "type": "number",
+             "minimum": 0,
+             "maximum": 1
+            }
+           },
+           "required": [
+            "value"
+           ],
+           "additionalProperties": false
+          }
+         }
+        },
+        "required": [
+         "action",
+         "pad"
+        ],
+        "additionalProperties": false
+       }
+      ]
+     }
+    }
+   },
+   "required": [
+    "channel_id",
+    "changes"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Edit drum pads",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "split_clip",
+  "title": "Split clip",
+  "description": "Split a note, drum or automation clip in two at a beat counted from its start, as the playlist's Slice does: every note keeps playing where it did. Returns the new clip's ID. One undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "clip_id": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "lane": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "The track the clip is on (get_song's lane); each track numbers its own clips."
+    },
+    "at_beat": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    }
+   },
+   "required": [
+    "channel_id",
+    "clip_id",
+    "at_beat"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Split clip",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "edit_channel",
+  "title": "Edit channel",
+  "description": "Rename a channel, change its colour (color_hue 0-1 around the colour wheel), or move it to another place in the channel list (position 0 is the top of get_song's channels; sends and routing follow it). The master only changes colour. One undoable step.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "name": {
+     "type": "string"
+    },
+    "color_hue": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "position": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "channel_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Edit channel",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "save_preset",
+  "title": "Save preset",
+  "description": "Save a preset file into the user's folders, as Save preset does: a module's (module_id) into My Presets, a channel's whole rack (rack: true) into My Racks, or a drum channel's kit (drum_kit: true) into My Drumsets. A name that is taken is refused; with replace: true Honeydew asks the user to replace it, keep both or cancel (asked: true). It then shows in list_presets and Honeydew's pickers. Needs Allow files on in Honeydew's Settings (MCP).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer"
+    },
+    "module_id": {
+     "type": "integer"
+    },
+    "rack": {
+     "type": "boolean"
+    },
+    "drum_kit": {
+     "type": "boolean"
+    },
+    "name": {
+     "type": "string"
+    },
+    "replace": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "channel_id",
+    "name"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Save preset",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "list_songs",
+  "title": "List songs",
+  "description": "List the songs in Honeydew's song library (SONGS), 100 at a time, filtered by query; with the open song's file and whether it has unsaved changes. Reading the list needs no permission.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "offset": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List songs",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "save_song",
+  "title": "Save song",
+  "description": "Save the open song into the songs folder, as a quick save does: under its title (give title to set it first), never over another song. Honeydew shows Saved! when it is written. Needs Allow files on in Honeydew's Settings (MCP).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Save song",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "open_song",
+  "title": "Open song",
+  "description": "Ask to open a song from Honeydew's library (a path or name from list_songs) in place of the open one. Honeydew always asks the user first (Yes / Cancel), then about unsaved changes; the call returns at once with asked: true, and get_song shows later whether it was opened. Racks and sound edits of the old song can no longer be reverted. Needs Allow files on in Honeydew's Settings (MCP).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "song": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "song"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Open song",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "new_song",
+  "title": "New song",
+  "description": "Ask to start a new, empty song in place of the open one. Honeydew always asks the user first (Yes / Cancel), then about unsaved changes; get_song shows later whether it happened. Needs Allow files on in Honeydew's Settings (MCP).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "New song",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "export_song",
+  "title": "Export song",
+  "description": "Export the song into the user's folders, as Quick Render does: rendered audio (wav, flac, ogg, mp3; split: true for one file per mixer track), a video with the Displayer (mp4), MIDI (midi; channel_id for one channel alone), a project archive (zip) or an FL Studio project (flp; split: true includes rendered audio). Audio and video render behind Honeydew's busy screen. If the file is there already, Honeydew asks the user. Needs Allow files on in Honeydew's Settings (MCP).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "format": {
+     "type": "string",
+     "enum": [
+      "wav",
+      "flac",
+      "ogg",
+      "mp3",
+      "mp4",
+      "midi",
+      "zip",
+      "flp"
+     ]
+    },
+    "name": {
+     "type": "string",
+     "description": "The file name; the song's title by default."
+    },
+    "channel_id": {
+     "type": "integer"
+    },
+    "split": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "format"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Export song",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "undo",
+  "title": "Undo",
+  "description": "Undo Honeydew's last undo step, as its Undo button does: whoever made it (you or the user). Racks, module knobs and mixer moves are not on it: use revert_sound_edit for those.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Undo",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "redo",
+  "title": "Redo",
+  "description": "Redo the last undone step, as Honeydew's Redo button does.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Redo",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false
+  }
+ },
+ {
+  "name": "play",
+  "title": "Play",
+  "description": "Start playback from the song position, as the Play button does.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Play",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "stop",
+  "title": "Stop",
+  "description": "Stop playback, as the Stop button does; the position stays.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Stop",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ },
+ {
+  "name": "seek",
+  "title": "Seek",
+  "description": "Move the song position to a zero-based bar (1.5 is half way through the second bar). Playback goes on from there if playing.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "bar": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 4096
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "bar"
+   ]
+  },
+  "annotations": {
+   "title": "Seek",
+   "readOnlyHint": false,
+   "openWorldHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true
+  }
+ }
+]

@@ -119,6 +119,30 @@ fn edit_kit(kit: &mut DrumKit, action: &StepAction) {
     }
 }
 
+/// An assistant's row edit (MCP's `edit_drum_pads`): `action` (`Clone`, `Delete`, `Move` or `Rename`) on the pads and
+/// hits of `song.channels[channel]`, as the editor makes it, a cloned pad's own rack copied with it. False, and no
+/// change, without a kit.
+pub(crate) fn edit_pads(song: &mut Song, channel: usize, action: &StepAction) -> bool {
+    if song
+        .channels
+        .get(channel)
+        .is_none_or(|c| c.drum_kit.is_none())
+    {
+        return false;
+    }
+    StepSeqView::default().apply(song, channel, action);
+    let ch = &mut song.channels[channel];
+    let kit = ch.drum_kit.as_mut().expect("checked above");
+    edit_kit(kit, action);
+    if let StepAction::Clone { pad, .. } = action {
+        let id = |k: usize| kit.slots.get(k).map(|s| s.file.id);
+        if let (Some(from), Some(to)) = (id(usize::from(*pad)), id(usize::from(*pad) + 1)) {
+            ch.rack.copy_pad(from, to);
+        }
+    }
+    true
+}
+
 /// The `PADS` map, read as the slots in pad order ([`drums::pad_slot`]), after slot `k` was deleted: its entry goes,
 /// the later slots' entries go down one, and the freed last index goes last. An identity map stays the identity.
 fn pads_deleted(pads: &mut [u8; PAD_COUNT], k: u8) {

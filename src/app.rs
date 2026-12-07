@@ -314,6 +314,9 @@ pub struct HoneydewApp {
     importing: Option<file_drop::Importing>,
     #[cfg(not(target_arch = "wasm32"))]
     control: Option<control::Bridge>,
+    /// MCP's status and the sound edits `revert_sound_edit` can take back (`app/control.rs`).
+    #[cfg(not(target_arch = "wasm32"))]
+    control_state: control::State,
     /// `Install sound library…` running (`app/sounds.rs`).
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
     sounds: Option<crate::content::install::Job>,
@@ -405,6 +408,8 @@ impl Default for HoneydewApp {
             importing: None,
             #[cfg(not(target_arch = "wasm32"))]
             control: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            control_state: Default::default(),
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
             sounds: None,
         }
@@ -412,20 +417,27 @@ impl Default for HoneydewApp {
 }
 
 impl HoneydewApp {
-    fn mcp_status(&self) -> &'static str {
+    /// SETTINGS' MCP `Status`: where it listens, or why it does not.
+    fn mcp_status(&self) -> String {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if !self.settings.mcp_enabled {
-                "Disabled"
-            } else if self.control.is_some() {
-                "Listening"
-            } else {
-                "Error"
-            }
+            self.control_status()
         }
         #[cfg(target_arch = "wasm32")]
         {
-            "Disabled"
+            "Disabled".to_owned()
+        }
+    }
+
+    /// SETTINGS' MCP `Recent activity`: what the assistant did lately, newest first.
+    fn mcp_activity(&self) -> Vec<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.control_activity()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Vec::new()
         }
     }
 
@@ -446,14 +458,7 @@ impl HoneydewApp {
         app.midi.link = crate::midi::device::MidiLink::platform(cc.egui_ctx.clone());
         app.start_plugins(&cc.egui_ctx);
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            app.control = control::Bridge::start(
-                cc.egui_ctx.clone(),
-                app.settings.mcp_enabled,
-                app.settings.mcp_port,
-                app.settings.mcp_wifi,
-            );
-        }
+        app.start_control(&cc.egui_ctx);
         app.extract_demo_songs(cfg!(target_arch = "wasm32"));
         // Before the questions a start may ask, which a song load closes.
         app.restore_last_song(&cc.egui_ctx);
@@ -638,15 +643,15 @@ impl HoneydewApp {
                 || self.settings.mcp_wifi != self.settings_saved.mcp_wifi
                 || self.settings.mcp_token != self.settings_saved.mcp_token
             {
-                self.control = None;
-                if self.settings.mcp_enabled {
-                    self.control = control::Bridge::start(
-                        ctx.clone(),
-                        self.settings.mcp_enabled,
-                        self.settings.mcp_port,
-                        self.settings.mcp_wifi,
-                    );
+                // A typed (or pasted) token is the one kept and used, like a generated one.
+                let token = self.settings.mcp_token.trim().to_owned();
+                if token != self.settings_saved.mcp_token.trim()
+                    && let Err(e) = settings::save_mcp_token(&token)
+                {
+                    eprintln!("MCP token not saved: {e}");
                 }
+                self.settings.mcp_token = token;
+                self.start_control(ctx);
             }
             if let Some(storage) = self.storage.as_deref_mut() {
                 self.settings.save(storage);
@@ -859,6 +864,7 @@ impl HoneydewApp {
     /// chord editor's button holds nothing on it until it lifts and presses again.
     fn song_replaced(&mut self, ctx: &egui::Context) {
         self.song_edited(SongEdit::Replaced, 0);
+        self.control_song_replaced();
         crate::ui::keyboard::let_go(ctx);
         crate::ui::chord_editor::let_go(ctx);
     }
@@ -880,6 +886,11 @@ impl HoneydewApp {
             crate::plugins::store_states(&mut self.song);
         }
         self.history.sync(&self.song);
+        // A named step (an assistant's edit) says what the step took back or brought back.
+        let label = match step {
+            Step::Undo => self.history.undo_label().map(|l| format!("Undone: {l}")),
+            Step::Redo => self.history.redo_label().map(|l| format!("Redone: {l}")),
+        };
         let restored = match step {
             Step::Undo => self.history.undo(),
             Step::Redo => self.history.redo(),
@@ -887,6 +898,9 @@ impl HoneydewApp {
         let Some(mut song) = restored else {
             return;
         };
+        if let Some(label) = label {
+            self.files.flash(label);
+        }
         // The title, play loop, save stamp and view state are no edits: the current ones stay.
         song.keep_unedited(&self.song);
         // Channels and tracks the step brought back or took away move what is kept for the others.
@@ -2423,7 +2437,7 @@ impl HoneydewApp {
         // As of the last frame's editor state; an editor that moved to another clip moves Preview after the screens.
         let previewing = (self.preview)
             .is_some_and(|k| preview::current(self.nav.view, &self.slots, &self.song) == Some(k));
-        let mcp_status = self.mcp_status();
+        let (mcp_status, mcp_activity) = (self.mcp_status(), self.mcp_activity());
         self.slots.ctrl_menu.recent = self.ctrl_recent();
         self.slots.rack.recent = (self.recent_index()).map(|(c, t)| (self.song.channels[c].id, t));
         // The sample row's clip, found after the view.
@@ -2518,7 +2532,7 @@ impl HoneydewApp {
                 };
                 // Keep the Settings MCP status in sync with the bridge that is actually running. The bridge is
                 // restarted after settings changes in `keep_settings`, so the next frame reflects bind failures too.
-                self.slots.settings_tab.set_mcp_status(mcp_status);
+                (self.slots.settings_tab).set_mcp_status(mcp_status, mcp_activity);
                 let mut app = AppCtx {
                     cx,
                     regions,
