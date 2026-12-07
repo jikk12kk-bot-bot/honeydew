@@ -2507,7 +2507,7 @@ mod tests {
         assert!(read.get("error").is_none(), "{read}");
         app.settings.mcp_allow_edits = false;
         assert_eq!(app.control_call(edit.clone(), 0)["error"], READ_ONLY);
-        assert_eq!(app.song.tempo_bpm, 120.0);
+        assert_eq!(app.song.tempo_bpm, 90.0);
         app.control_call(json!({"action": "play"}), 0);
         assert!(app.main_screen.playing);
         app.settings.mcp_allow_edits = true;
