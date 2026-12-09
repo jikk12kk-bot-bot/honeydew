@@ -298,14 +298,20 @@ pub fn show_in(
             lines: crate::ui::rack::group::lines(&state.group, app.song),
         }
     });
-    // The group view's open line (0.0.27): its copies as (channel index, channel id, instance id), the first's card
-    // shown (a clone, edited there), its edits then given to every copy. Found before a pad's own rack splits off.
-    let copies = match (&group, state.panel.group_open) {
-        (Some(_), Some(item)) => group_copies(&state.group, item, app.song),
-        _ => Vec::new(),
-    };
-    let mut open_module =
-        (copies.first()).and_then(|&(c, _, id)| app.song.channels[c].rack.get(id).cloned());
+    // The group view's added lines' cards (0.0.28): each line's copies as (channel index, channel id, instance id), the
+    // first's card shown (a clone, edited there), its edits then given to every copy. Found before a pad's own rack
+    // splits off.
+    let mut group_cards: Vec<(usize, Vec<(usize, i32, i32)>, ModuleInstance)> = Vec::new();
+    if group.is_some() {
+        for item in 0..state.group.items.len() {
+            let copies = group_copies(&state.group, item, app.song);
+            let first = copies.first();
+            let module = first.and_then(|&(c, _, id)| app.song.channels[c].rack.get(id).cloned());
+            if let Some(module) = module {
+                group_cards.push((item, copies, module));
+            }
+        }
+    }
     // A floating window finds its module in the whole channel rack, a pad's own included.
     let split = match place.solo {
         Some(_) => None,
@@ -321,15 +327,20 @@ pub fn show_in(
     let mut actions = match (place.solo, &group) {
         (Some(id), _) => (state.panel).show_floating(&mut ui, &cx, rect, channel, ch, id),
         (None, Some(shown)) => {
-            let open =
-                (copies.first().zip(open_module.as_mut())).map(|(&(c, id, _), m)| ((c, id), m));
-            state.panel.show_group(&mut ui, &cx, rect, shown, open)
+            let cards = (group_cards.iter_mut())
+                .map(|(item, copies, module)| crate::ui::rack::GroupCard {
+                    item: *item,
+                    channel: (copies[0].0, copies[0].1),
+                    module,
+                })
+                .collect();
+            state.panel.show_group(&mut ui, &cx, rect, shown, cards)
         }
         (None, None) => state.panel.show(&mut ui, &cx, rect, channel, ch),
     };
     app.song.join_rack(split);
-    if let Some(module) = &open_module {
-        fan_out(app.song, &copies, module, &mut actions);
+    for (_, copies, module) in &group_cards {
+        fan_out(app.song, copies, module, &mut actions);
     }
     // The group view's moves and deletes, each an undo step; its adds wait for the Modules browser's pick.
     use crate::ui::rack::GroupAction;
@@ -498,8 +509,11 @@ fn fan_out(
     let Some(&(first, _, first_id)) = copies.first() else {
         return;
     };
-    let edited =
-        !actions.params.is_empty() || !actions.setting_changes.is_empty() || actions.settings;
+    // Only the card that was edited: every card's edits are in the same actions.
+    let ours = |c: usize, id: i32| (c, id) == (first, first_id);
+    let edited = actions.params.iter().any(|p| ours(p.channel, p.instance_id))
+        || (actions.setting_changes.iter()).any(|s| ours(s.channel, s.instance_id))
+        || actions.settings;
     if !edited && !actions.replace_song {
         return;
     }
@@ -510,7 +524,6 @@ fn fan_out(
             m.file.custom_data.clone_from(&module.file.custom_data);
         }
     }
-    let ours = |c: usize, id: i32| (c, id) == (first, first_id);
     let params: Vec<_> = (actions.params.iter())
         .filter(|p| ours(p.channel, p.instance_id))
         .copied()

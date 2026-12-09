@@ -372,16 +372,20 @@ fn behind(ctx: &egui::Context, cx: &UiCtx, p: &Pending, rack: Option<RackShapes>
             return;
         }
         let rack_from = rack.map_or(end, |r| r.from.max(p.views_end));
+        // The views' own end where the keyboard panel's shapes start.
+        let views = p.chrome.map_or(p.views_end, |(from, _)| from);
         for i in at.0 + 1..p.views_end.min(end) {
             list.mutate_shape(ShapeIdx(i), |clipped| {
-                // The views' own under the keyboard panel, and anything under the side rack.
+                // The views' own under the keyboard panel or the side rack. Not the panel's (0.0.28): their clip is
+                // the screen, which the rack's cut left of it, so the keys and the bar ended at the rack's left edge,
+                // the picture showing in the rest.
                 let mut clip = clipped.clip_rect;
-                if let Some((from, panel)) = p.chrome
-                    && i < from
+                if let Some((_, panel)) = p.chrome
+                    && i < views
                 {
                     clip = hidden_under(clip, panel);
                 }
-                if let Some(r) = rack.filter(|_| i < rack_from) {
+                if let Some(r) = rack.filter(|_| i < rack_from && i < views) {
                     clip = hidden_under(clip, r.rect);
                 }
                 clipped.clip_rect = clip;

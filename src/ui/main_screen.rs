@@ -2999,7 +2999,9 @@ fn paint_track_rows(
             let gap = Rect::from_x_y_ranges(grid.x_range(), top + row_h - h_px..=top + row_h);
             painter.rect_filled(gap.with_min_x(from), 0.0, h_ink);
         }
-        painter.rect_filled(lane.with_min_x(from), 0.0, fill.to_color32());
+        // See-through over the Displayer's background whatever the lane's size (0.0.28).
+        let under = crate::ui::views::displayer::backdrop_alpha(painter.ctx());
+        painter.rect_filled(lane.with_min_x(from), 0.0, fill.to_color32().gamma_multiply(under));
         for &(x, w) in &lines {
             let line = Rect::from_x_y_ranges(x..=x + w, lane.y_range());
             grid_painter.rect_filled(line, 0.0, ink);

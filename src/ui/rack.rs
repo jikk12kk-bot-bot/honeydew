@@ -72,7 +72,7 @@ pub(crate) mod group;
 pub(crate) mod lemon_card;
 mod plugin_card;
 
-pub use group::{GroupAction, GroupShown};
+pub use group::{GroupAction, GroupCard, GroupShown};
 #[cfg(test)]
 mod tests;
 
@@ -1558,8 +1558,8 @@ pub struct RackPanel {
     pub multi: usize,
     /// The group view's open ≡ menu: its line's item index and where it opens.
     group_menu: Option<(usize, Pos2)>,
-    /// The group view's added line shown open, its card under it (0.0.27): the item's index among the group's items.
-    pub(crate) group_open: Option<usize>,
+    /// The group view's scroll, in points (0.0.28: its added modules are full cards).
+    group_scroll: f32,
     /// This frame's module meters, the output snapshot's, or `None` without a running stream: each card posts its
     /// module's meter and analysis for the panel's draws ([`panels::post_feed`]). The host sets it each frame.
     pub meters: Option<Vec<ModuleMeter>>,
