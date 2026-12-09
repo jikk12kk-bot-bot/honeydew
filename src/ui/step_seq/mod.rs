@@ -1634,6 +1634,7 @@ impl StepSeqView {
     /// - a hit sits on its cell, inset 2 px left, right and top, trunc(R − 4) px tall, in the hit colour blended toward
     ///   `text` by its pop-in a, with r + 1 `background` dashes (r its repeat) t tall, 2t in from its sides, the first
     ///   2t below its top and each next 3t lower.
+    ///
     /// `grow`: the press growth, in height only; `dy`: its slide with its header (0.0.27).
     fn paint_row(
         &self,
