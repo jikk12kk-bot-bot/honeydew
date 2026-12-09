@@ -46,7 +46,12 @@ pub fn gather(order: &[usize], selected: &[usize], dragged: usize, old: &[usize]
 
 /// The single-row moves (from, to: the row taken out at `from` goes in at `to`) that take `rows` rows to the order where
 /// row `from`, dropped at `to`, has the `selected` rows gathered around it ([`gather`]), in order.
-pub fn gather_moves(rows: usize, selected: &[usize], from: usize, to: usize) -> Vec<(usize, usize)> {
+pub fn gather_moves(
+    rows: usize,
+    selected: &[usize],
+    from: usize,
+    to: usize,
+) -> Vec<(usize, usize)> {
     if from >= rows || to >= rows {
         return Vec::new();
     }
@@ -80,14 +85,20 @@ pub fn adds(type_id: u16) -> bool {
 /// id: a note effect after the chain's note effects, an effect at the top of its effects (`top`) or at the end. A pad's
 /// own rack is the channel's modules of that pad. The sends are untouched. Returns how many copies went in.
 pub fn add_to(song: &mut Song, added: &[ModuleInstance], members: &[Member], top: bool) -> usize {
-    let note = |m: &ModuleInstance| module_spec(m.type_id).is_some_and(|s| s.role == Role::NoteEffect);
-    let effect = |m: &ModuleInstance| module_spec(m.type_id).is_some_and(|s| s.role == Role::Effect);
+    let note =
+        |m: &ModuleInstance| module_spec(m.type_id).is_some_and(|s| s.role == Role::NoteEffect);
+    let effect =
+        |m: &ModuleInstance| module_spec(m.type_id).is_some_and(|s| s.role == Role::Effect);
     let mut count = 0;
     for &(channel_id, pad) in members {
         let Some(ch) = song.channels.iter_mut().find(|c| c.id == channel_id) else {
             continue;
         };
-        if pad.is_some_and(|p| ch.drum_kit.as_ref().is_none_or(|k| k.slot_by_id(p).is_none())) {
+        if pad.is_some_and(|p| {
+            ch.drum_kit
+                .as_ref()
+                .is_none_or(|k| k.slot_by_id(p).is_none())
+        }) {
             continue;
         }
         // Where the next copy of each kind goes, in the whole rack.
@@ -102,7 +113,9 @@ pub fn add_to(song: &mut Song, added: &[ModuleInstance], members: &[Member], top
             } else if top {
                 // After the copies already on top, so that they keep their order.
                 let first = chain.iter().position(|&i| effect(&rack[i]));
-                let at = first.and_then(|k| chain.get(k + tops).copied()).unwrap_or(end);
+                let at = first
+                    .and_then(|k| chain.get(k + tops).copied())
+                    .unwrap_or(end);
                 tops += 1;
                 at
             } else {
@@ -145,7 +158,8 @@ pub fn pill(ui: &egui::Ui, id: Id, area: Rect, count: usize, cx: &UiCtx) -> bool
             let ink = c.text_on_accent.to_color32();
             ui.painter().text(at, Align2::LEFT_CENTER, text, font, ink);
             let x = Rect::from_min_size(pos2(rect.right() - h, rect.top()), vec2(h, h));
-            let close = crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (accent, 0.45), 0.6);
+            let close =
+                crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (accent, 0.45), 0.6);
             closed = close.clicked();
         });
     closed
@@ -159,9 +173,15 @@ mod tests {
     #[test]
     fn the_selected_rows_gather_at_the_dragged_ones_drop() {
         // Rows 1 and 3 selected, 1 dragged below 4.
-        assert_eq!(gather(&[0, 2, 3, 4, 1, 5], &[3, 1], 1, &[0, 1, 2, 3, 4, 5]), [0, 2, 4, 1, 3, 5]);
+        assert_eq!(
+            gather(&[0, 2, 3, 4, 1, 5], &[3, 1], 1, &[0, 1, 2, 3, 4, 5]),
+            [0, 2, 4, 1, 3, 5]
+        );
         // Dragged to the top: the others follow it there.
-        assert_eq!(gather(&[3, 0, 1, 2, 4], &[1, 3], 3, &[0, 1, 2, 3, 4]), [1, 3, 0, 2, 4]);
+        assert_eq!(
+            gather(&[3, 0, 1, 2, 4], &[1, 3], 3, &[0, 1, 2, 3, 4]),
+            [1, 3, 0, 2, 4]
+        );
         let moves = gather_moves(6, &[1, 3], 1, 4);
         let mut rows: Vec<usize> = (0..6).collect();
         for (from, to) in moves {
@@ -209,7 +229,11 @@ mod tests {
                 .map(|m| m.type_id)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(types(&song, 1), [note, fx, other], "the note effect first, the effect on top");
+        assert_eq!(
+            types(&song, 1),
+            [note, fx, other],
+            "the note effect first, the effect on top"
+        );
         assert_eq!(types(&song, 2), [note, fx]);
         assert_eq!(song.channels[2].file.sends, sends);
         let mut ids: Vec<i32> = (song.channels[1].rack.modules.iter())

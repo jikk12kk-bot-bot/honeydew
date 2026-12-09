@@ -2753,7 +2753,9 @@ impl HoneydewApp {
                 // The channels or pads selected together (0.0.25), for the rack's `Top` / `Bottom`.
                 self.slots.rack.multi = match self.nav.view {
                     View::DrumEditor(c) => self.slots.drum_editor.multi_members(app.song, c),
-                    View::Playlist => (self.main_screen.multi.iter()).map(|&id| (id, None)).collect(),
+                    View::Playlist => (self.main_screen.multi.iter())
+                        .map(|&id| (id, None))
+                        .collect(),
                     _ => Vec::new(),
                 };
                 // The corner buttons go over the rack and under the other overlays.

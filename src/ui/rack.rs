@@ -1936,7 +1936,10 @@ impl RackPanel {
             // A multi-select's two halves: the pick goes on top of every selected rack's effects, or at their end.
             let (top, bottom) = add.split_left_right_at_x(add.center().x);
             let n = self.multi;
-            for (half, label, at_top) in [(top, format!("Top ({n})"), true), (bottom, format!("Bottom ({n})"), false)] {
+            for (half, label, at_top) in [
+                (top, format!("Top ({n})"), true),
+                (bottom, format!("Bottom ({n})"), false),
+            ] {
                 add_row(ui, cx, half, &label, ink, Some(contrast));
                 let id = ui.id().with(("add to selected", at_top));
                 if ui.interact(half, id, Sense::click()).clicked() {

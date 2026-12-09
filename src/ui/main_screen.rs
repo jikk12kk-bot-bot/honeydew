@@ -1003,7 +1003,12 @@ impl MainScreen {
                 if t.folder_row.is_none() && id.is_some_and(|id| self.multi.contains(&id)) {
                     let top = top_of(at);
                     let r = Rect::from_x_y_ranges(column.x_range(), top..=top + row_h);
-                    (ui.painter_at(track_area)).rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
+                    (ui.painter_at(track_area)).rect_stroke(
+                        r,
+                        0.0,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
                 }
             }
         }
@@ -1047,7 +1052,13 @@ impl MainScreen {
         self.touch = out.touch.or(self.touch);
         self.ruler_corner(ui, app, ruler_area, column, expanded);
         if !self.multi.is_empty()
-            && crate::ui::multi_select::pill(ui, Id::new("playlist multi"), ruler_area, self.multi.len(), &cx)
+            && crate::ui::multi_select::pill(
+                ui,
+                Id::new("playlist multi"),
+                ruler_area,
+                self.multi.len(),
+                &cx,
+            )
         {
             self.multi.clear();
         }
@@ -1315,7 +1326,8 @@ impl MainScreen {
                     if !whole && selected.len() > 1 && selected.contains(&channel) {
                         actions.folder_drop = None;
                         let old = shown_blocks(tracks, false);
-                        let gathered = crate::ui::multi_select::gather(order, &selected, channel, &old);
+                        let gathered =
+                            crate::ui::multi_select::gather(order, &selected, channel, &old);
                         if gathered != primaries() {
                             actions.reorder = Some(whole_order(app.song, &gathered));
                         }
@@ -2123,7 +2135,11 @@ impl MainScreen {
             items.extend(folder_items(song, channel, col));
         }
         // 0.0.25: `Select` starts a multi-select with the channel, or adds it (`Deselect` takes it out).
-        if let Some(ch) = song.channels.get(channel).filter(|_| channel != 0 && !items.is_empty()) {
+        if let Some(ch) = song
+            .channels
+            .get(channel)
+            .filter(|_| channel != 0 && !items.is_empty())
+        {
             let row = items.iter().filter(|i| i.col == 0).count();
             let label = match self.multi.contains(&ch.id) {
                 true => "Deselect",

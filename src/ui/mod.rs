@@ -11,7 +11,6 @@ pub mod clips;
 pub mod drum_grid;
 pub mod drums;
 // Channels or pads selected together (0.0.25).
-pub mod multi_select;
 pub mod graph_lane;
 pub mod keyboard;
 pub mod layout;
@@ -19,6 +18,7 @@ pub mod main_menu;
 pub mod main_screen;
 pub mod mixer;
 pub mod modules_browser;
+pub mod multi_select;
 pub mod piano_roll;
 pub mod popup;
 pub mod preset_picker;

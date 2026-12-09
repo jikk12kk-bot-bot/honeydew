@@ -229,8 +229,16 @@ pub fn take_hits(state: &mut State) -> Vec<(usize, u8, Option<f32>)> {
 impl State {
     /// The pads selected together, as the rack's members: `channel`'s id and each pad's slot id. None for another
     /// channel than the editor's.
-    pub(crate) fn multi_members(&self, song: &Song, channel: usize) -> Vec<crate::ui::multi_select::Member> {
-        let Some(ch) = song.channels.get(channel).filter(|_| self.channel == Some(channel)) else {
+    pub(crate) fn multi_members(
+        &self,
+        song: &Song,
+        channel: usize,
+    ) -> Vec<crate::ui::multi_select::Member> {
+        let Some(ch) = song
+            .channels
+            .get(channel)
+            .filter(|_| self.channel == Some(channel))
+        else {
             return Vec::new();
         };
         let Some(kit) = ch.drum_kit.as_ref() else {

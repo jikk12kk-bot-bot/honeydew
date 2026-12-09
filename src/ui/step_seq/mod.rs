@@ -788,7 +788,9 @@ pub(crate) fn row_headers(
     if let Some((a, b)) = two.feed(&events, now, m.u(gesture::CALM_U)) {
         let row_at = |p: Pos2| l.visible_rows().find(|&r| l.header(r).contains(p));
         if let (Some(p), Some(q)) = (row_at(a), row_at(b)) {
-            let range: Vec<usize> = (p.min(q)..=p.max(q)).filter(|&r| r < pads.count()).collect();
+            let range: Vec<usize> = (p.min(q)..=p.max(q))
+                .filter(|&r| r < pads.count())
+                .collect();
             if !range.is_empty() {
                 *multi = range;
             }
@@ -1260,7 +1262,12 @@ impl StepSeqView {
             crate::app::live::steps(ui, cx, song, (&l, sig), key, selection, self.covered);
         }
         // Row headers: pad name over sample name, and the long press's row menu.
-        let heads = (&mut self.selected, &mut self.press, &mut self.fold, &mut self.multi);
+        let heads = (
+            &mut self.selected,
+            &mut self.press,
+            &mut self.fold,
+            &mut self.multi,
+        );
         let headers = row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads);
         if let Some((row, at)) = headers.menu {
             self.overlay = Some(Overlay::Menu { row, at });

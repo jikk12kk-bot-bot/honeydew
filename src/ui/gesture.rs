@@ -360,7 +360,12 @@ pub struct TwoFingerTap {
 
 impl TwoFingerTap {
     /// This frame's `events` at input time `now`, `calm` points the calm zone's radius: the two points on a tap.
-    pub fn feed(&mut self, events: &[eframe::egui::Event], now: f64, calm: f32) -> Option<(Pos2, Pos2)> {
+    pub fn feed(
+        &mut self,
+        events: &[eframe::egui::Event],
+        now: f64,
+        calm: f32,
+    ) -> Option<(Pos2, Pos2)> {
         use eframe::egui::{Event as UiEvent, TouchPhase};
         let mut tap = None;
         for e in events {
@@ -433,13 +438,32 @@ mod two_tap_tests {
         let tap = two.feed(&[touch(2, End, 10.0, 90.0)], 0.25, 5.0);
         assert_eq!(tap, Some((pos2(10.0, 10.0), pos2(10.0, 90.0))));
         // A finger that moves makes it no tap.
-        two.feed(&[touch(3, Start, 0.0, 0.0), touch(4, Start, 0.0, 50.0)], 1.0, 5.0);
+        two.feed(
+            &[touch(3, Start, 0.0, 0.0), touch(4, Start, 0.0, 50.0)],
+            1.0,
+            5.0,
+        );
         two.feed(&[touch(4, Move, 0.0, 70.0)], 1.05, 5.0);
-        let moved = two.feed(&[touch(3, End, 0.0, 0.0), touch(4, End, 0.0, 70.0)], 1.1, 5.0);
+        let moved = two.feed(
+            &[touch(3, End, 0.0, 0.0), touch(4, End, 0.0, 70.0)],
+            1.1,
+            5.0,
+        );
         assert_eq!(moved, None);
         // Nor does one held too long, or a lone finger.
-        two.feed(&[touch(5, Start, 0.0, 0.0), touch(6, Start, 0.0, 50.0)], 2.0, 5.0);
-        assert_eq!(two.feed(&[touch(5, End, 0.0, 0.0), touch(6, End, 0.0, 50.0)], 3.0, 5.0), None);
+        two.feed(
+            &[touch(5, Start, 0.0, 0.0), touch(6, Start, 0.0, 50.0)],
+            2.0,
+            5.0,
+        );
+        assert_eq!(
+            two.feed(
+                &[touch(5, End, 0.0, 0.0), touch(6, End, 0.0, 50.0)],
+                3.0,
+                5.0
+            ),
+            None
+        );
         two.feed(&[touch(7, Start, 0.0, 0.0)], 4.0, 5.0);
         assert_eq!(two.feed(&[touch(7, End, 0.0, 0.0)], 4.1, 5.0), None);
     }

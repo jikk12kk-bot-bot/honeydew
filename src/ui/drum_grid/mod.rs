@@ -458,7 +458,12 @@ impl DrumGridView {
             },
             self.covered,
         );
-        let heads = (&mut self.current, &mut self.press, &mut self.fold, &mut self.multi);
+        let heads = (
+            &mut self.current,
+            &mut self.press,
+            &mut self.fold,
+            &mut self.multi,
+        );
         let levels = &self.levels;
         let headers = step_seq::row_headers(ui, &painter, cx, id(), &l, pads, levels, ink, heads);
         if let Some((row, at)) = headers.menu {

@@ -1079,7 +1079,9 @@ fn multi_added(
         return false;
     }
     if members.contains(&current) {
-        ch.rack.modules.retain(|m| !added.iter().any(|a| a.instance_id == m.instance_id));
+        ch.rack
+            .modules
+            .retain(|m| !added.iter().any(|a| a.instance_id == m.instance_id));
     }
     add_to(app.song, &added, members, top);
     app.song_edited(true);
