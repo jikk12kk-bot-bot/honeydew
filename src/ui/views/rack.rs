@@ -301,7 +301,7 @@ pub fn show_in(
     // The group view's added lines' cards (0.0.28): each line's copies as (channel index, channel id, instance id), the
     // first's card shown (a clone, edited there), its edits then given to every copy. Found before a pad's own rack
     // splits off.
-    let mut group_cards: Vec<(usize, Vec<(usize, i32, i32)>, ModuleInstance)> = Vec::new();
+    let mut group_cards: Vec<(usize, Copies, ModuleInstance)> = Vec::new();
     if group.is_some() {
         for item in 0..state.group.items.len() {
             let copies = group_copies(&state.group, item, app.song);
@@ -479,6 +479,9 @@ pub fn show_closing(
     ui.set_opacity(opacity);
     show(state, &mut ui, app, channel, clipboard, None);
 }
+
+/// An added line's copies, as (channel index, channel id, instance id).
+type Copies = Vec<(usize, i32, i32)>;
 
 /// The copies of the group's added line `item` still in `song`, as (channel index, channel id, instance id), its first
 /// member's first (0.0.27).
