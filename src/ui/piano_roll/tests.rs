@@ -1650,7 +1650,9 @@ mod component {
         rig.tap(at(520.0, 66));
         let handle = pos2(384.0 + 9.6, at(0.0, 66).y);
         rig.drag(handle, handle + vec2(32.0, 0.0));
-        let resized = spans(rig.events()).into_iter().find(|s| (s.0, s.2) == (512, 66));
+        let resized = spans(rig.events())
+            .into_iter()
+            .find(|s| (s.0, s.2) == (512, 66));
         let len = resized.expect("the resized note").1;
         assert_ne!(len, 160.0);
         assert_eq!(rig.roll.remembered.len, len);

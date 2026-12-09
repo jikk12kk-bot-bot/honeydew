@@ -286,7 +286,16 @@ impl NoteEffectRack {
                     let stop = stop.copied().unwrap_or(f64::INFINITY);
                     let from = generated.len();
                     let at = (note.start.to_bits(), self.pass);
-                    per_note(current, note, index, at, stop, &input, &clock, &mut generated);
+                    per_note(
+                        current,
+                        note,
+                        index,
+                        at,
+                        stop,
+                        &input,
+                        &clock,
+                        &mut generated,
+                    );
                     if module.type_id == 47 {
                         // Its echoes: what it added after the played note's start.
                         let echoes = generated[from..].iter().filter(|n| n.start > note.start);
@@ -504,7 +513,9 @@ fn humanize(module: &NoteEffectModule, note: Note, at: (u64, u64), output: &mut 
     // Random.
     let range = (24.0 * p(1)).round() as i16;
     let pitch = note.pitch + random.integer(-range, range);
-    let velocity = (velocity * (1.0 + random.signed() * p(2))).round().clamp(1.0, 255.0) as u8;
+    let velocity = (velocity * (1.0 + random.signed() * p(2)))
+        .round()
+        .clamp(1.0, 255.0) as u8;
     let plays = random.unit() < p(4);
     let pan = (pan + random.signed() * p(3)).clamp(0.0, 1.0) as f32;
     // Early or late: not drawn at Time 0.

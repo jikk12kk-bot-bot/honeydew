@@ -121,13 +121,23 @@ pub const REFERENCE: Reference = Reference {
             rows: &[
                 TAB_ROW,
                 row(16, Widget::Knob, "Seed", [0.0, 1.25, 7.0, 2.74]).p(15),
-                row(17, Widget::Button { round: false }, "New seed", [7.0, 2.0, 7.0, 1.25])
-                    .p(17)
-                    .momentary()
-                    .h(Size::U(1.25)),
-                row(18, Widget::Toggle, "Vary each loop", [14.0, 1.25, 7.0, 2.74])
-                    .p(16)
-                    .value_text(),
+                row(
+                    17,
+                    Widget::Button { round: false },
+                    "New seed",
+                    [7.0, 2.0, 7.0, 1.25],
+                )
+                .p(17)
+                .momentary()
+                .h(Size::U(1.25)),
+                row(
+                    18,
+                    Widget::Toggle,
+                    "Vary each loop",
+                    [14.0, 1.25, 7.0, 2.74],
+                )
+                .p(16)
+                .value_text(),
             ],
             ..Case::DEFAULT
         },

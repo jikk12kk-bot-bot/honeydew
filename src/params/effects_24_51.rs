@@ -881,10 +881,10 @@ const RANDOMIZER: &[P] = &[
     ),
     // 0.0.25, the Humanizer's own past FL Studio Mobile's seven (saved as Honeydew's extra, `flm::write`):
     // `honeydew_audio::note_effects::humanizer`.
-    P::cont("Length", 0.0, PERCENT_TIGHT), // 7
+    P::cont("Length", 0.0, PERCENT_TIGHT),               // 7
     P::cont("Velocity > Length", 0.5, SEPARATION_TIGHT), // 8
-    P::cont("Pitch > Length", 0.5, SEPARATION_TIGHT), // 9
-    P::cont("Pan > Length", 0.5, SEPARATION_TIGHT), // 10
+    P::cont("Pitch > Length", 0.5, SEPARATION_TIGHT),    // 9
+    P::cont("Pan > Length", 0.5, SEPARATION_TIGHT),      // 10
     P::cont(
         "Base Velocity",
         0.5,
@@ -897,8 +897,8 @@ const RANDOMIZER: &[P] = &[
         signed_linear(-0.25, 0.25, 2, " beat", Sign::Positive),
     ), // 13
     P::cont("Base Pan", 0.5, Display::Custom(base_pan_text)), // 14
-    P::cont("Seed", 0.0, Display::Custom(seed_text)), // 15
-    P::toggle("Vary each loop", 0.0), // 16
+    P::cont("Seed", 0.0, Display::Custom(seed_text)),    // 15
+    P::toggle("Vary each loop", 0.0),                    // 16
     // The card's `New seed` button; it always reads "0".
     P::cont("New Seed", 0.0, Display::Const("0")), // 17
 ];

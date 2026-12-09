@@ -2108,9 +2108,16 @@ mod tests {
         assert_eq!(module(33, &["Sliced Drums"]), ["Gen Loop"]);
         // 3x Osc: our categories, then its `.fst` presets' categories, then its custom shapes'.
         let rows = module(39, &[]);
-        let original = rows.iter().position(|r| r == ORIGINAL_SECTION).expect("both sections");
+        let original = rows
+            .iter()
+            .position(|r| r == ORIGINAL_SECTION)
+            .expect("both sections");
         assert_eq!(rows[..3], [MY_FILES, DEFAULT, HONEYDEW_SECTION]);
-        assert!(["Lead", "Pad", "Synth"].iter().all(|c| rows[3..original].contains(&c.to_string())));
+        assert!(
+            ["Lead", "Pad", "Synth"]
+                .iter()
+                .all(|c| rows[3..original].contains(&c.to_string()))
+        );
         assert_eq!(rows[original + 1..], ["Bass", "HQ"]);
         assert_eq!(module(39, &[ORIGINAL_SECTION, "Bass"]), ["Gen"]);
         assert_eq!(module(39, &[ORIGINAL_SECTION, "HQ"]), ["Gen Shape"]);

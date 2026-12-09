@@ -795,7 +795,11 @@ fn through(
             let semitones = (f32::from(key) - f32::from(base)).clamp(-48.0, 48.0);
             pitch *= (semitones / 12.0).exp2();
         }
-        let hold = hold_frames(from.map_or(0.0, |s| s.hold) * factor, sample_rate, tempo_bpm);
+        let hold = hold_frames(
+            from.map_or(0.0, |s| s.hold) * factor,
+            sample_rate,
+            tempo_bpm,
+        );
         let hit = |pad| Action::Hit {
             pad,
             velocity: f32::from(event.velocity) / 255.0,

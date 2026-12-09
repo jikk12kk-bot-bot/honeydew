@@ -488,7 +488,9 @@ pub fn new_seed(params: &mut [f32]) {
     use honeydew_audio::note_effects::humanizer;
     use std::hash::{BuildHasher, Hasher};
     // std's per-process random keys, new for every `RandomState` (getrandom is desktop only).
-    let random = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    let random = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
     let seed = (random % u64::from(humanizer::MAX_SEED + 1)) as u32;
     if let Some(param) = params.get_mut(humanizer::SEED) {
         *param = humanizer::seed_value(seed);
