@@ -1293,8 +1293,8 @@ impl HoneydewApp {
                 .map(ModuleInstance::title)
                 .collect();
             let pads = ch.drum_kit.as_ref().map(|kit| {
-                (kit.slots.iter().enumerate())
-                    .map(|(index, slot)| json!({"index": index, "name": slot.display_name()}))
+                (0..kit.slots.len())
+                    .map(|index| json!({"index": index, "name": kit.numbered_name(index)}))
                     .collect::<Vec<_>>()
             });
             let automation: Vec<Value> = (ch.lanes.iter().enumerate())

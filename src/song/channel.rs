@@ -280,12 +280,9 @@ impl Channel {
             return ChannelParams::name(index);
         }
         if target.instance_id < 0 {
-            let slot = (self.drum_kit.as_ref())?.slot_by_id(target.instance_id.unsigned_abs())?;
             let param = params::DRUM_SLOT_PARAMS.get(usize::try_from(target.param).ok()?)?;
             // A pad with no name (no custom name, no folder) reads its sample's name, else the param alone.
-            let pad = [slot.display_name(), &slot.name]
-                .into_iter()
-                .find(|n| !n.is_empty());
+            let pad = self.pad_name(target.instance_id.unsigned_abs());
             return Some(match pad {
                 Some(pad) => format!("{} : {pad}", param.name),
                 None => param.name.to_owned(),
@@ -303,13 +300,18 @@ impl Channel {
         }
     }
 
-    /// The name of the drum pad with slot id `pad`, as its row header's first line shows it, else its sample's name;
-    /// `None` without such a pad, or with no name at all.
-    pub fn pad_name(&self, pad: u32) -> Option<&str> {
-        let slot = self.drum_kit.as_ref()?.slot_by_id(pad)?;
-        [slot.display_name(), &slot.name]
-            .into_iter()
-            .find(|n| !n.is_empty())
+    /// The name of the drum pad with slot id `pad`, as its row header's first line shows it (numbered where Honeydew
+    /// named it, [`super::DrumKit::numbered_name`]), else its sample's name; `None` without such a pad, or with no
+    /// name at all.
+    pub fn pad_name(&self, pad: u32) -> Option<std::borrow::Cow<'_, str>> {
+        let kit = self.drum_kit.as_ref()?;
+        let slot = kit.slot_by_id(pad)?;
+        let name = kit.numbered_name_of(pad)?;
+        match (name.is_empty(), slot.name.is_empty()) {
+            (false, _) => Some(name),
+            (true, false) => Some(slot.name.as_str().into()),
+            (true, true) => None,
+        }
     }
 
     /// The rack's modules in the order the engine runs them: the channel's own rack, then each drum pad's own rack

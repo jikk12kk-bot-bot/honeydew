@@ -333,12 +333,22 @@ fn write_module_body(writer: &mut ChunkWriter, module: &ModuleInstance) -> Resul
         writer.u8(module.file.key_high as u8)?;
         writer.raw(&module.file.add1_extra)
     })?;
+    // Note Echo's Repetitions: 0 … 64 here (round(64v)), FL Studio Mobile's 0 … 32 in `PRMS` (round(32v)), and past 32
+    // Honeydew's own count in an `HDEr` (`flm::read`).
+    let echo = module.type_id == super::read::NOTE_ECHO;
+    let repetitions = module.params.get(1).copied().filter(|_| echo);
     writer.chunk(*b"PRMS", |writer| {
-        for value in &module.params {
-            writer.f32(*value)?;
+        for (i, value) in module.params.iter().enumerate() {
+            match repetitions.filter(|_| i == 1) {
+                Some(v) => writer.f32((2.0 * v).min(1.0))?,
+                None => writer.f32(*value)?,
+            }
         }
         Ok(())
     })?;
+    if let Some(v) = repetitions.filter(|v| 2.0 * v > 1.0) {
+        writer.chunk(*b"HDEr", |writer| writer.f32(v))?;
+    }
     writer.chunk(*b"SMPR", |writer| {
         for value in module.common.0 {
             writer.f32(value)?;

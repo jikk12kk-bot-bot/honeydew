@@ -217,7 +217,7 @@ const STEPS: &[(u16, &[usize], u32, Step)] = &[
         plain((f64::from(v) * 24.0 - 12.0).trunc() as i32)
     }),
     // The note effects' clamped range map: round(f32(f32((hi − lo)·v) + lo)), halves away from zero.
-    (47, &[1], 32, |v| plain((32.0 * v).round() as i32)),
+    (47, &[1], 64, |v| plain((64.0 * v).round() as i32)),
     (47, &[5], 48, |v| signed((48.0 * v - 24.0).round() as i32)),
     (47, &[8], 24, |v| signed((24.0 * v - 12.0).round() as i32)),
     (48, &[1], 8, |v| signed((8.0 * v - 4.0).round() as i32)),

@@ -377,7 +377,7 @@ pub const ROWS: &[Row] = &[
     (46, 10, r#"Skew"#, 0.5, r#"0"#, r#"-100 … 0 … 100; -100 + 200·v, whole"#),
     (46, 11, r#"Width"#, 0.5, r#"50"#, r#"0 … 50 … 100; 100·v, whole"#),
     (47, 0, r#"Enable"#, 1.0, r#"On"#, r#"options: Off, On"#),
-    (47, 1, r#"Repetitions"#, 0.25, r#"8"#, r#"0 … 16 … 32"#),
+    (47, 1, r#"Repetitions"#, 0.125, r#"8"#, r#"0 … 32 … 64"#),
     (47, 2, r#"Delay"#, 0.242536, r#"0.50"#, r#"0.03 … 2.02 … 8.00; 1/32 + (8 − 1/32)·v² beats (generic while Sync is On)"#),
     (47, 3, r#"Delay (sync)"#, 0.242536, r#"1/2"#, r#"1/8 … 2 … 8; nearest of 10 items (generic while Sync is Off)"#),
     (47, 4, r#"Sync"#, 1.0, r#"On"#, r#"options: Off, On"#),

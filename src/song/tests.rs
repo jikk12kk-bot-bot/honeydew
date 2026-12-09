@@ -592,6 +592,35 @@ fn the_pad_name_is_the_last_part_of_the_folder() {
 }
 
 #[test]
+fn honeydew_numbers_the_pad_names_it_gave_twice_but_never_a_typed_one() {
+    let slot = |folder: &str, custom: &str| {
+        let mut slot = SamplerSlot {
+            folder: folder.to_owned(),
+            ..SamplerSlot::default()
+        };
+        slot.file.custom_pad_name = custom.to_owned();
+        slot
+    };
+    let mut kit = DrumKit::default();
+    for (folder, custom) in [
+        ("Drums/Kick", ""),
+        ("Drums/Snare", ""),
+        ("Other/Kick", ""),
+        ("Drums/Kick", "Kick"),
+        ("Drums/Kick", ""),
+        ("", ""),
+        ("Drums/Hat", "Mine"),
+        ("Drums/Hat", "Mine"),
+    ] {
+        kit.insert_slot(kit.slots.len(), slot(folder, custom));
+    }
+    let names: Vec<_> = (0..kit.slots.len()).map(|i| kit.numbered_name(i)).collect();
+    assert_eq!(names, ["Kick", "Snare", "Kick 2", "Kick", "Kick 3", "", "Mine", "Mine"]);
+    assert_eq!(kit.numbered_name(99), "");
+    assert_eq!(kit.numbered_name_of(kit.slots[2].file.id).as_deref(), Some("Kick 2"));
+}
+
+#[test]
 fn slot_i_sits_on_pad_i() {
     let kit = DrumKit {
         slots: vec![

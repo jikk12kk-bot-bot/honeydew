@@ -284,7 +284,7 @@ fn pad_json(channel: &Channel, index: usize, slot: &SamplerSlot) -> Value {
     };
     json!({
         "index": index,
-        "name": slot.display_name(),
+        "name": channel.drum_kit.as_ref().map(|k| k.numbered_name(index)),
         "custom_name": slot.file.custom_pad_name,
         "sample_name": slot.name,
         "sample": sample,

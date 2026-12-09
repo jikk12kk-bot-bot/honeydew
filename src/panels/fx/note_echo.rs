@@ -37,9 +37,9 @@ fn param(p: &[f32], i: usize) -> f32 {
     clamp01(p.get(i).copied().unwrap_or_else(default))
 }
 
-/// `Repetitions` (p1): N = 0 … 32, round(32v) with halves away from zero, as the engine counts them.
+/// `Repetitions` (p1): N = 0 … 64, round(64v) with halves away from zero, as the engine counts them.
 fn repetitions(p: &[f32]) -> usize {
-    (param(p, 1) * 32.0).round() as usize
+    (param(p, 1) * 64.0).round() as usize
 }
 
 /// The delay in beats: b = 1/32 + (8 − 1/32)·v², with v the snapped `Delay (sync)` (p3) while `Sync` (p4) is On and
@@ -596,11 +596,11 @@ mod tests {
         (panel().unwrap().hook.expect("a hook"))(m, s, edited)
     }
 
-    /// The train draws the engine's count, round(32v) with halves away from zero.
+    /// The train draws the engine's count, round(64v) with halves away from zero.
     #[test]
     fn repetitions_round_halves_up_as_the_engine_does() {
         let mut p = ModuleInstance::new(47, 2).params;
-        for (v, count) in [(0.5 / 32.0, 1), (2.5 / 32.0, 3), (1.0, 32)] {
+        for (v, count) in [(0.5 / 64.0, 1), (2.5 / 64.0, 3), (0.5, 32), (1.0, 64)] {
             p[1] = v;
             assert_eq!(repetitions(&p), count, "v {v}");
         }

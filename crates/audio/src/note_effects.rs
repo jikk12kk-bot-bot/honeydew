@@ -69,6 +69,8 @@ struct Note {
     pitch: i16,
     velocity: u8,
     pan: f32,
+    /// Its input note-on's tag ([`InputNoteEvent::tag`]), on every note made of it.
+    tag: u32,
 }
 
 impl NoteEffectRack {
@@ -222,6 +224,9 @@ impl NoteEffectRack {
                     }
                     Ok(())
                 })?;
+                if module.type_id == 49 {
+                    end_overlaps(&mut generated);
+                }
                 if module.type_id == 47 {
                     traces.push(NoteEffectTrace::Echo {
                         instance_id: module.instance_id,
@@ -235,6 +240,23 @@ impl NoteEffectRack {
             }
         }
         Ok(events_from_notes(notes))
+    }
+}
+
+/// The Randomizer's notes on one key that its Time moved into each other: each ends where the next on its key starts,
+/// so that its note-off does not cut the next one short (full-length steps, which touched, moved a hair apart the
+/// wrong way). Notes on one beat and lone note-offs (velocity 0) stay as they are.
+fn end_overlaps(notes: &mut [Note]) {
+    let mut order: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].velocity > 0).collect();
+    order.sort_by(|&a, &b| {
+        (notes[a].pitch.cmp(&notes[b].pitch)).then(notes[a].start.total_cmp(&notes[b].start))
+    });
+    for pair in order.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (start, next) = (notes[a].start, notes[b].start);
+        if notes[a].pitch == notes[b].pitch && next > start && notes[a].end > next {
+            notes[a].end = next;
+        }
     }
 }
 
@@ -320,6 +342,7 @@ fn pair(events: &[InputNoteEvent]) -> Result<Vec<Note>, NoteEffectError> {
                     pitch: event.pitch,
                     velocity: event.velocity,
                     pan: event.pan,
+                    tag: event.tag,
                 });
             }
             NoteKind::On | NoteKind::Off => {
@@ -346,10 +369,10 @@ fn events_from_notes(notes: Vec<Note>) -> Vec<InputNoteEvent> {
     for note in notes {
         // Velocity 0 is a note-off alone (`Note`).
         if note.velocity > 0 {
-            events
-                .push(InputNoteEvent::on(note.start, note.pitch, note.velocity).with_pan(note.pan));
+            let on = InputNoteEvent::on(note.start, note.pitch, note.velocity);
+            events.push(on.with_pan(note.pan).with_tag(note.tag));
         }
-        events.push(InputNoteEvent::off(note.end, note.pitch).with_pan(note.pan));
+        events.push(InputNoteEvent::off(note.end, note.pitch).with_pan(note.pan).with_tag(note.tag));
     }
     crate::sequencer::sort_note_events(&mut events);
     events
@@ -405,6 +428,7 @@ fn randomize(module: &NoteEffectModule, note: Note, index: usize, output: &mut V
             pan,
             start,
             end,
+            tag: note.tag,
         });
     }
 }
@@ -416,7 +440,7 @@ const TIME_BEATS: f64 = 0.25;
 const SYNC_ITEMS: [f32; 10] = [0.125, 0.25, 0.375, 0.5, 0.75, 1.0, 2.0, 3.0, 4.0, 8.0];
 
 /// Note Echo. The played note passes unchanged: no offset touches it and it is never
-/// dropped. Its repeats k = 1…R, R = llroundf(32·v1), clamp at each step:
+/// dropped. Its repeats k = 1…R, R = llroundf(64·v1) (Honeydew's; FL Studio Mobile's is 32·v1), clamp at each step:
 /// - key₁ = clamp(clamp(key + PO) + PD), keyₖ = clamp(keyₖ₋₁ + PD) on 0…127, PO = llroundf(48·v5 − 24) and
 ///   PD = llroundf(24·v8 − 12);
 /// - vel₁ = clamp(clamp(vel + VO)·VD), velₖ = clamp(velₖ₋₁·VD) on 0…1, VO from Vel. Offset and VD = 1 + Vel. Drift;
@@ -445,7 +469,8 @@ fn echo(
 ) {
     let p = &module.params;
     output.push(note);
-    let repeats = (32.0 * p[1]).round() as u32;
+    // Honeydew change: up to 64 (FL Studio Mobile's 32 at v = 1 is v = 0.5 here; the song files keep its law).
+    let repeats = (64.0 * p[1]).round() as u32;
     // b = fma_f32(7.96875, v², 0.03125) beats: p2 while Sync (p4) is Off; while it is On, the item nearest p3's b (the
     // first of a tie).
     let beats = |v: f32| 7.96875f32.mul_add(v * v, 0.03125);
@@ -535,6 +560,7 @@ fn echo(
                 pitch: key,
                 velocity: 0,
                 pan,
+                tag: note.tag,
             });
         } else if !collides && velocity > 0.0 {
             output.push(Note {
@@ -543,6 +569,7 @@ fn echo(
                 pitch: key,
                 velocity: (velocity * 255.0).round().max(1.0) as u8,
                 pan,
+                tag: note.tag,
             });
         }
         previous = length;
@@ -801,6 +828,8 @@ fn arpeggiate(
             pitch: event.pitch,
             velocity: event.velocity,
             pan: event.pan,
+            // The Arpeggiator's notes are its own: nobody's.
+            tag: 0,
         })
         .collect();
     result.sort_by(|a, b| {
@@ -1314,6 +1343,7 @@ impl LiveNoteChain {
             pitch: note.key,
             velocity: note.velocity,
             pan: note.pan,
+            tag: 0,
         };
         let echoes = on && stage.module.type_id == 47;
         if stage.arp.is_some() || echoes {
@@ -1417,6 +1447,7 @@ impl LiveNoteChain {
             pitch: note.key,
             velocity: note.velocity,
             pan: note.pan,
+            tag: 0,
         };
         self.scratch.clear();
         let keys = InputKeys::default();

@@ -11,6 +11,7 @@
 //! rule ([`header_names`]). The names shown are [`row_lines`] on a row header and [`hex_lines`] on a pad. Text is plain,
 //! drawn in full and never clipped, except those header lines and the pad names, which shrink to fit.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use eframe::egui::{
@@ -104,10 +105,28 @@ pub fn row_lines(slot: &SamplerSlot) -> (&str, &str) {
     (slot.display_name(), sample)
 }
 
+/// [`row_lines`] of `kit`'s pad `pad`, its name numbered where Honeydew named it ([`DrumKit::numbered_name`]).
+pub fn kit_row_lines(kit: &DrumKit, pad: usize) -> (Cow<'_, str>, &str) {
+    match kit.slot_on_pad(pad) {
+        Some(slot) => (kit.numbered_name(pad), row_lines(slot).1),
+        None => ("".into(), ""),
+    }
+}
+
 /// A hex pad's two lines: always the parent folder over the file name, never the custom pad name. Every pad's names
 /// come from here.
 pub fn hex_lines(slot: &SamplerSlot) -> (&str, &str) {
     (slot.pad_name(), &slot.name)
+}
+
+/// [`hex_lines`] of `kit`'s pad `pad`, the folder numbered as its row header numbers it ([`DrumKit::numbered_name`])
+/// unless the user named the pad.
+pub fn kit_hex_lines(kit: &DrumKit, pad: usize) -> (Cow<'_, str>, &str) {
+    match kit.slot_on_pad(pad) {
+        Some(slot) if slot.file.custom_pad_name.is_empty() => (kit.numbered_name(pad), &slot.name),
+        Some(slot) => (slot.pad_name().into(), &slot.name),
+        None => ("".into(), ""),
+    }
 }
 
 /// The pad outline's vertices, in R from the centre: a pointy-top hexagon walked edge by edge.
@@ -604,11 +623,11 @@ pub fn show_pads(
     // centred 0.25 U above the centre, the file at 10 pt 0.25 U below it. On top of every pad (a held pad grows into
     // its neighbours' gaps).
     for (i, &c) in grid.centres.iter().enumerate() {
-        let Some(slot) = slot(i).filter(|_| !lifted(i)) else {
+        if slot(i).is_none() || lifted(i) {
             continue;
-        };
-        let (pad, sample) = hex_lines(slot);
-        for (text, pt, dy) in [(pad, 12, -0.25), (sample, 10, 0.25)] {
+        }
+        let (pad, sample) = kit_hex_lines(kit, pad_slot(kit, i));
+        for (text, pt, dy) in [(&*pad, 12, -0.25), (sample, 10, 0.25)] {
             let line =
                 Rect::from_center_size(c / ppp + vec2(0.0, m.u(dy)), vec2(1.5 * r, 2.0 * r) / ppp);
             widgets::shrink(

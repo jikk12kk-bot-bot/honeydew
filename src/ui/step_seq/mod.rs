@@ -232,8 +232,8 @@ pub trait DrumPads {
     /// How many pads the kit has. The grid shows at least this many rows, more if events use higher pads.
     fn count(&self) -> usize;
     /// The row header's lines of pad `pad` < [`Self::count`]: the pad name (`Kick`) over the sample name
-    /// (`Synth Kick`), or a custom name over "" ([`crate::ui::drums::row_lines`]).
-    fn names(&self, pad: usize) -> (&str, &str);
+    /// (`Synth Kick`), or a custom name over "" ([`crate::ui::drums::kit_row_lines`]).
+    fn names(&self, pad: usize) -> (std::borrow::Cow<'_, str>, &str);
     /// The MIDI note routed to pad `pad` < [`Self::count`], if any.
     fn midi_note(&self, pad: usize) -> Option<u8>;
     /// Pad `pad`'s custom name, "" for none: what `Set Name` starts from.
@@ -787,17 +787,15 @@ pub(crate) fn row_headers(
             let grow = header_pulse(ui, id, *press);
             painter.rect_filled(header.expand(grow / 2.0 / l.ppp), 0.0, ink);
         }
-        let fallback;
         let (name, sample) = if row < pads.count() {
             pads.names(row)
         } else {
-            fallback = format!("Pad {}", row + 1);
-            (fallback.as_str(), "")
+            (format!("Pad {}", row + 1).into(), "")
         };
         let color = if selected { module_fill } else { ink };
         // The drum mixer strip's header lines, kept to the header.
         let clip = painter.with_clip_rect(header);
-        header_names(&clip, m, header, name, sample, color);
+        header_names(&clip, m, header, &name, sample, color);
         // The level meters: vertical at the header's edge, horizontal under the page once the mixer is out (in the
         // band under the strip controls' 75 % high layer, a hairline clear of the row's edge, so they never reach a
         // disc or a slider's thumb).

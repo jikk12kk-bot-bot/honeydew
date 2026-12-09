@@ -11,7 +11,7 @@
 //! - Ratio `20^v`:1, how far what is over the line comes down: an excess `e` dB leaves `e/ratio`.
 //! - Clip `24v` dB over the line, the most that is left over it whatever the ratio (a hard ceiling); `Off` at 1.
 //! - Depth `30v` dB, the most a band is lowered.
-//! - Attack `100^v` ms (1–100), Release `10·100^v` ms (10–1000), each band's reduction's ballistics.
+//! - Attack `100^v` ms (1–100), 0 ms (at once) at the knob's bottom ([`crate::spectral_ducker::attack_ms`]), Release `10·100^v` ms (10–1000), each band's reduction's ballistics.
 //! - Low and High `20·1000^v` Hz, the range it works in; outside it nothing is touched.
 //! - Delta: on from 0.5, the output is what is taken away (input − output), to hear what it removes.
 //!
@@ -233,7 +233,7 @@ impl SpectralCeilingState {
         self.depth = f64::from(30.0 * v(DEPTH));
         let ms = |ms: f32| f64::from(ms) * 1e-3 * f64::from(sample_rate);
         let coefficient = |samples: f64| 1.0 - (-(TICK as f64) / samples.max(1.0)).exp();
-        self.attack = coefficient(ms(100f32.powf(v(ATTACK))));
+        self.attack = coefficient(ms(crate::spectral_ducker::attack_ms(v(ATTACK))));
         self.release = coefficient(ms(10.0 * 100f32.powf(v(RELEASE))));
         self.low = 20.0 * 1000f32.powf(v(LOW));
         self.high = 20.0 * 1000f32.powf(v(HIGH));

@@ -2520,12 +2520,16 @@ impl HoneydewApp {
                     false => egui::Rect::NOTHING,
                 };
                 crate::ui::set_front_panel(ui.ctx(), panel);
-                // The Displayer's media follows the transport, its panel open or not.
+                // The Displayer's media follows the transport, its panel open or not: at the drawn playhead, the tick
+                // heard now (behind the engine's by the output's latency, the buffer's too), so the picture is in step
+                // with the sound, as the meters and analyzers are.
+                let heard = (snapshot.as_ref())
+                    .map_or(0, |s| s.transport_tick.saturating_add_signed(self.audio.playhead_lead()));
                 views::displayer::frame(
                     &mut self.slots.displayer,
                     ui.ctx(),
                     &self.settings.displayer,
-                    snapshot.as_ref().map_or(0, |s| s.transport_tick),
+                    heard,
                     bpm,
                     self.main_screen.playing,
                 );
@@ -2687,14 +2691,6 @@ impl HoneydewApp {
                         }
                     }
                 }
-                // The Displayer's window or background over the views, under the transport bar and the overlays.
-                views::displayer::over_views(
-                    &mut self.slots.displayer,
-                    ui,
-                    &cx,
-                    regions.area,
-                    &mut app.settings.displayer,
-                );
                 // Escape belongs to the topmost popup or overlay: a popup the view shows over the overlays has taken
                 // it (`popup::show`); otherwise it is held back from the overlays below the topmost one.
                 let handed = matches!(self.back_escape, Some((_, true)));
@@ -2718,6 +2714,18 @@ impl HoneydewApp {
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
                 views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
+                // The Displayer's background behind the views, or its window over them and in front of the transport
+                // bar and the keys (which it keeps its size over as the keyboard moves), under the overlays.
+                let stage = (regions.area).with_max_y(
+                    (regions.screen.bottom() - regions.transport.height()).max(regions.area.bottom()),
+                );
+                views::displayer::over_views(
+                    &mut self.slots.displayer,
+                    ui,
+                    &cx,
+                    (regions.area, stage),
+                    &mut app.settings.displayer,
+                );
                 // The corner buttons go over the rack and under the other overlays.
                 let hue = app.song.channels.get(input.selected).map_or(0.0, |c| c.hue);
                 let ink = crate::theme::channel_color(hue, cx.theme).to_color32();

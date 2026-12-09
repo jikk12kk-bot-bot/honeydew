@@ -217,7 +217,7 @@ pub fn show(
             .as_ref()
             .is_some_and(|k| k.slot_by_id(p).is_some())
     });
-    state.panel.pad = pad.map(|p| ch.pad_name(p).unwrap_or("Pad").to_owned());
+    state.panel.pad = pad.map(|p| ch.pad_name(p).map_or("Pad".to_owned(), |n| n.into_owned()));
     state.panel.pad_slot = pad;
     let split = app.song.split_rack(channel, pad);
     let ch = &mut app.song.channels[channel];

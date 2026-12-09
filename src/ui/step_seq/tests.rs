@@ -23,8 +23,8 @@ impl DrumPads for Kit {
         self.0.len()
     }
 
-    fn names(&self, pad: usize) -> (&str, &str) {
-        (self.0[pad].0, self.0[pad].1)
+    fn names(&self, pad: usize) -> (std::borrow::Cow<'_, str>, &str) {
+        (self.0[pad].0.into(), self.0[pad].1)
     }
 
     fn midi_note(&self, pad: usize) -> Option<u8> {

@@ -32,6 +32,8 @@ pub enum Display {
     Window,
     /// Behind the views: under the notes, the clips and the controls, which the views' backdrops let through.
     Background,
+    /// Older versions' third choice, read from their settings only: [`DisplayerSettings::sanitize`] turns it into a
+    /// window with source None, which shows nothing.
     Hidden,
 }
 
@@ -198,6 +200,9 @@ impl DisplayerSettings {
     /// Values out of range (a hand-edited file) back in.
     pub fn sanitize(&mut self) {
         let d = Self::default();
+        if self.display == Display::Hidden {
+            (self.display, self.source) = (Display::Window, Source::None);
+        }
         if !(self.start.is_finite() && self.start >= 0.0) {
             self.start = 0.0;
         }

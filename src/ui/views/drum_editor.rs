@@ -59,9 +59,9 @@ impl DrumPads for DrumKit {
         self.slots.len()
     }
 
-    /// The row header's lines ([`drums::row_lines`]).
-    fn names(&self, pad: usize) -> (&str, &str) {
-        self.slot_on_pad(pad).map_or(("", ""), drums::row_lines)
+    /// The row header's lines ([`drums::kit_row_lines`]).
+    fn names(&self, pad: usize) -> (std::borrow::Cow<'_, str>, &str) {
+        drums::kit_row_lines(self, pad)
     }
 
     /// The slot's stored note ([`SamplerSlot::midi_note`]).

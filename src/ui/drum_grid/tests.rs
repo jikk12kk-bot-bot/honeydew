@@ -666,13 +666,14 @@ impl DrumPads for Kit {
         4
     }
 
-    fn names(&self, pad: usize) -> (&str, &str) {
-        [
+    fn names(&self, pad: usize) -> (std::borrow::Cow<'_, str>, &str) {
+        let (name, sample) = [
             ("Kick", "808 Kick"),
             ("Snare", "808 Snare"),
             ("Hat", "808 Hat"),
             ("Clap", "808 Clap"),
-        ][pad]
+        ][pad];
+        (name.into(), sample)
     }
 
     fn midi_note(&self, _: usize) -> Option<u8> {

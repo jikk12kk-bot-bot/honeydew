@@ -58,6 +58,10 @@ pub fn read_with_notices(bytes: &[u8]) -> Result<(Song, Vec<String>), FlmError> 
     Ok((song, reader.notices))
 }
 
+
+/// Note Echo's module type: its Repetitions count to 64 here and to 32 in the file ([`Reader::module`],
+/// `flm::write`).
+pub(super) const NOTE_ECHO: u16 = 47;
 /// Reads a module preset, `.flmpst`: an `RMOd` body without its prefix, whose `HEAD` names the module type. With
 /// `into`, it reads as a module of that type, as a song's module does: a `HEAD` of another type fails, but a legacy
 /// Reverb (12) reads into a Reverb v2 (32) by param name ([`preset_fits`]). The module has instance id 0: the rack it
@@ -811,6 +815,8 @@ impl Reader {
         let cost = 2 * size_of::<ModuleInstance>() + 4 * module.params.len() + 64;
         self.charge(cost, &chunk.path)?;
         let mut legacy_reverb = false;
+        // Note Echo's Repetitions as Honeydew counts them (`HDEr`, `flm::write`), over 32.
+        let mut echo_repetitions = None;
         for child in children.by_ref() {
             let child = child?;
             match &child.id {
@@ -910,6 +916,10 @@ impl Reader {
                 b"HDPd" => module.pad = child.reader().u32().ok(),
                 // Honeydew's own sidechain pad (`flm::write`).
                 b"HDKp" => module.key_pad = child.reader().u32().ok(),
+                // Honeydew's own Note Echo Repetitions past FL Studio Mobile's 32 (`flm::write`).
+                b"HDEr" if type_id == NOTE_ECHO => {
+                    echo_repetitions = child.reader().f32().ok().filter(|v| (0.0..=1.0).contains(v));
+                }
                 b"PSTA" if plugin::is_plugin(type_id) => {
                     self.charge(child.payload.len(), &child.path)?;
                     let plugin = module.file.plugin.get_or_insert_default();
@@ -917,6 +927,12 @@ impl Reader {
                 }
                 _ => self.unknown(&child, &mut module.file.unknown_chunks)?,
             }
+        }
+        // Note Echo's Repetitions: 0 … 32 in the file (FL Studio Mobile's round(32v)), 0 … 64 here (round(64v)).
+        if type_id == NOTE_ECHO
+            && let Some(repetitions) = module.params.get_mut(1)
+        {
+            *repetitions = echo_repetitions.unwrap_or(*repetitions / 2.0);
         }
         // A DW Sampler's `PATh` floats are its Attack and Release init values, applied (with the params) once
         // its program loads, which needs the file (`panels::cstm::load_dw_program`); until then they are kept.

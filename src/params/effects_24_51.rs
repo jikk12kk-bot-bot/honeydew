@@ -769,12 +769,13 @@ const VELOCITY_RANGE: Display = Display::Bipolar {
 
 const NOTE_ECHO: &[P] = &[
     P::ENABLE, // 0
+    // Honeydew change: 0 … 64, round(64v) (FL Studio Mobile's 0 … 32 in the file: `flm::write`, `flm::read`).
     P::cont(
         "Repetitions",
-        0.25,
+        0.125,
         Display::Steps {
             min: 0,
-            count: 33,
+            count: 65,
             fmt: Fmt::new(0, ""),
         },
     ), // 1

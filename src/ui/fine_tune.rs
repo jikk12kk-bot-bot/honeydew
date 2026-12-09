@@ -90,21 +90,19 @@ pub fn param(song: &Song, channel: usize, target: AutomationTarget) -> Option<Pa
     let ch = song.channels.get(channel)?;
     ch.param(target)?;
     let index = usize::try_from(target.param);
-    let (scope, spec, reset, note_effect) = match target.instance_id {
+    let (scope, spec, reset, note_effect): (std::borrow::Cow<str>, _, _, _) = match target.instance_id {
         0 => {
             let (spec, reset) = match target.param {
                 0x2000..=0x2FFF => (CHANNEL_PARAMS[0], widgets::UNITY),
                 1 => (CHANNEL_PARAMS[1], 0.5),
                 _ => (*CHANNEL_PARAMS.get(index.ok()?)?, widgets::UNITY),
             };
-            ("Channel", spec, reset, false)
+            ("Channel".into(), spec, reset, false)
         }
         id if id < 0 => {
-            let slot = ch.drum_kit.as_ref()?.slot_by_id(id.unsigned_abs())?;
+            ch.drum_kit.as_ref()?.slot_by_id(id.unsigned_abs())?;
             // As its automation lanes name it: the pad's name, else its sample's.
-            let pad = [slot.display_name(), &slot.name]
-                .into_iter()
-                .find(|n| !n.is_empty());
+            let pad = ch.pad_name(id.unsigned_abs());
             let i = index.ok()?;
             (
                 pad.unwrap_or_default(),
@@ -123,7 +121,7 @@ pub fn param(song: &Song, channel: usize, target: AutomationTarget) -> Option<Pa
             };
             let note = module.role == Role::NoteEffect
                 || honeydew_audio::lemon::rebuilds(instance.type_id, target.param);
-            (instance.title(), spec, spec.default, note)
+            (instance.title().into(), spec, spec.default, note)
         }
     };
     if !supported(target, Some(&spec)) {

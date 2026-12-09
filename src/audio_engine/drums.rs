@@ -540,6 +540,27 @@ pub(super) fn pad_notes(song: &Song, end_beat: f64) -> Vec<Vec<InputNoteEvent>> 
     notes
 }
 
+/// `hits` as note events for note effects, each note tagged with its hit's place + 1 ([`InputNoteEvent::tag`]): a hit
+/// lasts to its note-off on a notes lane, else a sixteenth.
+fn tagged_input(hits: &[Strike], tick: f64) -> Vec<InputNoteEvent> {
+    let mut input = Vec::with_capacity(2 * hits.len());
+    for (s, tag) in hits.iter().zip(1..) {
+        let off = s.off.unwrap_or(s.beat + 0.25).max(s.beat + tick);
+        let pan = f32::from(s.pan) / 255.0;
+        let on = InputNoteEvent::on(s.beat, i16::from(s.key), s.velocity).with_pan(pan);
+        input.push(on.with_tag(tag));
+        input.push(InputNoteEvent::off(off, i16::from(s.key)).with_tag(tag));
+    }
+    sort_note_events(&mut input);
+    input
+}
+
+/// The hit of [`tagged_input`]'s `hits` that a note tagged `tag` was made of; `None` for an untagged note.
+fn tagged_from(hits: &[Strike], tag: u32) -> Option<Strike> {
+    let index = usize::try_from(tag).ok()?.checked_sub(1)?;
+    hits.get(index).copied()
+}
+
 /// The hits of each pad with note effects in its own rack (`racks`, per pad) through them, as [`through`] passes hits
 /// through the channel's: each pad's alone, as notes of its key, a hit lasting to its note-off on a notes lane, else a
 /// sixteenth. What comes out are the hits the channel's note effects then take, of the same pad: each at its note's
@@ -565,14 +586,9 @@ fn own_racks(
             continue;
         };
         hits.retain(|strike| strike.beat <= end_beat);
-        let mut input = Vec::with_capacity(2 * hits.len());
-        for s in &hits {
-            let off = s.off.unwrap_or(s.beat + 0.25).max(s.beat + tick);
-            let pan = f32::from(s.pan) / 255.0;
-            input.push(InputNoteEvent::on(s.beat, i16::from(s.key), s.velocity).with_pan(pan));
-            input.push(InputNoteEvent::off(off, i16::from(s.key)));
-        }
-        sort_note_events(&mut input);
+        // Each hit's notes carry its place here + 1 through the note effects (`InputNoteEvent::tag`).
+        let tagged = hits.clone();
+        let input = tagged_input(&tagged, tick);
         let mut traced = Vec::new();
         let output = (note_rack(song, effects, sample_rate)?)
             .process_events_traced(
@@ -600,16 +616,23 @@ fn own_racks(
                 continue;
             }
             // Every hit here is on the pad's own key: a note a note effect moved off it (Transpose, Chord, Arp,
-            // the Randomizer's Pitch) still comes from the hit it passed as, and plays its pad, pitched.
-            let (at, latest) = (
-                hits.partition_point(|s| (s.key, s.beat) < (own_key, event.beat)),
-                hits.partition_point(|s| (s.key, s.beat) <= (own_key, event.beat)),
-            );
-            let turn = (at..latest).find(|&i| !used[i]);
-            let from = turn.or(latest.checked_sub(1)).map(|i| hits[i]);
-            if let Some(i) = turn {
-                used[i] = true;
-            }
+            // the Randomizer's Pitch) still comes from the hit it passed as, and plays its pad, pitched. Its tag
+            // names that hit, wherever a note effect moved it; an untagged note (the Arpeggiator's) is the hit's
+            // on its beat, in turn, else the latest before it.
+            let from = match tagged_from(&tagged, event.tag) {
+                Some(hit) => Some(hit),
+                None => {
+                    let (at, latest) = (
+                        hits.partition_point(|s| (s.key, s.beat) < (own_key, event.beat)),
+                        hits.partition_point(|s| (s.key, s.beat) <= (own_key, event.beat)),
+                    );
+                    let turn = (at..latest).find(|&i| !used[i]);
+                    if let Some(i) = turn {
+                        used[i] = true;
+                    }
+                    turn.or(latest.checked_sub(1)).map(|i| hits[i])
+                }
+            };
             open[usize::from(key)].push_back(out.len());
             out.push(Strike {
                 beat: event.beat,
@@ -645,14 +668,8 @@ fn through(
     let tick = 1.0 / f64::from(PPQ);
     // What is past the end is dropped anyway; the rest, note-offs included, ends before end + 1.
     struck.retain(|strike| strike.beat <= end_beat);
-    let mut input = Vec::with_capacity(2 * struck.len());
-    for s in &struck {
-        let off = s.off.unwrap_or(s.beat + 0.25).max(s.beat + tick);
-        let pan = f32::from(s.pan) / 255.0;
-        input.push(InputNoteEvent::on(s.beat, i16::from(s.key), s.velocity).with_pan(pan));
-        input.push(InputNoteEvent::off(off, i16::from(s.key)));
-    }
-    sort_note_events(&mut input);
+    let tagged = struck.clone();
+    let input = tagged_input(&tagged, tick);
     let mut traced = Vec::new();
     let output = (note_rack(song, effects, sample_rate)?)
         .process_events_traced(
@@ -691,17 +708,24 @@ fn through(
             }
             continue;
         }
-        // The hit it passed as, in turn among those on its key and beat, else the latest one before it there.
-        let (at, latest) = (
-            struck.partition_point(|s| (s.key, s.beat) < (key, event.beat)),
-            struck.partition_point(|s| (s.key, s.beat) <= (key, event.beat)),
-        );
-        let turn = (at..latest).find(|&i| !used[i]);
-        let from = turn.or(latest.checked_sub(1)).map(|i| struck[i]);
-        let from = from.filter(|s| s.key == key);
-        if let Some(i) = turn {
-            used[i] = true;
-        }
+        // The hit it passed as: the one its tag names, wherever a note effect moved it (the Randomizer's Time, a hair
+        // early, found none before it and played the first hit with no step: ringing its whole sample). An untagged
+        // note (the Arpeggiator's) is the hit's on its key and beat, in turn, else the latest before it there.
+        let from = match tagged_from(&tagged, event.tag) {
+            Some(hit) => Some(hit),
+            None => {
+                let (at, latest) = (
+                    struck.partition_point(|s| (s.key, s.beat) < (key, event.beat)),
+                    struck.partition_point(|s| (s.key, s.beat) <= (key, event.beat)),
+                );
+                let turn = (at..latest).find(|&i| !used[i]);
+                if let Some(i) = turn {
+                    used[i] = true;
+                }
+                let from = turn.or(latest.checked_sub(1)).map(|i| struck[i]);
+                from.filter(|s| s.key == key)
+            }
+        };
         let held = from.is_some_and(|s| s.off.is_some());
         let to = targets(key, from);
         open[usize::from(key)].push_back(if held { to.clone() } else { Vec::new() });

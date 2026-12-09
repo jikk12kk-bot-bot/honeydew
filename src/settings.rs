@@ -99,8 +99,9 @@ pub const AUDIO_DRIVERS: [&str; 3] = ["AAudio", "OpenSL ES", "AudioTrack"];
 
 /// Buffer-size slider positions. Zero keeps the audio device's native/default buffer;
 /// positive values are targets that the backend clamps to the device's supported range.
-pub const BUFFER_SIZES: [u32; 15] = [
-    0, 64, 128, 256, 512, 1024, 2048, 4096, 6144, 8192, 10240, 12288, 16384, 24576, 32768,
+pub const BUFFER_SIZES: [u32; 17] = [
+    0, 64, 128, 256, 512, 1024, 2048, 4096, 6144, 8192, 10240, 12288, 16384, 24576, 32768, 49152,
+    65536,
 ];
 pub const MCP_DEFAULT_PORT: u16 = 57831;
 

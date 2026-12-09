@@ -1,11 +1,12 @@
 //! The Displayer's panel and window (our own addition): the transport's Displayer button opens the panel, a floating
 //! box with no backdrop over the views' right side: the source (None, Image, Video), the file and `Choose…` (`Relink`
 //! when it is gone), a video's trim (which scrubs the picture while dragged), `Loop`, `Mute` and its volume, where it
-//! shows (Window, Background, Hidden), its opacity, the fit and Mini / Maxi. Only the Displayer button opens it; a drag
-//! on it (off its controls) moves it.
+//! shows (Window, Background; source None shows nothing), its opacity, the fit and, for a window, Minimized /
+//! Maximized. Only the Displayer button opens it; a drag on it (off its controls) moves it.
 //!
-//! The media shows whether the panel is open or not ([`over_views`], which the app calls after the views): its window,
-//! Mini, which a drag moves and its corner resizes, or Maxi, which lets every tap through to the views; or the
+//! The media shows whether the panel is open or not ([`over_views`], which the app calls after the views and the
+//! transport bar): its window, Minimized, which a drag moves and its corner resizes, or Maximized (no outline), which
+//! lets every tap through to the views; either keeps its place and size as the keyboard moves; or the
 //! picture behind the views ([`under_views`] keeps its place under them), which takes no input: the views' backdrops
 //! turn see-through over it, their notes, clips and controls drawn on top.
 
@@ -88,13 +89,17 @@ pub fn frame(
     state.media.sync(ctx, s, (secs, bpm), playing, state.scrub);
 }
 
-/// After the views: a finished pick into the settings, then the window or the background. Neither opens the panel:
-/// only the transport's Displayer button does.
+/// After the views and the transport bar: a finished pick into the settings, then the window or the background.
+/// Neither opens the panel: only the transport's Displayer button does.
+///
+/// `area` is the views' (the background's room); `stage` the window's: the views and, below them, the keyboard
+/// panel's room past a collapsed panel. The window's place and size are shares of the stage, which does not move
+/// with the keyboard: an opening keyboard neither shrinks nor cuts the window, which stays in front of it.
 pub fn over_views(
     state: &mut State,
     ui: &mut egui::Ui,
     cx: &UiCtx,
-    area: Rect,
+    (area, stage): (Rect, Rect),
     s: &mut DisplayerSettings,
 ) {
     if let Some((source, picked)) = state.media.take_pick() {
@@ -136,15 +141,15 @@ pub fn over_views(
         }
         Display::Window => {
             let rect = if s.maxi {
-                area
+                stage
             } else {
                 let [l, t, w, h] = s.window.unwrap_or(WINDOW);
-                let min = vec2(m.u(3.0), m.u(2.0)).min(area.size());
-                let size = vec2(w * area.width(), h * area.height())
+                let min = vec2(m.u(3.0), m.u(2.0)).min(stage.size());
+                let size = vec2(w * stage.width(), h * stage.height())
                     .max(min)
-                    .min(area.size());
-                let at = area.min + vec2(l * area.width(), t * area.height());
-                let at = at.clamp(area.min, (area.max - size).max(area.min));
+                    .min(stage.size());
+                let at = stage.min + vec2(l * stage.width(), t * stage.height());
+                let at = at.clamp(stage.min, (stage.max - size).max(stage.min));
                 Rect::from_min_size(at, size)
             };
             // Maxi over a video whose part is over: nothing at all, as the background is then, rather than black.
@@ -159,7 +164,7 @@ pub fn over_views(
                 vec2(m.u(CORNER), m.u(CORNER)),
             );
             let resize = (!s.maxi).then(|| ui.interact(corner, id.with("corner"), Sense::drag()));
-            let painter = ui.painter().with_clip_rect(rect.intersect(area));
+            let painter = ui.painter().with_clip_rect(rect.intersect(stage));
             // On black, see-through by the opacity (the status, while there is no picture, on solid black).
             let k = (s.window_opacity.clamp(0.05, 1.0) * 255.0).round() as u8;
             let picture = state.media.picture();
@@ -180,12 +185,15 @@ pub fn over_views(
                 );
             }
             let edge = cx.theme.colors.text.to_color32().gamma_multiply(0.5);
-            painter.rect_stroke(
-                rect,
-                0.0,
-                egui::Stroke::new(1.0, edge),
-                egui::StrokeKind::Inside,
-            );
+            // Maximized has no outline.
+            if !s.maxi {
+                painter.rect_stroke(
+                    rect,
+                    0.0,
+                    egui::Stroke::new(1.0, edge),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if let Some(resize) = &resize {
                 // The corner's grip: three short diagonals.
                 for i in 1..=3 {
@@ -197,16 +205,16 @@ pub fn over_views(
                 if resize.dragged() {
                     let w = s.window.get_or_insert(WINDOW);
                     let d = resize.drag_delta();
-                    w[2] = (w[2] + d.x / area.width()).clamp(0.1, 1.0);
-                    w[3] = (w[3] + d.y / area.height()).clamp(0.1, 1.0);
+                    w[2] = (w[2] + d.x / stage.width()).clamp(0.1, 1.0);
+                    w[3] = (w[3] + d.y / stage.height()).clamp(0.1, 1.0);
                 }
             }
             let resizing = resize.as_ref().is_some_and(|r| r.dragged());
             if let Some(body) = body.filter(|b| b.dragged() && !resizing) {
                 let d = body.drag_delta();
                 let w = s.window.get_or_insert(WINDOW);
-                w[0] = (w[0] + d.x / area.width()).clamp(0.0, (1.0 - w[2]).max(0.0));
-                w[1] = (w[1] + d.y / area.height()).clamp(0.0, (1.0 - w[3]).max(0.0));
+                w[0] = (w[0] + d.x / stage.width()).clamp(0.0, (1.0 - w[2]).max(0.0));
+                w[1] = (w[1] + d.y / stage.height()).clamp(0.0, (1.0 - w[3]).max(0.0));
             }
         }
     }
@@ -322,12 +330,13 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
     let accent = c.accent.to_color32();
     let s = &mut app.settings.displayer;
     let video = s.source == Source::Video;
-    let rows = 9.0
+    // Source, file, the picks, Display, Opacity and Fit, the video's four, and the window's size for a window.
+    let rows = 7.0
         + if video { 4.0 } else { 0.0 }
-        + if s.display == Display::Hidden {
-            0.0
-        } else {
+        + if s.display == Display::Window {
             1.0
+        } else {
+            0.0
         };
     let want = m.u(2.0 * PAD + rows * (ROW + GAP) + 0.5);
     let area = app.regions.area;
@@ -555,7 +564,6 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
                         &[
                             ("Window", Display::Window),
                             ("Background", Display::Background),
-                            ("Hidden", Display::Hidden),
                         ],
                         &mut s.display,
                     );
@@ -592,43 +600,22 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
                         ],
                         &mut s.fit,
                     );
-                    let r = next(ui);
-                    let r = label(ui, r, "Window");
-                    let mut maxi = s.maxi;
-                    choices(
-                        ui,
-                        cx,
-                        &style,
-                        id.with("size"),
-                        r,
-                        &[("Mini", false), ("Maxi", true)],
-                        &mut maxi,
-                    );
-                    s.maxi = maxi;
-                    let r = next(ui);
-                    let note =
-                        "Mini: drag the window, resize it at its corner. Maxi lets taps through.";
-                    crate::ui::widgets::shrink(
-                        ui.painter(),
-                        m,
-                        r,
-                        Align2::LEFT_CENTER,
-                        note,
-                        FontSize::Pt8.points() as u8,
-                        text.gamma_multiply(0.6),
-                    );
-                    let r = next(ui);
-                    let note =
-                        "A video starts with the song; its sound is never in an audio render.";
-                    crate::ui::widgets::shrink(
-                        ui.painter(),
-                        m,
-                        r,
-                        Align2::LEFT_CENTER,
-                        note,
-                        FontSize::Pt8.points() as u8,
-                        text.gamma_multiply(0.6),
-                    );
+                    // The window's size, for a window only.
+                    if s.display == Display::Window {
+                        let r = next(ui);
+                        let r = label(ui, r, "Window");
+                        let mut maxi = s.maxi;
+                        choices(
+                            ui,
+                            cx,
+                            &style,
+                            id.with("size"),
+                            r,
+                            &[("Minimized", false), ("Maximized", true)],
+                            &mut maxi,
+                        );
+                        s.maxi = maxi;
+                    }
                 });
         });
     state.scrub = scrub;
