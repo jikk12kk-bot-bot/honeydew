@@ -28,6 +28,8 @@ pub struct State {
     pub(crate) touch: Option<(usize, Touch)>,
     /// A card's `Delete` on a module (channel, instance id) that automation lanes target: the app asks first.
     pub(crate) ask_delete: Option<(usize, i32)>,
+    /// The modules with a floating window, (channel id, instance id) (0.0.26): the host sets it each frame.
+    pub floated: Vec<(i32, i32)>,
     /// `Clear Rack` removing a module automation lanes target, held back: the app asks `Delete automation?` first.
     pub(crate) ask_remove: Option<Held>,
     /// The `INPUT` menu opened: the app lists the input devices for it ([`Self::inputs`]).
@@ -53,8 +55,10 @@ pub struct State {
     /// The channels or pads selected together (0.0.25): the app sets it each frame from the playlist or the drum
     /// editor ([`crate::ui::multi_select`]).
     pub(crate) multi: Vec<crate::ui::multi_select::Member>,
-    /// The rack's `Top` / `Bottom` opened the Modules browser: its pick goes to every member (true: on top).
-    pub(crate) multi_add: Option<bool>,
+    /// The group view's add opened the Modules browser: its pick goes to every member, there (0.0.26).
+    pub(crate) multi_add: Option<crate::ui::multi_select::GroupPlace>,
+    /// The group view's lines (0.0.26), for [`Self::multi`].
+    pub(crate) group: crate::ui::multi_select::Group,
     /// The Modules browser of [`Self::multi_add`] has shown: its close ends the add.
     pub(crate) multi_seen: bool,
 }
@@ -239,6 +243,7 @@ pub fn show_in(
         .center()
         .y;
     state.panel.lemon_full = state.full;
+    state.panel.floated.clone_from(&state.floated);
     // The input row's (an Audio Record channel's): the arm button with multitrack on, the meter while the input is open.
     state.panel.multitrack = app.settings.multitrack_recording;
     let records = ch.kind == crate::song::ChannelKind::AudioRecord;
@@ -275,6 +280,15 @@ pub fn show_in(
     });
     state.panel.pad = pad.map(|p| ch.pad_name(p).map_or("Pad".to_owned(), |n| n.into_owned()));
     state.panel.pad_slot = pad;
+    // While channels or pads are selected together, the group view instead of the rack (0.0.26).
+    let group = (place.solo.is_none() && !state.multi.is_empty()).then(|| {
+        state.group.sync(&state.multi, app.song);
+        crate::ui::rack::GroupShown {
+            hue: crate::ui::rack::group::top_hue(&state.multi, app.song),
+            count: state.multi.len(),
+            lines: crate::ui::rack::group::lines(&state.group, app.song),
+        }
+    });
     // A floating window finds its module in the whole channel rack, a pad's own included.
     let split = match place.solo {
         Some(_) => None,
@@ -287,11 +301,28 @@ pub fn show_in(
         theme: app.cx.theme,
         m: &m,
     };
-    let actions = match place.solo {
-        Some(id) => (state.panel).show_floating(&mut ui, &cx, rect, channel, ch, id),
-        None => state.panel.show(&mut ui, &cx, rect, channel, ch),
+    let actions = match (place.solo, &group) {
+        (Some(id), _) => (state.panel).show_floating(&mut ui, &cx, rect, channel, ch, id),
+        (None, Some(shown)) => state.panel.show_group(&mut ui, &cx, rect, shown),
+        (None, None) => state.panel.show(&mut ui, &cx, rect, channel, ch),
     };
     app.song.join_rack(split);
+    // The group view's moves and deletes, each an undo step; its adds wait for the Modules browser's pick.
+    use crate::ui::rack::GroupAction;
+    match actions.group {
+        Some(GroupAction::Add(at)) => state.multi_add = Some(at),
+        Some(GroupAction::Move(from, to)) => {
+            if state.group.move_item(app.song, from, to) {
+                app.song_edited(true);
+            }
+        }
+        Some(GroupAction::Delete(item)) => {
+            if state.group.delete(app.song, item) {
+                app.song_edited(true);
+            }
+        }
+        None => {}
+    }
     state.touch = actions.touch.map(|t| (channel, t)).or(state.touch);
     state.ask_delete = actions
         .ask_delete
@@ -310,9 +341,6 @@ pub fn show_in(
     }
     if let Some(id) = actions.float {
         state.float = Some((channel_id, id));
-    }
-    if let Some(top) = actions.multi_add {
-        state.multi_add = Some(top);
     }
     if let Some((id, by)) = actions.step_preset {
         state.step = Some((channel_id, id, by));

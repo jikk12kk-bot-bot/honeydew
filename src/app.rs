@@ -2781,6 +2781,9 @@ impl HoneydewApp {
                 let overlay_navs =
                     (self.slots).overlays(&mut self.nav.overlays, ui, &mut app, escape, corner);
                 app.settings.rack_tab_place = tab_place.get();
+                // The Displayer's background, now that the side rack drew in the views' layer too, and its window lifted
+                // over the overlays (0.0.26).
+                views::displayer::after_overlays(&mut self.slots.displayer, ui.ctx(), &cx);
                 #[cfg(test)]
                 match self.test_edit.take() {
                     Some(SongEdit::Replaced) => app.song_replaced(),

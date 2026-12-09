@@ -345,21 +345,25 @@ pub fn edge_scroll(view: Rect, p: Pos2, u: f32, dt: f32) -> Vec2 {
     )
 }
 
-/// Two fingers' touch-downs at most this far apart in time, and both lifted this soon after the first, make a two-finger
-/// tap (s).
+/// Two fingers' touch-downs at most this far apart in time make a two-finger hold's start (s).
 pub const TWO_TAP_S: f64 = 0.4;
+/// How long both fingers stay down, still, from the second's touch-down, for a two-finger hold (s).
+pub const TWO_HOLD_S: f64 = 0.5;
 
-/// A two-finger tap (0.0.25: the multi-select's range): two touches down within [`TWO_TAP_S`] of each other, both lifted
-/// within [`TWO_TAP_S`] of the second's touch-down, neither leaving the calm zone, and no third finger. Feed it every
-/// frame's events ([`Self::feed`]); it hands out the two touch-down points on the frame the second finger lifts.
+/// A two-finger long press (0.0.26, the multi-select's range; 0.0.25 had a tap): two touches down within
+/// [`TWO_TAP_S`] of each other, both held [`TWO_HOLD_S`] past the second's touch-down, neither leaving the calm zone,
+/// and no third finger. Feed it every frame's events ([`Self::feed`]); it hands out the two touch-down points once, on
+/// the frame the hold is long enough, while both fingers are still down.
 #[derive(Clone, Debug, Default)]
-pub struct TwoFingerTap {
+pub struct TwoFingerHold {
     /// The touches since the first finger went down: id, touch-down point and time, moved, lifted.
     touches: Vec<(eframe::egui::TouchId, Pos2, f64, bool, bool)>,
+    /// The hold was handed out: not again until every finger is up.
+    fired: bool,
 }
 
-impl TwoFingerTap {
-    /// This frame's `events` at input time `now`, `calm` points the calm zone's radius: the two points on a tap.
+impl TwoFingerHold {
+    /// This frame's `events` at input time `now`, `calm` points the calm zone's radius: the two points on a hold.
     pub fn feed(
         &mut self,
         events: &[eframe::egui::Event],
@@ -367,7 +371,6 @@ impl TwoFingerTap {
         calm: f32,
     ) -> Option<(Pos2, Pos2)> {
         use eframe::egui::{Event as UiEvent, TouchPhase};
-        let mut tap = None;
         for e in events {
             let UiEvent::Touch { id, phase, pos, .. } = *e else {
                 continue;
@@ -378,6 +381,7 @@ impl TwoFingerTap {
                     // A new gesture once every finger of the last one is up.
                     if self.touches.iter().all(|t| t.4) {
                         self.touches.clear();
+                        self.fired = false;
                     }
                     self.touches.push((id, pos, now, false, false));
                 }
@@ -387,29 +391,43 @@ impl TwoFingerTap {
                 }
                 (TouchPhase::End, Some(k)) => {
                     self.touches[k].4 = true;
-                    if let [a, b] = self.touches[..]
-                        && a.4
-                        && b.4
-                    {
-                        let together = (b.2 - a.2).abs() <= TWO_TAP_S;
-                        let quick = now - a.2.max(b.2) <= TWO_TAP_S;
-                        if together && quick && !a.3 && !b.3 {
-                            tap = Some((a.1, b.1));
-                        }
+                    if self.touches.iter().all(|t| t.4) {
                         self.touches.clear();
+                        self.fired = false;
                     }
                 }
-                (TouchPhase::Cancel, _) => self.touches.clear(),
+                (TouchPhase::Cancel, _) => {
+                    self.touches.clear();
+                    self.fired = false;
+                }
                 _ => {}
             }
             if self.touches.len() > 2 {
-                // A third finger: no two-finger tap until they are all up.
+                // A third finger: no two-finger hold until they are all up.
                 for t in &mut self.touches {
                     t.3 = true;
                 }
             }
         }
-        tap
+        let [a, b] = self.touches[..] else {
+            return None;
+        };
+        let together = (b.2 - a.2).abs() <= TWO_TAP_S;
+        let long = now - a.2.max(b.2) >= TWO_HOLD_S;
+        let still = !a.3 && !b.3 && !a.4 && !b.4;
+        if !self.fired && together && long && still {
+            self.fired = true;
+            return Some((a.1, b.1));
+        }
+        None
+    }
+
+    /// Two fingers are down together (the hold may come): a one-finger long press under them waits, and the frames
+    /// keep coming until it does.
+    pub fn active(&self) -> bool {
+        let together = |a: f64, b: f64| (b - a).abs() <= TWO_TAP_S;
+        matches!(self.touches[..], [a, b] if !a.4 && !b.4 && !a.3 && !b.3 && together(a.2, b.2))
+            || self.fired
     }
 }
 
@@ -429,43 +447,32 @@ mod two_tap_tests {
     }
 
     #[test]
-    fn two_fingers_tapping_together_hand_out_both_points() {
+    fn two_fingers_held_together_hand_out_both_points_once() {
         use TouchPhase::{End, Move, Start};
-        let mut two = TwoFingerTap::default();
+        let mut two = TwoFingerHold::default();
         assert_eq!(two.feed(&[touch(1, Start, 10.0, 10.0)], 0.0, 5.0), None);
         assert_eq!(two.feed(&[touch(2, Start, 10.0, 90.0)], 0.1, 5.0), None);
-        assert_eq!(two.feed(&[touch(1, End, 10.0, 10.0)], 0.2, 5.0), None);
-        let tap = two.feed(&[touch(2, End, 10.0, 90.0)], 0.25, 5.0);
-        assert_eq!(tap, Some((pos2(10.0, 10.0), pos2(10.0, 90.0))));
-        // A finger that moves makes it no tap.
-        two.feed(
-            &[touch(3, Start, 0.0, 0.0), touch(4, Start, 0.0, 50.0)],
-            1.0,
-            5.0,
-        );
-        two.feed(&[touch(4, Move, 0.0, 70.0)], 1.05, 5.0);
-        let moved = two.feed(
-            &[touch(3, End, 0.0, 0.0), touch(4, End, 0.0, 70.0)],
-            1.1,
-            5.0,
-        );
-        assert_eq!(moved, None);
-        // Nor does one held too long, or a lone finger.
-        two.feed(
-            &[touch(5, Start, 0.0, 0.0), touch(6, Start, 0.0, 50.0)],
-            2.0,
-            5.0,
-        );
-        assert_eq!(
-            two.feed(
-                &[touch(5, End, 0.0, 0.0), touch(6, End, 0.0, 50.0)],
-                3.0,
-                5.0
-            ),
-            None
-        );
-        two.feed(&[touch(7, Start, 0.0, 0.0)], 4.0, 5.0);
-        assert_eq!(two.feed(&[touch(7, End, 0.0, 0.0)], 4.1, 5.0), None);
+        assert!(two.active());
+        assert_eq!(two.feed(&[], 0.4, 5.0), None, "not held long enough yet");
+        let held = two.feed(&[], 0.65, 5.0);
+        assert_eq!(held, Some((pos2(10.0, 10.0), pos2(10.0, 90.0))));
+        assert_eq!(two.feed(&[], 0.8, 5.0), None, "once");
+        two.feed(&[touch(1, End, 10.0, 10.0), touch(2, End, 10.0, 90.0)], 0.9, 5.0);
+        assert!(!two.active());
+        // A quick tap is no hold.
+        two.feed(&[touch(3, Start, 0.0, 0.0), touch(4, Start, 0.0, 50.0)], 1.0, 5.0);
+        two.feed(&[touch(3, End, 0.0, 0.0), touch(4, End, 0.0, 50.0)], 1.1, 5.0);
+        assert_eq!(two.feed(&[], 2.0, 5.0), None);
+        // A finger that moves makes it no hold.
+        two.feed(&[touch(5, Start, 0.0, 0.0), touch(6, Start, 0.0, 50.0)], 3.0, 5.0);
+        two.feed(&[touch(6, Move, 0.0, 70.0)], 3.05, 5.0);
+        assert_eq!(two.feed(&[], 4.0, 5.0), None);
+        two.feed(&[touch(5, End, 0.0, 0.0), touch(6, End, 0.0, 70.0)], 4.1, 5.0);
+        // Nor does a lone finger, or two far apart in time.
+        two.feed(&[touch(7, Start, 0.0, 0.0)], 5.0, 5.0);
+        assert_eq!(two.feed(&[], 6.0, 5.0), None);
+        two.feed(&[touch(8, Start, 0.0, 40.0)], 6.0, 5.0);
+        assert_eq!(two.feed(&[], 7.0, 5.0), None);
     }
 }
 

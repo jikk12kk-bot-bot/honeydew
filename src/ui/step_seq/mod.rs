@@ -780,12 +780,19 @@ pub(crate) fn row_headers(
     let module_fill = colors.module_fill.to_color32();
     let mut out = RowHeaders::default();
     let hold_id = id.with("row hold");
-    // 0.0.25 item 13: the multi-select keeps to the pads; a two-finger tap on the headers selects their range.
+    // 0.0.25 item 13: the multi-select keeps to the pads; a two-finger long press on the headers (0.0.26: a hold, not a
+    // tap) selects their range, the rows between too. Two fingers down hold back a one-finger hold's drag and menu.
     multi.retain(|&r| r < pads.count());
     let two_id = id.with("two-finger tap");
-    let mut two: gesture::TwoFingerTap = ui.data(|d| d.get_temp(two_id)).unwrap_or_default();
+    let mut two: gesture::TwoFingerHold = ui.data(|d| d.get_temp(two_id)).unwrap_or_default();
     let (events, now) = ui.input(|i| (i.events.clone(), i.time));
-    if let Some((a, b)) = two.feed(&events, now, m.u(gesture::CALM_U)) {
+    let held_two = two.feed(&events, now, m.u(gesture::CALM_U));
+    let two_down = two.active();
+    if two_down {
+        ui.data_mut(|d| d.insert_temp::<Option<RowHold>>(hold_id, None));
+        ui.ctx().request_repaint();
+    }
+    if let Some((a, b)) = held_two {
         let row_at = |p: Pos2| l.visible_rows().find(|&r| l.header(r).contains(p));
         if let (Some(p), Some(q)) = (row_at(a), row_at(b)) {
             let range: Vec<usize> = (p.min(q)..=p.max(q))
@@ -797,11 +804,25 @@ pub(crate) fn row_headers(
         }
     }
     ui.data_mut(|d| d.insert_temp(two_id, two));
-    let outline = egui::Stroke::new(m.u(0.12).max(2.0 / l.ppp), colors.accent.to_color32());
-    for row in l.visible_rows() {
-        let header = l.header(row);
-        let selected = row == *current;
-        let mut response = ui.interact(header, id.with(("row", row)), Sense::click());
+    // Each selected pad outlined in its channel's colour (0.0.26).
+    let outline = egui::Stroke::new(m.u(0.12).max(2.0 / l.ppp), ink);
+    // 0.0.26: while a pad's header drags, the headers it passes slide aside and it follows the finger, the pads
+    // selected with it gathered about it; on the drop they settle into their new rows.
+    let slide = RowSlide::new(ui, id, l, pads.count(), multi, hold_id);
+    let mut rows: Vec<usize> = l.visible_rows().collect();
+    for &f in &slide.followers {
+        if !rows.contains(&f) {
+            rows.push(f);
+        }
+    }
+    // The ones following the finger last, over the others.
+    rows.sort_by_key(|r| slide.followers.contains(r));
+    for row in rows {
+        let slot = l.header(row);
+        let header = slot.translate(vec2(0.0, slide.offset(row)));
+        // 0.0.26: none is current while pads are selected together.
+        let selected = row == *current && multi.is_empty();
+        let mut response = ui.interact(slot, id.with(("row", row)), Sense::click());
         let p = gesture::press(ui, &mut response, m, gesture::vertical);
         // The strip row right of the header, under the mixer's page: `moduleFill`, on which an off strip disc is unseen.
         // It ends a device pixel short, where the strips' own controls already do: the grid shows through, so each
@@ -858,7 +879,7 @@ pub(crate) fn row_headers(
             }
             *current = row;
         }
-        if p.long {
+        if p.long && !two_down {
             *current = row;
             let origin = ui.input(|i| i.pointer.press_origin());
             let hold = origin.map(|origin| RowHold {
@@ -890,19 +911,6 @@ pub(crate) fn row_headers(
                     out.group = (to != row).then_some((row, to));
                 } else if p.long_released {
                     out.moved = (to != row).then_some((row, to));
-                } else if to != row {
-                    // Where it drops: a line over the header and the strip, at the row's far edge.
-                    let target = l.header(to);
-                    let y = if to > row {
-                        target.bottom()
-                    } else {
-                        target.top()
-                    };
-                    let line = Rect::from_x_y_ranges(
-                        header.left()..=l.column_right(),
-                        y - m.t()..=y + m.t(),
-                    );
-                    painter.rect_filled(line, 0.0, colors.text.to_color32());
                 }
             } else if p.long_released {
                 out.menu = Some((row, pos));
@@ -918,7 +926,117 @@ pub(crate) fn row_headers(
             ));
         }
     }
+    slide.keep(ui, l, pads.count(), multi, out.group.or(out.moved), out.group.is_some());
     out
+}
+
+/// The headers' slide while a pad's header drags and as the dropped pads settle (0.0.26): each row's offset from its
+/// own slot, in points, kept between frames.
+struct RowSlide {
+    id: Id,
+    offsets: Vec<f32>,
+    /// The rows following the finger: the held pad's, and the pads selected with it.
+    followers: Vec<usize>,
+}
+
+/// How long a header takes to slide most of the way to its place (s).
+const ROW_SLIDE_S: f32 = 0.07;
+
+impl RowSlide {
+    /// This frame's offsets, from last frame's and the held row ([`RowHold`] under `hold_id`, its drop row as last
+    /// computed) among `pads` pads, the `multi` selected ones gathering about it.
+    fn new(ui: &Ui, id: Id, l: &Layout, pads: usize, multi: &[usize], hold_id: Id) -> Self {
+        let id = id.with("row slide");
+        let mut offsets: Vec<f32> = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        offsets.resize(pads, 0.0);
+        let hold = ui.data(|d| d.get_temp::<Option<RowHold>>(hold_id)).flatten();
+        let drag = hold.and_then(|h| Some((h, h.to?))).filter(|(h, _)| h.row < pads);
+        let k = 1.0 - (-ui.input(|i| i.stable_dt).max(0.0) / ROW_SLIDE_S).exp();
+        let mut followers = Vec::new();
+        let mut target = vec![0.0; pads];
+        if let Some((h, to)) = drag {
+            let group = multi.len() > 1 && multi.contains(&h.row);
+            let order = new_order(pads, multi, (h.row, to), group);
+            let idx = |r: usize| order.iter().position(|&x| x == r).unwrap_or(r) as f32;
+            followers = match group {
+                true => multi.iter().copied().filter(|&r| r < pads).collect(),
+                false => vec![h.row],
+            };
+            let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(h.origin);
+            let dy = pos.y - h.origin.y;
+            for (r, t) in target.iter_mut().enumerate() {
+                *t = match followers.contains(&r) {
+                    true => dy + (idx(r) - idx(h.row) + h.row as f32 - r as f32) * l.pitch,
+                    false => (idx(r) - r as f32) * l.pitch,
+                };
+            }
+        }
+        let mut moving = false;
+        for (r, o) in offsets.iter_mut().enumerate() {
+            let t = target[r];
+            *o = match followers.contains(&r) {
+                true => t,
+                false => *o + (t - *o) * k,
+            };
+            if (t - *o).abs() < 0.25 {
+                *o = t;
+            }
+            moving |= *o != t || !followers.is_empty();
+        }
+        if moving {
+            ui.ctx().request_repaint();
+        }
+        Self {
+            id,
+            offsets,
+            followers,
+        }
+    }
+
+    /// Row `row`'s offset from its slot.
+    fn offset(&self, row: usize) -> f32 {
+        self.offsets.get(row).copied().unwrap_or(0.0)
+    }
+
+    /// Keeps the offsets for the next frame; a drop (`moved`, from and to; `group`: the selected pads go with it)
+    /// carries each row's to its new row, from where it shows now, so the rows settle rather than jump.
+    fn keep(
+        mut self,
+        ui: &Ui,
+        l: &Layout,
+        pads: usize,
+        multi: &[usize],
+        moved: Option<(usize, usize)>,
+        group: bool,
+    ) {
+        if let Some(m) = moved.filter(|m| m.0 < pads && m.1 < pads) {
+            let order = new_order(pads, multi, m, group);
+            let mut next = vec![0.0; pads];
+            for (to, &from) in order.iter().enumerate() {
+                next[to] = self.offset(from) + (from as f32 - to as f32) * l.pitch;
+            }
+            self.offsets = next;
+        }
+        ui.data_mut(|d| d.insert_temp(self.id, self.offsets));
+    }
+}
+
+/// The rows' order once row `from` drops at `to` among `rows`: `order[i]` is the row that goes to place `i`; with
+/// `group`, the `selected` rows gather about it ([`crate::ui::multi_select::gather_moves`]).
+fn new_order(rows: usize, selected: &[usize], (from, to): (usize, usize), group: bool) -> Vec<usize> {
+    let moves = match group {
+        true => crate::ui::multi_select::gather_moves(rows, selected, from, to),
+        false if from != to => vec![(from, to)],
+        false => Vec::new(),
+    };
+    let mut order: Vec<usize> = (0..rows).collect();
+    for (f, t) in moves {
+        if f < order.len() && t < order.len() {
+            let r = order.remove(f);
+            order.insert(t, r);
+        }
+    }
+    order
 }
 
 /// What the row headers' gestures asked for this frame ([`row_headers`]).

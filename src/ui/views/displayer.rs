@@ -50,6 +50,62 @@ pub struct State {
     error: Option<String>,
     /// The background's place under the views this frame: the layer and the shape [`under_views`] kept.
     slot: Option<(LayerId, ShapeIdx)>,
+    /// The background waiting for the overlays drawn in the views' layer (the rack): its place, its picture and fit,
+    /// and the end of the views' shapes ([`after_overlays`], 0.0.26).
+    pending: Option<Pending>,
+    /// The window drew this frame: [`after_overlays`] lifts it over the overlays.
+    window_shown: bool,
+}
+
+/// The background between [`over_views`] and [`after_overlays`].
+struct Pending {
+    layer: LayerId,
+    at: ShapeIdx,
+    views_end: usize,
+    picture: (egui::TextureId, egui::Vec2),
+    fit: Fit,
+    opacity: f32,
+}
+
+/// Where the side rack notes the shapes it drew in the views' layer this pass ([`rack_drawn`]).
+const RACK_SHAPES: &str = "displayer rack shapes";
+/// Where the window's rect is kept for [`window_rect`].
+const WINDOW_RECT: &str = "displayer window rect";
+
+/// The side rack drew its shapes from `from` to the end of `ui`'s layer: over the background, its backdrop turns
+/// see-through as the views' do (0.0.26), its cards stay as they are.
+pub fn rack_drawn(ui: &egui::Ui, from: ShapeIdx, rect: Rect) {
+    let ctx = ui.ctx();
+    let end = ctx.graphics_mut(|g| g.entry(ui.layer_id()).next_idx().0);
+    let pass = ctx.cumulative_pass_nr();
+    let drawn = RackShapes {
+        pass,
+        layer: ui.layer_id(),
+        from: from.0,
+        end,
+        rect,
+    };
+    ctx.data_mut(|d| d.insert_temp(Id::new(RACK_SHAPES), drawn));
+}
+
+/// The place in the views' layer where the side rack drew this pass ([`rack_drawn`]).
+#[derive(Clone, Copy)]
+struct RackShapes {
+    pass: u64,
+    layer: LayerId,
+    from: usize,
+    end: usize,
+    rect: Rect,
+}
+
+/// The next shape's place in `ui`'s layer: the side rack's first, for [`rack_drawn`].
+pub fn next_shape(ui: &egui::Ui) -> ShapeIdx {
+    ui.ctx().graphics_mut(|g| g.entry(ui.layer_id()).next_idx())
+}
+
+/// The Mini window's rect as last drawn: the views under it take none of its touches ([`super::covered`]).
+pub fn window_rect(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|d| d.get_temp::<Option<Rect>>(Id::new(WINDOW_RECT))).flatten()
 }
 
 /// Before the views: keeps the background picture's place under what they draw, filled by [`over_views`].
@@ -99,7 +155,7 @@ pub fn over_views(
     state: &mut State,
     ui: &mut egui::Ui,
     cx: &UiCtx,
-    (area, stage): (Rect, Rect),
+    (_area, stage): (Rect, Rect),
     s: &mut DisplayerSettings,
 ) {
     if let Some((source, picked)) = state.media.take_pick() {
@@ -127,6 +183,9 @@ pub fn over_views(
         }
     }
     let slot = state.slot.take();
+    state.pending = None;
+    state.window_shown = false;
+    ui.ctx().data_mut(|d| d.insert_temp::<Option<Rect>>(Id::new(WINDOW_RECT), None));
     if s.file().is_none() {
         return;
     }
@@ -136,7 +195,15 @@ pub fn over_views(
         Display::Background => {
             if let (Some((layer, at)), Some(picture)) = (slot, state.media.picture()) {
                 let opacity = s.background_opacity.clamp(0.05, 1.0);
-                behind(ui.ctx(), cx, (layer, at), area, picture, (s.fit, opacity));
+                let views_end = ui.ctx().graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+                state.pending = Some(Pending {
+                    layer,
+                    at,
+                    views_end,
+                    picture,
+                    fit: s.fit,
+                    opacity,
+                });
             }
         }
         Display::Window => {
@@ -157,14 +224,39 @@ pub fn over_views(
                 return;
             }
             let id = Id::new("displayer window");
-            // Mini takes the drags that move it; Maxi takes nothing, the views under it keep their taps.
-            let body = (!s.maxi).then(|| ui.interact(rect, id, Sense::drag()));
-            let corner = Rect::from_min_size(
-                rect.max - vec2(m.u(CORNER), m.u(CORNER)),
-                vec2(m.u(CORNER), m.u(CORNER)),
-            );
-            let resize = (!s.maxi).then(|| ui.interact(corner, id.with("corner"), Sense::drag()));
-            let painter = ui.painter().with_clip_rect(rect.intersect(stage));
+            // In front of everything (0.0.26): the keys, the racks, the browsers and pickers; only the Displayer's own
+            // panel and the menus go over it. Mini is an area of its own that takes the drags that move it; Maxi a
+            // layer that takes nothing, the views under it keep their taps.
+            let ctx = ui.ctx().clone();
+            let layer = egui::LayerId::new(egui::Order::Foreground, id);
+            let mut area_ui = None;
+            if !s.maxi {
+                let inner = egui::Area::new(id)
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(rect.min)
+                    .constrain(false)
+                    .fade_in(false)
+                    .show(&ctx, |ui| {
+                        ui.set_min_size(rect.size());
+                        ui.set_clip_rect(rect);
+                        let body = ui.interact(rect, id.with("body"), Sense::drag());
+                        let corner = Rect::from_min_size(
+                            rect.max - vec2(m.u(CORNER), m.u(CORNER)),
+                            vec2(m.u(CORNER), m.u(CORNER)),
+                        );
+                        let resize = ui.interact(corner, id.with("corner"), Sense::drag());
+                        (body, resize)
+                    });
+                area_ui = Some(inner.inner);
+                ctx.data_mut(|d| d.insert_temp(Id::new(WINDOW_RECT), Some(rect)));
+            }
+            ctx.move_to_top(layer);
+            state.window_shown = true;
+            let (body, resize) = match area_ui {
+                Some((body, resize)) => (Some(body), Some(resize)),
+                None => (None, None),
+            };
+            let painter = egui::Painter::new(ctx.clone(), layer, rect);
             // On black, see-through by the opacity (the status, while there is no picture, on solid black).
             let k = (s.window_opacity.clamp(0.05, 1.0) * 255.0).round() as u8;
             let picture = state.media.picture();
@@ -220,52 +312,91 @@ pub fn over_views(
     }
 }
 
-/// The background: the picture at `opacity` into the place kept under the views (`at` in `layer`), and the views'
-/// backdrops drawn since made see-through over it ([`BACKDROP_ALPHA`]), so that their notes, clips and controls show
-/// on the picture.
-fn behind(
-    ctx: &egui::Context,
-    cx: &UiCtx,
-    (layer, at): (LayerId, ShapeIdx),
-    area: Rect,
-    (texture, size): (egui::TextureId, egui::Vec2),
-    (fit, opacity): (Fit, f32),
-) {
+/// After the overlays: the background ([`over_views`] kept it), now that the side rack, which draws in the views'
+/// layer, has drawn too.
+pub fn after_overlays(state: &mut State, ctx: &egui::Context, cx: &UiCtx) {
+    // The window over every overlay opened this frame (a browser, a picker, a floating module), and the Displayer's
+    // panel over it, for the next frame's touches as for this one's picture (0.0.26).
+    let window = LayerId::new(egui::Order::Foreground, Id::new("displayer window"));
+    if std::mem::take(&mut state.window_shown) {
+        ctx.move_to_top(window);
+        ctx.move_to_top(LayerId::new(egui::Order::Foreground, Id::new(PANEL_RECT)));
+    }
+    let Some(p) = state.pending.take() else {
+        return;
+    };
+    let rack = ctx
+        .data(|d| d.get_temp::<RackShapes>(Id::new(RACK_SHAPES)))
+        .filter(|r| r.pass == ctx.cumulative_pass_nr() && r.layer == p.layer);
+    behind(ctx, cx, &p, rack);
+}
+
+/// The background: the picture at its opacity into the place kept under the views, over the whole screen whatever the
+/// keyboard does (0.0.26), and the views' backdrops drawn since made see-through over it ([`BACKDROP_ALPHA`]), so that
+/// their notes, clips and controls show on the picture; of the side rack's shapes (`rack`, a range in the layer) its
+/// backdrop alone.
+fn behind(ctx: &egui::Context, cx: &UiCtx, p: &Pending, rack: Option<RackShapes>) {
     let c = &cx.theme.colors;
     let backdrops = [
         c.background.to_color32(),
         c.control_fill.to_color32(),
         c.module_fill.to_color32(),
     ];
-    let (wide, tall) = (area.width() * BACKDROP_WIDE, area.height() * BACKDROP_TALL);
-    let tint = Color32::from_white_alpha((opacity * 255.0).round() as u8);
-    let picture = Shape::image(texture, placed((size.x, size.y), area, fit), uv(), tint);
+    let screen = ctx.content_rect();
+    let ((texture, texture_size), at) = (p.picture, p.at);
+    let size = (screen.width() * BACKDROP_WIDE, screen.height() * BACKDROP_TALL);
+    let tint = Color32::from_white_alpha((p.opacity * 255.0).round() as u8);
+    let to = placed((texture_size.x, texture_size.y), screen, p.fit);
+    let picture = Shape::image(texture, to, uv(), tint);
     ctx.graphics_mut(|g| {
-        let list = g.entry(layer);
+        let list = g.entry(p.layer);
         let end = list.next_idx().0;
         if at.0 >= end {
             return;
         }
-        for i in at.0 + 1..end {
+        for i in at.0 + 1..p.views_end.min(end) {
             list.mutate_shape(ShapeIdx(i), |clipped| {
-                see_through(&mut clipped.shape, &backdrops, wide, tall);
+                let clip = clipped.clip_rect.intersect(screen);
+                see_through(&mut clipped.shape, &backdrops, size, clip);
             });
         }
-        list.set(at, area, picture);
+        // The rack's backdrop, the fill of its whole rect in whatever colour stands out against the channel's, and
+        // not its cards (0.0.26).
+        if let Some(r) = rack {
+            let whole = r.rect.shrink(1.0);
+            for i in r.from.max(p.views_end)..r.end.min(end) {
+                list.mutate_shape(ShapeIdx(i), |clipped| {
+                    if let Shape::Rect(s) = &mut clipped.shape
+                        && s.brush.is_none()
+                        && s.rect.contains_rect(whole)
+                    {
+                        s.fill = s.fill.gamma_multiply(BACKDROP_ALPHA);
+                    }
+                });
+            }
+        }
+        list.set(at, screen, picture);
     });
 }
 
-/// A backdrop in `shape` (see [`BACKDROP_WIDE`]) made see-through.
-fn see_through(shape: &mut Shape, backdrops: &[Color32], wide: f32, tall: f32) {
+/// A backdrop in `shape` made see-through: a fill of one of `backdrops` at least `wide` wide or `tall` high (see
+/// [`BACKDROP_WIDE`]), or as big a share of its clip (`clip`) while that is no small box: a lane of a grid that both
+/// side panels narrow, a header column's band (0.0.26).
+fn see_through(shape: &mut Shape, backdrops: &[Color32], (wide, tall): (f32, f32), clip: Rect) {
     match shape {
         Shape::Vec(shapes) => {
             for s in shapes {
-                see_through(s, backdrops, wide, tall);
+                see_through(s, backdrops, (wide, tall), clip);
             }
         }
         Shape::Rect(r) => {
-            let big = r.rect.width() >= wide || r.rect.height() >= tall;
-            if big && r.brush.is_none() && backdrops.contains(&r.fill) {
+            let (w, h) = (r.rect.width(), r.rect.height());
+            let big = w >= wide || h >= tall;
+            // A clip at least half the backdrop's least size both ways: a column, a view, not a button's box.
+            let room = clip.width() >= wide / 2.0 && clip.height() >= tall / 2.0
+                || clip.height() >= tall && clip.width() >= wide / 4.0;
+            let share = w >= clip.width() * BACKDROP_WIDE || h >= clip.height() * BACKDROP_TALL;
+            if (big || room && share) && r.brush.is_none() && backdrops.contains(&r.fill) {
                 r.fill = r.fill.gamma_multiply(BACKDROP_ALPHA);
             }
         }
@@ -327,7 +458,8 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
         c.background.to_color32(),
         c.menu_fill.to_color32(),
     );
-    let accent = c.accent.to_color32();
+    // The sliders in the theme's text colour, as the app's other sliders that belong to no channel (0.0.26).
+    let accent = c.text.to_color32();
     let s = &mut app.settings.displayer;
     let video = s.source == Source::Video;
     // Source, file, the picks, Display, Opacity and Fit, the video's four, and the window's size for a window.

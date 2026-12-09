@@ -703,6 +703,7 @@ impl Slots {
             (self.rack.multi_add, self.rack.multi_seen) = (None, false);
         }
         let top = overlays.len().saturating_sub(1);
+        self.rack.floated = self.floating.open_modules();
         self.rack.full = overlays.iter().find_map(|o| match o {
             Overlay::LemonEditor { channel, module } => Some((*channel, *module)),
             _ => None,
@@ -773,7 +774,12 @@ impl Slots {
                 let held = self.roll_clip(*channel);
                 let (id, rect) = (egui::Id::new(crate::ui::focus::RACK), app.regions.rack);
                 crate::ui::focus::container(ui, id, rect, |ui| {
-                    rack::show(&mut self.rack, ui, app, *channel, &mut self.clipboard, held)
+                    // Over the Displayer's background, its backdrop turns see-through as the views' do (0.0.26).
+                    let from = displayer::next_shape(ui);
+                    let nav =
+                        rack::show(&mut self.rack, ui, app, *channel, &mut self.clipboard, held);
+                    displayer::rack_drawn(ui, from, rect);
+                    nav
                 })
             }
             // On the rack the rack shows: a drum pad's own, else the channel's ([`rack::State::pad`]).
@@ -796,8 +802,8 @@ impl Slots {
                 );
                 app.song.join_rack(split);
                 // The browser closes after such a pick: its next pick would replace a module that went elsewhere.
-                if let (Some(top), Some(channel_id)) = (self.rack.multi_add, channel_id)
-                    && multi_added(app, &self.rack.multi, (channel_id, pad), &before, top)
+                if let (Some(place), Some(channel_id)) = (self.rack.multi_add, channel_id)
+                    && multi_added(app, &mut self.rack.group, channel_id, &before, place)
                 {
                     return Some(Nav::Close);
                 }
@@ -1039,6 +1045,10 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
     let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
         return false;
     };
+    // The Displayer's Mini window lies over everything, the keyboard panel too (0.0.26).
+    if displayer::window_rect(ui.ctx()).is_some_and(|r| r.contains(at)) {
+        return true;
+    }
     // The keyboard panel in front of the pickers is theirs to cover no more.
     if crate::ui::front_panel(ui.ctx()).is_some_and(|r| r.contains(at)) {
         return false;
@@ -1056,19 +1066,18 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
     })
 }
 
-/// A multi-select's `Top` / `Bottom` pick (0.0.25): the effects the Modules browser just put in rack `current` (a
-/// channel's, by id, or one of its pads'), whose modules were `before`, go to every member's rack instead, on top
-/// (`top`) or at the end ([`crate::ui::multi_select::add_to`]), in the browser's edit and its undo step. A rack that is
-/// no member keeps its own. Whether any went.
+/// A group view's add (0.0.26): the effects the Modules browser just put in the rack of the channel with id
+/// `channel_id` (whose modules were `before`) go to every member's rack instead, at `place`, a line each in the group
+/// view ([`crate::ui::multi_select::Group::add`]), in the browser's edit and its undo step. Whether any went.
 fn multi_added(
     app: &mut AppCtx,
-    members: &[crate::ui::multi_select::Member],
-    current: crate::ui::multi_select::Member,
+    group: &mut crate::ui::multi_select::Group,
+    channel_id: i32,
     before: &[i32],
-    top: bool,
+    place: crate::ui::multi_select::GroupPlace,
 ) -> bool {
-    use crate::ui::multi_select::{add_to, adds};
-    let Some(ch) = app.song.channels.iter_mut().find(|c| c.id == current.0) else {
+    use crate::ui::multi_select::adds;
+    let Some(ch) = app.song.channels.iter_mut().find(|c| c.id == channel_id) else {
         return false;
     };
     let added: Vec<ModuleInstance> = (ch.rack.modules.iter())
@@ -1078,12 +1087,10 @@ fn multi_added(
     if added.is_empty() {
         return false;
     }
-    if members.contains(&current) {
-        ch.rack
-            .modules
-            .retain(|m| !added.iter().any(|a| a.instance_id == m.instance_id));
-    }
-    add_to(app.song, &added, members, top);
+    ch.rack
+        .modules
+        .retain(|m| !added.iter().any(|a| a.instance_id == m.instance_id));
+    group.add(app.song, &added, place);
     app.song_edited(true);
     true
 }

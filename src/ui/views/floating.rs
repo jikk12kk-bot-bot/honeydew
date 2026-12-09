@@ -1,10 +1,19 @@
 //! Floating module windows (0.0.25): a card's `Float` puts its module in a window of its own, in front of any view.
-//! Any number can be open, each once per module. A window's title bar (channel and module name) moves it, the grip in
-//! its bottom bar resizes it (the card zooms, its look kept), its ✕ closes it; it closes by itself once its module or
-//! channel is gone. It draws the song's module each frame, so an edit from anywhere (the rack, automation, MCP)
-//! shows at once. Windows are the app's, not the song's: a song that opens starts with none.
+//! Any number can be open, each once per module (its `Float` is dimmed meanwhile). A window's title bar (channel and
+//! module name) moves it; its edges resize it (0.0.26): the left or right one the width, which zooms the card (its
+//! look kept), the bottom one the height, which shows less or more of the card (a wheel or the bar at its right
+//! scrolls it), a bottom corner both. Its ✕, at the bar's left, far from the card's ≡, closes it; its `–` collapses it
+//! to the title bar and its `□` (only then) brings it back. It closes by itself once its module or channel is gone. It
+//! draws the song's module each frame, so an edit from anywhere (the rack, automation, MCP) shows at once. Windows are
+//! the app's, not the song's: a song that opens starts with none.
+//!
+//! They draw in the views' layer, after the views and the side rack (0.0.26): behind the keyboard (they end at the
+//! transport bar's bottom), and behind every browser, picker, dialog and popup, which are layers above it. A press on
+//! one brings it in front of the others.
 
-use eframe::egui::{self, Align2, Id, Order, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, UiBuilder, Vec2, pos2, vec2,
+};
 
 use super::{AppCtx, Nav, rack};
 use crate::metrics::FontSize;
@@ -16,6 +25,12 @@ const COLUMN: f32 = 17.0;
 const TITLE: f32 = 1.25;
 /// The bottom bar's height (the resize grip's), in U.
 const FOOT: f32 = 0.75;
+/// The side edges' grab, in U, half inside the window.
+const EDGE: f32 = 0.5;
+/// The scroll bar's width, in U, while the card is taller than the window shows.
+const SCROLL: f32 = 0.35;
+/// The least card height shown, in U.
+const LEAST: f32 = 2.0;
 /// The zoom range.
 const ZOOM: [f32; 2] = [0.5, 2.5];
 /// How far each new window opens down and right of the last one, in U.
@@ -23,20 +38,26 @@ const CASCADE: f32 = 1.5;
 /// Where the windows' rects are kept for [`covered`].
 const RECTS: &str = "floating module windows";
 
-/// One window: its module, by channel id and instance id (they survive channel moves), its place and zoom, and a rack
-/// state of its own, so that it never disturbs the side rack's.
+/// One window: its module, by channel id and instance id (they survive channel moves), its place, zoom and height, and
+/// a rack state of its own, so that it never disturbs the side rack's.
 pub struct Window {
     pub channel_id: i32,
     pub instance_id: i32,
     /// The top-left corner, in points.
     at: Pos2,
     zoom: f32,
+    /// The card's shown height in points, once a bottom edge set it (0.0.26); else the card's own.
+    body: Option<f32>,
+    /// How far the card is scrolled up in it, in points.
+    scroll: f32,
+    /// Collapsed to its title bar (0.0.26).
+    minimized: bool,
     /// What keeps the window's widget ids apart from every other's.
     key: u64,
     rack: rack::State,
 }
 
-/// The open windows, in the order they opened (egui keeps which one is in front: the last one touched).
+/// The open windows, back to front: a press on one puts it last.
 #[derive(Default)]
 pub struct State {
     windows: Vec<Window>,
@@ -61,6 +82,9 @@ impl State {
             instance_id,
             at,
             zoom: 1.0,
+            body: None,
+            scroll: 0.0,
+            minimized: false,
             key: self.next,
             rack: rack::State::default(),
         });
@@ -79,6 +103,17 @@ impl State {
             .map(|w| (w.channel_id, w.instance_id))
             .collect()
     }
+
+    /// A press at `at` on a window (`rects`, as last drawn, back to front) brings it in front.
+    fn raise(&mut self, rects: &[(u64, Rect)], at: Pos2) {
+        let Some(&(key, _)) = rects.iter().rev().find(|(_, r)| r.contains(at)) else {
+            return;
+        };
+        if let Some(i) = self.windows.iter().position(|w| w.key == key) {
+            let w = self.windows.remove(i);
+            self.windows.push(w);
+        }
+    }
 }
 
 /// Module `instance_id` of the channel with id `channel_id`, a drum pad's own rack's included.
@@ -87,11 +122,24 @@ fn module(song: &Song, channel_id: i32, instance_id: i32) -> Option<&ModuleInsta
     channel.rack.get(instance_id)
 }
 
+/// The windows' rects as last drawn, with their keys, back to front.
+fn last_rects(ctx: &egui::Context) -> std::sync::Arc<Vec<(u64, Rect)>> {
+    ctx.data(|d| d.get_temp::<std::sync::Arc<Vec<(u64, Rect)>>>(Id::new(RECTS)))
+        .unwrap_or_default()
+}
+
 /// The pointer is over a floating window (as the windows were last drawn): the views and racks under it take none of
 /// its touches.
 pub fn covered(ctx: &egui::Context, at: Pos2) -> bool {
-    let rects = ctx.data(|d| d.get_temp::<std::sync::Arc<Vec<Rect>>>(Id::new(RECTS)));
-    rects.is_some_and(|r| r.iter().any(|r| r.contains(at)))
+    last_rects(ctx).iter().any(|(_, r)| r.contains(at))
+}
+
+/// What a window's chrome asked this frame.
+#[derive(Default)]
+struct Chrome {
+    close: bool,
+    minimize: bool,
+    restore: bool,
 }
 
 /// Draws the windows over the views and the racks, takes in the card `Float` of the side rack (`main`), and passes
@@ -109,10 +157,15 @@ pub fn show(
         state.open(channel_id, instance_id, app.regions.area, m.u(1.0));
     }
     state.retain_live(app.song);
+    if let Some(at) = ctx.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_pressed())) {
+        state.raise(&last_rects(&ctx), at);
+    }
     let mut navs = Vec::new();
     let mut rects = Vec::new();
     let mut close = None;
     let screen = ctx.content_rect();
+    // Behind the keyboard: nothing of a window shows or takes a touch under the transport bar.
+    let room = screen.with_max_y(app.regions.transport.bottom().max(screen.top() + m.u(4.0)));
     let covered = std::mem::replace(&mut app.covered, false);
     let theme = app.cx.theme;
     for w in &mut state.windows {
@@ -125,59 +178,64 @@ pub fn show(
         let Some(module) = app.song.channels[channel].rack.get(w.instance_id) else {
             continue;
         };
-        let card_h = (w.rack.card_units(module) * wm.u_px()).round() / ppp;
+        let natural = (w.rack.card_units(module) * wm.u_px()).round() / ppp;
         let title = format!("{} · {}", app.song.channels[channel].name, module.title());
         let hue = app.song.channels[channel].hue;
         let (title_h, foot_h) = (wm.u(TITLE), wm.u(FOOT));
+        let shown_h = match w.minimized {
+            true => 0.0,
+            false => w.body.unwrap_or(natural).max(wm.u(LEAST)),
+        };
+        let shown_h = (shown_h * ppp).round() / ppp;
+        let foot_h = if w.minimized { 0.0 } else { foot_h };
+        let size = vec2(width, title_h + shown_h + foot_h);
         // The title bar stays on screen.
-        let size = vec2(width, title_h + card_h + foot_h);
         let min = pos2(screen.left() - width + m.u(3.0), screen.top());
-        let max = pos2(screen.right() - m.u(3.0), screen.bottom() - title_h);
+        let max = pos2(screen.right() - m.u(3.0), room.bottom() - title_h);
         w.at = w.at.clamp(min, max.max(min));
         let at = (w.at.to_vec2() * ppp).round().to_pos2() / ppp;
         let rect = Rect::from_min_size(at, size);
-        rects.push(rect);
+        let clip = rect.intersect(room);
+        rects.push((w.key, clip));
         let id = Id::new(("floating module", w.key));
-        let area = egui::Area::new(id)
-            .order(Order::Middle)
-            .fixed_pos(rect.min)
-            .constrain(false)
-            .movable(false);
-        let response = area.show(&ctx, |ui| {
-            ui.set_min_size(size);
-            ui.set_clip_rect(rect);
-            let colors = &theme.colors;
-            let ink = crate::theme::channel_color(hue, theme).to_color32();
-            let painter = ui.painter().clone();
-            painter.rect_filled(rect, wm.u(0.25), colors.background.to_color32());
-            // The title bar: a drag moves the window.
-            let bar = Rect::from_min_size(rect.min, vec2(width, title_h));
-            painter.rect_filled(bar, 0.0, ink);
-            let x = Rect::from_min_size(
-                pos2(bar.right() - title_h, bar.top()),
-                vec2(title_h, title_h),
-            );
-            let drag = ui.interact(bar.with_max_x(x.left()), id.with("title"), Sense::drag());
-            if drag.dragged() {
-                w.at += drag.drag_delta();
+        let mut wui = ui.new_child(UiBuilder::new().id(("floating module", w.key)).max_rect(rect));
+        wui.set_clip_rect(clip);
+        let ui = &mut wui;
+        let colors = &theme.colors;
+        let ink = crate::theme::channel_color(hue, theme).to_color32();
+        let painter = ui.painter().clone();
+        // The whole window first, under its parts: a touch that hits none of them stays here.
+        ui.interact(rect, id.with("back"), Sense::click_and_drag());
+        painter.rect_filled(rect, wm.u(0.25), colors.background.to_color32());
+        let bar = Rect::from_min_size(rect.min, vec2(width, title_h));
+        painter.rect_filled(bar, 0.0, ink);
+        let cx = crate::ui::UiCtx { theme, m: &wm };
+        let (chrome, name) = title_bar(ui, &cx, id, bar, (title.as_str(), ink, w.minimized));
+        let drag = ui.interact(name, id.with("title"), Sense::drag());
+        if drag.dragged() {
+            w.at += drag.drag_delta();
+        }
+        if chrome.close {
+            close = Some(w.key);
+        }
+        if chrome.minimize {
+            w.minimized = true;
+        }
+        if chrome.restore {
+            w.minimized = false;
+        }
+        let mut nav = None;
+        if !w.minimized {
+            // The card, scrolled in the room it has.
+            let view = Rect::from_min_size(pos2(rect.left(), bar.bottom()), vec2(width, shown_h));
+            let over = (natural - shown_h).max(0.0);
+            w.scroll = w.scroll.clamp(0.0, over);
+            let scroll_w = if over > 0.0 { wm.u(SCROLL) } else { 0.0 };
+            if over > 0.0 && ui.rect_contains_pointer(view) {
+                let wheel = ctx.input(|i| i.smooth_scroll_delta.y);
+                w.scroll = (w.scroll - wheel).clamp(0.0, over);
             }
-            let text = colors.text.to_color32();
-            let font = wm.font_id(FontSize::Pt8);
-            let name = bar.with_max_x(x.left()).shrink2(vec2(wm.u(0.4), 0.0));
-            ui.painter().with_clip_rect(name).text(
-                name.left_center(),
-                Align2::LEFT_CENTER,
-                &title,
-                font,
-                text,
-            );
-            let cx = crate::ui::UiCtx { theme, m: &wm };
-            let surface = (ink, 0.4);
-            if crate::ui::buttons::close_x(ui, &cx, id.with("close"), x, surface, 0.6).clicked() {
-                close = Some(w.key);
-            }
-            // The card.
-            let card = Rect::from_min_size(pos2(rect.left(), bar.bottom()), vec2(width, card_h));
+            let card = Rect::from_min_size(view.min - vec2(0.0, w.scroll), vec2(width, natural));
             w.rack.recent = main.recent;
             let place = rack::Place {
                 rect: card,
@@ -185,31 +243,86 @@ pub fn show(
                 solo: Some(w.instance_id),
                 m: Some(wm),
             };
-            let nav = rack::show_in(&mut w.rack, ui, app, channel, clipboard, None, place);
-            // The bottom bar: its grip zooms the window.
-            let foot = Rect::from_min_size(pos2(rect.left(), card.bottom()), vec2(width, foot_h));
-            let grip = Rect::from_min_max(pos2(foot.right() - foot_h * 2.0, foot.top()), foot.max);
-            let resize = ui.interact(grip, id.with("grip"), Sense::drag());
+            let mut card_ui = ui.new_child(UiBuilder::new().max_rect(view));
+            card_ui.set_clip_rect(view.intersect(clip));
+            nav = rack::show_in(&mut w.rack, &mut card_ui, app, channel, clipboard, None, place);
+            if over > 0.0 {
+                let track = Rect::from_min_max(pos2(view.right() - scroll_w, view.top()), view.max);
+                let r = ui.interact(track, id.with("scroll"), Sense::drag());
+                if r.dragged() {
+                    w.scroll = (w.scroll + r.drag_delta().y * natural / shown_h).clamp(0.0, over);
+                }
+                let thumb_h = (track.height() * shown_h / natural).max(wm.u(1.0));
+                let top = track.top() + (track.height() - thumb_h) * w.scroll / over;
+                let thumb = Rect::from_min_size(pos2(track.left(), top), vec2(scroll_w, thumb_h));
+                let text = colors.text.to_color32();
+                painter.rect_filled(track, 0.0, text.gamma_multiply(0.1));
+                painter.rect_filled(thumb.shrink(1.0), scroll_w / 2.0, text.gamma_multiply(0.5));
+            }
+            // The bottom bar: its corners resize both ways, the rest the height.
+            let foot = Rect::from_min_size(pos2(rect.left(), view.bottom()), vec2(width, foot_h));
             let edge = colors.text.to_color32().gamma_multiply(0.5);
-            for i in 1..=3 {
-                let d = foot_h * i as f32 / 4.0;
-                let corner = foot.max - vec2(2.0, 2.0);
-                painter.line_segment(
-                    [corner - vec2(d, 0.0), corner - vec2(0.0, d)],
-                    Stroke::new(1.5, edge),
-                );
+            for corner in [foot.max - vec2(2.0, 2.0), foot.left_bottom() + vec2(2.0, -2.0)] {
+                let dx = if corner.x > foot.center().x { -1.0 } else { 1.0 };
+                for i in 1..=3 {
+                    let d = foot_h * i as f32 / 4.0;
+                    painter.line_segment(
+                        [corner + vec2(dx * d, 0.0), corner - vec2(0.0, d)],
+                        Stroke::new(1.5, edge),
+                    );
+                }
             }
-            if resize.dragged() {
-                let to = (width + resize.drag_delta().x).max(1.0);
-                w.zoom = (w.zoom * to / width).clamp(ZOOM[0], ZOOM[1]);
+            let grab = wm.u(EDGE);
+            let side = |x: f32| {
+                Rect::from_x_y_ranges(x - grab / 2.0..=x + grab / 2.0, bar.bottom()..=foot.top())
+            };
+            let parts = [
+                ("left", side(rect.left()), (-1.0, 0.0)),
+                ("right", side(rect.right()), (1.0, 0.0)),
+                ("bottom", foot.shrink2(vec2(foot_h * 2.0, 0.0)), (0.0, 1.0)),
+                (
+                    "bottom left",
+                    Rect::from_min_size(foot.min, vec2(foot_h * 2.0, foot_h)),
+                    (-1.0, 1.0),
+                ),
+                (
+                    "bottom right",
+                    Rect::from_min_max(pos2(foot.right() - foot_h * 2.0, foot.top()), foot.max),
+                    (1.0, 1.0),
+                ),
+            ];
+            for (name, grip, (sx, sy)) in parts {
+                let r = ui.interact(grip, id.with(name), Sense::drag());
+                if r.hovered() || r.dragged() {
+                    ctx.set_cursor_icon(match (sx != 0.0, sy != 0.0) {
+                        (true, true) if sx < 0.0 => egui::CursorIcon::ResizeNeSw,
+                        (true, true) => egui::CursorIcon::ResizeNwSe,
+                        (true, false) => egui::CursorIcon::ResizeHorizontal,
+                        _ => egui::CursorIcon::ResizeVertical,
+                    });
+                }
+                if !r.dragged() {
+                    continue;
+                }
+                let d = r.drag_delta();
+                if sx != 0.0 {
+                    let to = (width + sx * d.x).max(1.0);
+                    let zoom = (w.zoom * to / width).clamp(ZOOM[0], ZOOM[1]);
+                    let grown = width * zoom / w.zoom - width;
+                    // The left edge keeps the right one in place.
+                    if sx < 0.0 {
+                        w.at.x -= grown;
+                    }
+                    w.zoom = zoom;
+                }
+                if sy != 0.0 {
+                    let least = wm.u(LEAST);
+                    w.body = Some((shown_h + d.y).max(least));
+                }
             }
-            painter.rect_stroke(rect, wm.u(0.25), Stroke::new(1.0, ink), StrokeKind::Inside);
-            nav
-        });
-        if let Some(nav) = response
-            .inner
-            .filter(|n| !matches!(n, Nav::Close | Nav::Swap(_)))
-        {
+        }
+        painter.rect_stroke(rect, wm.u(0.25), Stroke::new(1.0, ink), StrokeKind::Inside);
+        if let Some(nav) = nav.filter(|n| !matches!(n, Nav::Close | Nav::Swap(_))) {
             navs.push(nav);
         }
         // What the card asked of the app goes the side rack's way.
@@ -230,6 +343,68 @@ pub fn show(
     }
     ctx.data_mut(|d| d.insert_temp(Id::new(RECTS), std::sync::Arc::new(rects)));
     navs
+}
+
+/// The title bar in `bar`: the ✕ at its left (far from the card's ≡ under its right end, 0.0.26), the name, then `–`
+/// (collapse to the bar) and `□` (bring a collapsed window back; dimmed while it is open). What they asked, and the
+/// name's rect, which a drag moves the window by.
+fn title_bar(
+    ui: &mut egui::Ui,
+    cx: &crate::ui::UiCtx,
+    id: Id,
+    bar: Rect,
+    (title, ink, minimized): (&str, Color32, bool),
+) -> (Chrome, Rect) {
+    let wm = cx.m;
+    let h = bar.height();
+    let mut chrome = Chrome::default();
+    let x = Rect::from_min_size(bar.min, vec2(h, h));
+    if crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (ink, 0.4), 0.6).clicked() {
+        chrome.close = true;
+    }
+    let maxi = Rect::from_min_size(pos2(bar.right() - h, bar.top()), vec2(h, h));
+    let mini = maxi.translate(vec2(-h, 0.0));
+    let text = cx.theme.colors.text.to_color32();
+    let buttons = [(mini, "minimize", !minimized), (maxi, "maximize", minimized)];
+    for (k, &(r, name, enabled)) in buttons.iter().enumerate() {
+        let sense = if enabled { Sense::click() } else { Sense::hover() };
+        let response = ui.interact(r, id.with(name), sense);
+        if enabled && response.hovered() {
+            let lit = Color32::from_white_alpha(40);
+            ui.painter().circle_filled(r.center(), h * 0.4, lit);
+        }
+        let ink = if enabled { text } else { text.gamma_multiply(0.35) };
+        let stroke = Stroke::new(wm.u(0.08).max(1.0), ink);
+        let s = h * 0.22;
+        match k {
+            0 => {
+                let y = r.center().y + s * 0.6;
+                ui.painter()
+                    .line_segment([pos2(r.center().x - s, y), pos2(r.center().x + s, y)], stroke);
+            }
+            _ => {
+                let square = Rect::from_center_size(r.center(), Vec2::splat(s * 2.0));
+                ui.painter().rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
+            }
+        }
+        if enabled && response.clicked() {
+            match k {
+                0 => chrome.minimize = true,
+                _ => chrome.restore = true,
+            }
+        }
+    }
+    let name = Rect::from_x_y_ranges(x.right()..=mini.left(), bar.y_range());
+    let font = wm.font_id(FontSize::Pt8);
+    let shown = name.shrink2(vec2(wm.u(0.3), 0.0));
+    (ui.painter().with_clip_rect(shown.intersect(ui.clip_rect()))).text(
+        shown.left_center(),
+        Align2::LEFT_CENTER,
+        title,
+        font,
+        text,
+    );
+    (chrome, name)
 }
 
 #[cfg(test)]
