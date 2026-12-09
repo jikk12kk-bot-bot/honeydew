@@ -286,6 +286,11 @@ pub struct LiveTake {
 /// The playlist's clip selection and the gesture on it.
 #[derive(Default)]
 pub struct Clips {
+    /// Channels are selected together (0.0.25, the host sets it each frame): a tap on empty track space ends that, and
+    /// does nothing else ([`Self::empty_tap`]).
+    pub(crate) selecting: bool,
+    /// Such a tap came, for the host to take.
+    pub(crate) empty_tap: bool,
     /// The paint slot [`Self::show`] leaves between the clips and their selection chrome, for the playhead line
     /// (clips, then the line, then the grid's children).
     pub(crate) line_slot: Option<egui::layers::ShapeIdx>,
@@ -1124,8 +1129,11 @@ impl Clips {
             // insert menu at the snapped beat, or hides it when the touch-down hid it there; on another track it makes
             // that track current. A long press there is the menu's too (its marquee's, `Self::show`).
             Target::Lane(channel, lane) if tap && !moved => {
-                // A quiet selection too: a selection is there, so the tap only deselects.
-                if self.selected.is_some() || !self.group.is_empty() {
+                // While channels are selected together the tap ends that (0.0.25); a quiet selection too: a selection is
+                // there, so the tap only deselects.
+                if self.selecting {
+                    self.empty_tap = true;
+                } else if self.selected.is_some() || !self.group.is_empty() {
                     self.deselect();
                 } else if (channel, lane) == self.current_track(app) {
                     let at = (channel, lane, cell(axis.tick(touch.origin.x), snap));

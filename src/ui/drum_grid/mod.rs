@@ -217,6 +217,10 @@ enum Target {
 /// State of the free note-grid.
 #[derive(Default)]
 pub struct DrumGridView {
+    /// 0.0.25: the pads (rows) selected together, as the step view's.
+    pub(crate) multi: Vec<usize>,
+    /// The selected pads' drag this frame (from, to), for the drum editor to move them all.
+    pub(crate) group: Option<(usize, usize)>,
     /// The drum mixer's room between the headers and the grid, c·12 U, set by [`Self::show`] every frame.
     pub mixer_w: f32,
     /// The pointer is over an overlay; the transport's song tick, whether it plays, and whether Preview plays the
@@ -454,7 +458,7 @@ impl DrumGridView {
             },
             self.covered,
         );
-        let heads = (&mut self.current, &mut self.press, &mut self.fold);
+        let heads = (&mut self.current, &mut self.press, &mut self.fold, &mut self.multi);
         let levels = &self.levels;
         let headers = step_seq::row_headers(ui, &painter, cx, id(), &l, pads, levels, ink, heads);
         if let Some((row, at)) = headers.menu {
@@ -463,6 +467,9 @@ impl DrumGridView {
         // A held header has the touch: the rows do not scroll under its drag; its drop moves the pad.
         if headers.held {
             self.scroller.yield_touch();
+        }
+        if let Some(group) = headers.group {
+            self.group = Some(group);
         }
         if let Some((from, to)) = headers.moved
             && let (Ok(from), Ok(to)) = (u8::try_from(from), u8::try_from(to))
@@ -612,7 +619,7 @@ impl DrumGridView {
             rows,
             pads,
             ink,
-            false,
+            (false, &self.multi),
         )
         .or(graph)
         .or(action);

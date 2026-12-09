@@ -653,6 +653,12 @@ pub struct MainScreen {
     /// While a header drags, where each other row shows as it slides to its new place (0.0.25): its index in the
     /// tracks and its top in full rows ([`slid`]).
     slide: Vec<(usize, f32)>,
+    /// 0.0.25 item 13: the channels selected together, by id (empty: no multi-select). The track menu's `Select` or a
+    /// two-finger tap on the headers starts it; a header tap adds or takes out its channel; a held header's drag moves
+    /// them all; a tap on empty track space, Back, Escape or the pill's ✕ ends it ([`crate::ui::multi_select`]).
+    pub multi: Vec<i32>,
+    /// The two-finger tap over the headers.
+    two: gesture::TwoFingerTap,
     /// The ruler's Snap button: what the playhead knob's drop and the ruler's taps and range snap to.
     pub(crate) snap: Snap,
     /// The snap-mode list is open.
@@ -817,6 +823,38 @@ impl MainScreen {
         crate::ui::sections::tint(ui, grid, &shown, row_h, axis, &app.song.sections, &cx);
         // Headers sense clicks only, so a drag starting on one still scrolls once it leaves the calm zone. A header keeps
         // its track row's id wherever it shows, so a hold follows its track; the held one is sensed off screen too.
+        // 0.0.25 item 13: gone channels leave the multi-select; a two-finger tap on the headers selects their range.
+        self.multi
+            .retain(|id| app.song.channels.iter().any(|c| c.id == *id));
+        let (events, now) = ui.input(|i| (i.events.clone(), i.time));
+        if let Some((a, b)) = self.two.feed(&events, now, m.u(gesture::CALM_U))
+            && column.contains(a)
+            && column.contains(b)
+            && !app.covered
+        {
+            let at_of = |y: f32| {
+                (placed.iter())
+                    .find(|p| (top_of(p.1)..top_of(p.1) + row_h).contains(&y))
+                    .map(|p| p.1)
+            };
+            if let (Some(p), Some(q)) = (at_of(a.y), at_of(b.y)) {
+                let (lo, hi) = (p.min(q), p.max(q));
+                let mut ids = Vec::new();
+                for &(i, _) in placed.iter().filter(|p| p.1 >= lo && p.1 <= hi) {
+                    let t = &tracks[i];
+                    let id = (app.song.channels.get(t.channel))
+                        .filter(|_| t.folder_row.is_none() && t.channel != 0)
+                        .map(|c| c.id);
+                    if let Some(id) = id.filter(|id| !ids.contains(id)) {
+                        ids.push(id);
+                    }
+                }
+                if !ids.is_empty() {
+                    self.multi = ids;
+                }
+            }
+        }
+        self.clips.selecting = !self.multi.is_empty();
         let mut lanes = Vec::new();
         self.header_busy = false;
         for &(i, at) in &placed {
@@ -955,6 +993,20 @@ impl MainScreen {
                 .map(|s| &s.module_meters[..]),
         };
         let out = mini_mixer::show(ui, &cx, app.song, &shown, row_h, &col, column);
+        // The channels selected together: their headers outlined in the accent colour.
+        if !self.multi.is_empty() {
+            let width = m.round_px(m.u(0.12)).max(2.0 / m.ppp());
+            let stroke = egui::Stroke::new(width, c.accent.to_color32());
+            for &(i, at) in placed.iter().filter(|p| visible(p.1)) {
+                let t = &tracks[i];
+                let id = app.song.channels.get(t.channel).map(|ch| ch.id);
+                if t.folder_row.is_none() && id.is_some_and(|id| self.multi.contains(&id)) {
+                    let top = top_of(at);
+                    let r = Rect::from_x_y_ranges(column.x_range(), top..=top + row_h);
+                    (ui.painter_at(track_area)).rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
+                }
+            }
+        }
         // A held header's drop target: the folder its channel would join, outlined in its colour over the rows.
         if let Some((folder, dragged)) = self.drop_target(app.song, tracks) {
             let tops: Vec<f32> = (placed.iter())
@@ -994,6 +1046,11 @@ impl MainScreen {
         }
         self.touch = out.touch.or(self.touch);
         self.ruler_corner(ui, app, ruler_area, column, expanded);
+        if !self.multi.is_empty()
+            && crate::ui::multi_select::pill(ui, Id::new("playlist multi"), ruler_area, self.multi.len(), &cx)
+        {
+            self.multi.clear();
+        }
 
         // The `+` sits below the last row and scrolls with the rows, so it is clipped to the track area.
         let add_center = add_button_center(
@@ -1049,6 +1106,16 @@ impl MainScreen {
         }
         // The keymap's editing actions, after the popups (the snap menu's too), which take Escape first
         // (`ui/edit_keys.rs`); paste and Add clip land on the snap mode's grid, as the insert menu does.
+        // Escape ends a multi-select first.
+        if !self.multi.is_empty()
+            && !app.covered
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.multi.clear();
+        }
+        if std::mem::take(&mut self.clips.empty_tap) {
+            self.multi.clear();
+        }
         let auto = grid_ticks(axis, app.song.time_sig, m, self.snap.size);
         self.clips
             .keys(ui, app, self.snap.grid(auto, app.song.time_sig));
@@ -1178,7 +1245,7 @@ impl MainScreen {
         // the whole folder or opens its menu.
         let folder = tracks[i].folder_row;
         let whole = folder.is_some();
-        if p.tap {
+        if p.tap && !self.multi_tap(app.song, channel, whole) {
             let origin = ui.data(|d| d.get_temp::<Pos2>(origin_id));
             let tapped = origin.or(response.interact_pointer_pos());
             let triangle = mini_mixer::folder_cell(header, m).1;
@@ -1241,7 +1308,18 @@ impl MainScreen {
                     let joins = (!whole).then(|| dropped_folder(app.song, order, channel));
                     let moved = joins.filter(|&f| f != app.song.folder_of(channel));
                     actions.folder_drop = moved.map(|f| (channel, f));
-                    if *order != primaries() || moved.is_some() {
+                    // A channel selected with others brings them along (0.0.25), folders as they are.
+                    let selected: Vec<usize> = (self.multi.iter())
+                        .filter_map(|id| app.song.channels.iter().position(|c| c.id == *id))
+                        .collect();
+                    if !whole && selected.len() > 1 && selected.contains(&channel) {
+                        actions.folder_drop = None;
+                        let old = shown_blocks(tracks, false);
+                        let gathered = crate::ui::multi_select::gather(order, &selected, channel, &old);
+                        if gathered != primaries() {
+                            actions.reorder = Some(whole_order(app.song, &gathered));
+                        }
+                    } else if *order != primaries() || moved.is_some() {
                         actions.reorder = Some(whole_order(app.song, order));
                     }
                 }
@@ -1267,6 +1345,19 @@ impl MainScreen {
                 self.track_menu = Some((channel, lane, at));
             }
         }
+    }
+
+    /// A header tap while channels are selected together: it adds or takes out its channel (not the master's, not a
+    /// folder row's). Whether it did.
+    fn multi_tap(&mut self, song: &Song, channel: usize, folder: bool) -> bool {
+        if self.multi.is_empty() || folder || channel == 0 {
+            return false;
+        }
+        let Some(id) = song.channels.get(channel).map(|c| c.id) else {
+            return false;
+        };
+        crate::ui::multi_select::toggle(&mut self.multi, id);
+        true
     }
 
     /// Where each track row shows: its index in `tracks` and its top in full rows from the first row's, in drawing
@@ -2031,6 +2122,15 @@ impl MainScreen {
             let col = items.iter().map(|i| i.col + 1).max().unwrap_or(0);
             items.extend(folder_items(song, channel, col));
         }
+        // 0.0.25: `Select` starts a multi-select with the channel, or adds it (`Deselect` takes it out).
+        if let Some(ch) = song.channels.get(channel).filter(|_| channel != 0 && !items.is_empty()) {
+            let row = items.iter().filter(|i| i.col == 0).count();
+            let label = match self.multi.contains(&ch.id) {
+                true => "Deselect",
+                false => "Select",
+            };
+            items.push(popup::PopupItem::new(TrackOp::Select, 0, row, label));
+        }
         let result = popup::show(ctx, Id::new("track_menu"), at, screen, &items, cx);
         if result.close || items.is_empty() {
             self.track_menu = None;
@@ -2043,6 +2143,12 @@ impl MainScreen {
             }
             TrackOp::MoveToFolderMenu => {
                 self.move_menu = Some((channel, at));
+                None
+            }
+            TrackOp::Select => {
+                if let Some(ch) = song.channels.get(channel) {
+                    crate::ui::multi_select::toggle(&mut self.multi, ch.id);
+                }
                 None
             }
             op => Some((channel, lane, op)),

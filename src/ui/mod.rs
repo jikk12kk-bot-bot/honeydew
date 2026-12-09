@@ -10,6 +10,8 @@ pub mod buttons;
 pub mod clips;
 pub mod drum_grid;
 pub mod drums;
+// Channels or pads selected together (0.0.25).
+pub mod multi_select;
 pub mod graph_lane;
 pub mod keyboard;
 pub mod layout;

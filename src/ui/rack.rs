@@ -1371,6 +1371,8 @@ impl SettingChange {
 pub struct RackActions {
     /// A card's `Float`: its module (instance id) opens in a floating window (0.0.25).
     pub float: Option<i32>,
+    /// The multi-select's `Top` (true) or `Bottom` (false): the Modules browser's pick goes to every selected rack.
+    pub multi_add: Option<bool>,
     /// Param edits of this pass, in order.
     pub params: Vec<ParamChange>,
     /// MIDI CC moves of this pass (channel params 7 + n, instance 0): a SoundFont Player's SFZ controls. The song keeps
@@ -1548,6 +1550,9 @@ pub struct RackPanel {
     redetect: Vec<i32>,
     /// The pointer is over an overlay: the wheel is not the rack's. The host sets it each frame.
     pub covered: bool,
+    /// How many channels or pads are selected together (0.0.25, [`crate::ui::multi_select`]): with any, the `Add
+    /// Module` row is `Top` and `Bottom`, adding to them all. The host sets it each frame.
+    pub multi: usize,
     /// This frame's module meters, the output snapshot's, or `None` without a running stream: each card posts its
     /// module's meter and analysis for the panel's draws ([`panels::post_feed`]). The host sets it each frame.
     pub meters: Option<Vec<ModuleMeter>>,
@@ -1765,6 +1770,7 @@ impl RackPanel {
                 soundfonts: std::mem::take(&mut self.soundfonts),
                 targets: std::mem::take(&mut self.targets),
                 covered: self.covered,
+                multi: self.multi,
                 multitrack: self.multitrack,
                 input_peaks: self.input_peaks,
                 middle_c_is_c4: self.middle_c_is_c4,
@@ -1926,12 +1932,26 @@ impl RackPanel {
             self.input(ui, cx, &row, channel, &mut actions);
         }
         let add = f.add_module / ppp;
-        add_row(ui, cx, add, "Add Module", ink, Some(contrast));
-        if ui
-            .interact(add, ui.id().with("add module"), Sense::click())
-            .clicked()
-        {
-            actions.open_browser = Some(InsertAt::End);
+        if self.multi > 0 {
+            // A multi-select's two halves: the pick goes on top of every selected rack's effects, or at their end.
+            let (top, bottom) = add.split_left_right_at_x(add.center().x);
+            let n = self.multi;
+            for (half, label, at_top) in [(top, format!("Top ({n})"), true), (bottom, format!("Bottom ({n})"), false)] {
+                add_row(ui, cx, half, &label, ink, Some(contrast));
+                let id = ui.id().with(("add to selected", at_top));
+                if ui.interact(half, id, Sense::click()).clicked() {
+                    actions.multi_add = Some(at_top);
+                    actions.open_browser = Some(InsertAt::End);
+                }
+            }
+        } else {
+            add_row(ui, cx, add, "Add Module", ink, Some(contrast));
+            if ui
+                .interact(add, ui.id().with("add module"), Sense::click())
+                .clicked()
+            {
+                actions.open_browser = Some(InsertAt::End);
+            }
         }
         if let Some(sends) = &f.sends {
             match self.shown_pad() {

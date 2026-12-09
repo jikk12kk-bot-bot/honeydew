@@ -433,6 +433,7 @@ fn the_row_menu_is_the_spec_table() {
             (0, 5, "Delete", false, false),
             (0, 6, "Reset MIDI Note", false, false),
             (0, 7, "Set Name", false, false),
+            (0, 8, "Select", false, false),
             (1, 0, "Fill every step", false, false),
             (1, 1, "Fill each 2 step", false, false),
             (1, 2, "Fill each 4 step", false, false),
@@ -461,7 +462,8 @@ fn reset_midi_note_needs_a_note_and_delete_a_second_row() {
             "Clone (empty)",
             "Delete",
             "Set MIDI Note",
-            "Set Name"
+            "Set Name",
+            "Select"
         ]
     );
     let disabled = |menu: &[PopupItem<RowItem>], label: &str| {

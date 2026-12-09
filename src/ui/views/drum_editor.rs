@@ -199,6 +199,9 @@ pub struct State {
     rack_pending: bool,
     /// A drum row was removed this frame: the app clears the undo history after the edit.
     pub(crate) row_removed: bool,
+    /// 0.0.25 item 13: the pads (rows) selected together, in either view ([`crate::ui::multi_select`]). A switch to
+    /// another channel ends it.
+    pub(crate) multi: Vec<usize>,
 }
 
 /// The hex pads in the keyboard slot: what they keep between frames, whatever view shows.
@@ -224,6 +227,20 @@ pub fn take_hits(state: &mut State) -> Vec<(usize, u8, Option<f32>)> {
 }
 
 impl State {
+    /// The pads selected together, as the rack's members: `channel`'s id and each pad's slot id. None for another
+    /// channel than the editor's.
+    pub(crate) fn multi_members(&self, song: &Song, channel: usize) -> Vec<crate::ui::multi_select::Member> {
+        let Some(ch) = song.channels.get(channel).filter(|_| self.channel == Some(channel)) else {
+            return Vec::new();
+        };
+        let Some(kit) = ch.drum_kit.as_ref() else {
+            return Vec::new();
+        };
+        (self.multi.iter())
+            .filter_map(|&row| kit.slots.get(row).map(|s| (ch.id, Some(s.file.id))))
+            .collect()
+    }
+
     /// Waits until the first `first` renders streaming in (in the order they started) have finished on the worker,
     /// without taking them: a test's wait for them to land, which a loaded machine only makes longer. Never for a render
     /// under this thread's held worker gate, which it would wait on forever.
@@ -315,6 +332,9 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     grid.levels.clone_from(&levels);
     step_view.levels = levels;
     step_view.follow = app.settings.continuous_scroll;
+    // Both views draw the one multi-select; the shown one hands it back.
+    state.step.multi.clone_from(&state.multi);
+    state.grid.multi.clone_from(&state.multi);
     let step = if steps {
         state.step.show(&mut ui, &app.cx, app.song, channel, kit)
     } else {
@@ -326,6 +346,32 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         app.settings.grid_size = state.grid.snap.size;
         shown
     };
+    state.multi = match steps {
+        true => std::mem::take(&mut state.step.multi),
+        false => std::mem::take(&mut state.grid.multi),
+    };
+    // The selected pads' drag: the moves that gather them where the dragged one dropped, one undo step.
+    let group = state.step.group.take().or(state.grid.group.take());
+    let step = match group {
+        Some((from, to)) => {
+            let rows = kit.slots.len();
+            let moves = crate::ui::multi_select::gather_moves(rows, &state.multi, from, to);
+            let moves: Vec<(u8, u8)> = (moves.into_iter())
+                .filter_map(|(a, b)| Some((u8::try_from(a).ok()?, u8::try_from(b).ok()?)))
+                .collect();
+            (!moves.is_empty()).then_some(StepAction::MoveGroup { moves })
+        }
+        None => step,
+    };
+    if !state.multi.is_empty() {
+        let bar = Rect::from_min_size(editor.min, vec2(editor.width(), m.u(1.5)));
+        let id = egui::Id::new(("drum multi", channel));
+        let escape = !app.covered
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if crate::ui::multi_select::pill(&ui, id, bar, state.multi.len(), &app.cx) || escape {
+            state.multi.clear();
+        }
+    }
     // A row made current in the view (a touch on the drum names) sounds nothing: the pads play the kit.
     let now = ui.input(|i| i.time);
     // The mixer as the shown view laid it out this frame: its room, and the tabs once it is fully out.
@@ -455,6 +501,43 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         Some(Nav::Open(Overlay::SamplePicker { channel, pad }))
     });
     if let Some(action) = step {
+        // 0.0.25: the multi-select's own actions.
+        match &action {
+            StepAction::Select { pad } => {
+                crate::ui::multi_select::toggle(&mut state.multi, usize::from(*pad));
+                return load;
+            }
+            StepAction::MoveGroup { moves } => {
+                for &(from, to) in moves {
+                    let one = StepAction::Move { from, to };
+                    if steps {
+                        state.step.apply(app.song, channel, &one);
+                    } else {
+                        let at = (state.step.lane, state.step.clip);
+                        state.grid.apply(app.song, channel, at, &one);
+                    }
+                    if let Some(kit) = app.song.channels[channel].drum_kit.as_mut() {
+                        edit_kit(kit, &one);
+                    }
+                    for row in &mut state.multi {
+                        if let Ok(r) = u8::try_from(*row) {
+                            *row = usize::from(step_seq::edit::moved_row(r, from, to));
+                        }
+                    }
+                }
+                app.song_edited(true);
+                return load;
+            }
+            StepAction::Move { from, to } => {
+                for row in &mut state.multi {
+                    if let Ok(r) = u8::try_from(*row) {
+                        *row = usize::from(step_seq::edit::moved_row(r, *from, *to));
+                    }
+                }
+            }
+            StepAction::Clone { .. } | StepAction::Delete { .. } => state.multi.clear(),
+            _ => {}
+        }
         // The row menu's file items and the `+` open a picker or a dialog: no edit here.
         let ch = &app.song.channels[channel];
         let open = |overlay| Some(Nav::Open(overlay));
@@ -576,7 +659,8 @@ fn switch(state: &mut State, channel: usize) {
     }
     let views = std::mem::take(&mut state.step.views);
     let fold = state.step.fold;
-    let grid = std::mem::take(&mut state.grid).kept();
+    let mut grid = std::mem::take(&mut state.grid).kept();
+    grid.multi.clear();
     *state = State {
         channel: Some(channel),
         grid,

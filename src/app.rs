@@ -2750,6 +2750,12 @@ impl HoneydewApp {
                     (regions.area, stage),
                     &mut app.settings.displayer,
                 );
+                // The channels or pads selected together (0.0.25), for the rack's `Top` / `Bottom`.
+                self.slots.rack.multi = match self.nav.view {
+                    View::DrumEditor(c) => self.slots.drum_editor.multi_members(app.song, c),
+                    View::Playlist => (self.main_screen.multi.iter()).map(|&id| (id, None)).collect(),
+                    _ => Vec::new(),
+                };
                 // The corner buttons go over the rack and under the other overlays.
                 let hue = app.song.channels.get(input.selected).map_or(0.0, |c| c.hue);
                 let ink = crate::theme::channel_color(hue, cx.theme).to_color32();
@@ -3223,7 +3229,16 @@ impl HoneydewApp {
             self.navigate(Nav::Close);
         }
         self.back_modal = crate::ui::modal_open(ctx);
-        self.back_closes = !self.nav.overlays.is_empty() || self.back_modal;
+        let multi = !self.main_screen.multi.is_empty() || !self.slots.drum_editor.multi.is_empty();
+        self.back_closes = !self.nav.overlays.is_empty() || self.back_modal || multi;
+    }
+
+    /// Ends a multi-select of channels or pads (0.0.25); whether one was on.
+    fn leave_multi(&mut self) -> bool {
+        let on = !self.main_screen.multi.is_empty() || !self.slots.drum_editor.multi.is_empty();
+        self.main_screen.multi.clear();
+        self.slots.drum_editor.multi.clear();
+        on
     }
 
     /// Android's Back (#72): a key before Android 13, the activity's back callback since
@@ -3252,7 +3267,7 @@ impl HoneydewApp {
                 modifiers: egui::Modifiers::NONE,
             };
             ctx.input_mut(|i| i.events.extend([escape(true), escape(false)]));
-        } else if back && cfg!(any(target_os = "android", test)) {
+        } else if back && !self.leave_multi() && cfg!(any(target_os = "android", test)) {
             self.navigate(exit_question());
         }
     }

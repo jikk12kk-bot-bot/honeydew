@@ -50,6 +50,13 @@ pub struct State {
     pub(crate) pad: Option<(usize, u32)>,
     /// A card's `Float` (0.0.25): its channel's id and its instance id, for the floating windows to open.
     pub(crate) float: Option<(i32, i32)>,
+    /// The channels or pads selected together (0.0.25): the app sets it each frame from the playlist or the drum
+    /// editor ([`crate::ui::multi_select`]).
+    pub(crate) multi: Vec<crate::ui::multi_select::Member>,
+    /// The rack's `Top` / `Bottom` opened the Modules browser: its pick goes to every member (true: on top).
+    pub(crate) multi_add: Option<bool>,
+    /// The Modules browser of [`Self::multi_add`] has shown: its close ends the add.
+    pub(crate) multi_seen: bool,
 }
 
 /// Where [`show_in`] draws a rack: the rack's own place, or one module alone in a floating window (0.0.25).
@@ -184,6 +191,7 @@ pub fn show(
         rect: app.regions.rack,
         // A fixed id scope per channel: the rack's widget ids do not depend on what the frame drew before it, and the
         // temp data egui keys by them (drags, menu positions) is not shared with another channel's same instance id.
+        // (`show_in` scopes the whole rack by the tuple itself.)
         id: egui::Id::new(("rack", channel)),
         solo: None,
         m: None,
@@ -214,8 +222,17 @@ pub fn show_in(
         ui.ctx().stop_dragging();
     }
     let rect = place.rect;
-    let mut ui = ui.new_child(UiBuilder::new().id(place.id).max_rect(rect));
+    // `UiBuilder::id` hashes what it gets: the rack's own scope is the tuple, as its ids always were.
+    let builder = match place.solo {
+        Some(_) => UiBuilder::new().id(place.id),
+        None => UiBuilder::new().id(("rack", channel)),
+    };
+    let mut ui = ui.new_child(builder.max_rect(rect));
     state.panel.covered = app.covered;
+    state.panel.multi = match place.solo {
+        Some(_) => 0,
+        None => state.multi.len(),
+    };
     state.panel.middle_c_is_c4 = app.middle_c_is_c4;
     let tab_place = app.settings.rack_tab_place;
     state.panel.tab_y = crate::ui::main_screen::rack_tab_pill(&app.regions, tab_place, app.cx.m)
@@ -293,6 +310,9 @@ pub fn show_in(
     }
     if let Some(id) = actions.float {
         state.float = Some((channel_id, id));
+    }
+    if let Some(top) = actions.multi_add {
+        state.multi_add = Some(top);
     }
     if let Some((id, by)) = actions.step_preset {
         state.step = Some((channel_id, id, by));

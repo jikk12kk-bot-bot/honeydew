@@ -286,6 +286,14 @@ pub enum StepAction {
         from: u8,
         to: u8,
     },
+    /// 0.0.25: the selected pads moved together, as these [`Self::Move`]s in order; the host makes them one undo step.
+    MoveGroup {
+        moves: Vec<(u8, u8)>,
+    },
+    /// 0.0.25: the row menu's `Select` / `Deselect`: the pad into or out of the multi-select (the host's).
+    Select {
+        pad: u8,
+    },
     /// Kit only: `Set Name`'s custom pad name for the pad, "" to remove it.
     Rename {
         pad: u8,
@@ -432,6 +440,10 @@ pub struct StepSeqView {
     pub clip: Option<u32>,
     /// The selected row (pad).
     pub selected: usize,
+    /// 0.0.25: the pads (rows) selected together; the drum editor keeps them across its two views.
+    pub(crate) multi: Vec<usize>,
+    /// The selected pads' drag this frame (from, to), for the drum editor to move them all.
+    pub(crate) group: Option<(usize, usize)>,
     /// Room (points) between the row headers and the steps for the drum mixer's pages, which the host draws there (a
     /// strip is the header cell, then the page layer): c·12 U, set by [`Self::show`] from [`Self::fold`] every frame.
     pub mixer_w: f32,
@@ -762,12 +774,28 @@ pub(crate) fn row_headers(
     pads: &dyn DrumPads,
     levels: &[[f32; 2]],
     ink: egui::Color32,
-    (current, press, fold): (&mut usize, &mut bool, &mut Fold),
+    (current, press, fold, multi): (&mut usize, &mut bool, &mut Fold, &mut Vec<usize>),
 ) -> RowHeaders {
     let (colors, m) = (&cx.theme.colors, cx.m);
     let module_fill = colors.module_fill.to_color32();
     let mut out = RowHeaders::default();
     let hold_id = id.with("row hold");
+    // 0.0.25 item 13: the multi-select keeps to the pads; a two-finger tap on the headers selects their range.
+    multi.retain(|&r| r < pads.count());
+    let two_id = id.with("two-finger tap");
+    let mut two: gesture::TwoFingerTap = ui.data(|d| d.get_temp(two_id)).unwrap_or_default();
+    let (events, now) = ui.input(|i| (i.events.clone(), i.time));
+    if let Some((a, b)) = two.feed(&events, now, m.u(gesture::CALM_U)) {
+        let row_at = |p: Pos2| l.visible_rows().find(|&r| l.header(r).contains(p));
+        if let (Some(p), Some(q)) = (row_at(a), row_at(b)) {
+            let range: Vec<usize> = (p.min(q)..=p.max(q)).filter(|&r| r < pads.count()).collect();
+            if !range.is_empty() {
+                *multi = range;
+            }
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(two_id, two));
+    let outline = egui::Stroke::new(m.u(0.12).max(2.0 / l.ppp), colors.accent.to_color32());
     for row in l.visible_rows() {
         let header = l.header(row);
         let selected = row == *current;
@@ -793,6 +821,9 @@ pub(crate) fn row_headers(
             (format!("Pad {}", row + 1).into(), "")
         };
         let color = if selected { module_fill } else { ink };
+        if multi.contains(&row) {
+            painter.rect_stroke(header, 0.0, outline, egui::StrokeKind::Inside);
+        }
         // The drum mixer strip's header lines, kept to the header.
         let clip = painter.with_clip_rect(header);
         header_names(&clip, m, header, &name, sample, color);
@@ -810,8 +841,15 @@ pub(crate) fn row_headers(
                 painter.rect_filled(bar, ends, if full { ink } else { color });
             }
         }
-        // A tap on the current row's header folds the drum mixer in or out; on another's, makes it current.
-        if response.clicked() {
+        // A tap on the current row's header folds the drum mixer in or out; on another's, makes it current. While pads
+        // are selected together a tap adds or takes out its pad, and one past the pads ends that.
+        if response.clicked() && !multi.is_empty() {
+            if row < pads.count() {
+                crate::ui::multi_select::toggle(multi, row);
+            } else {
+                multi.clear();
+            }
+        } else if response.clicked() {
             if selected {
                 fold.open = !fold.open;
                 ui.ctx().request_repaint();
@@ -845,7 +883,10 @@ pub(crate) fn row_headers(
                 let to = (row as isize + rows).clamp(0, pads as isize - 1) as usize;
                 hold.to = Some(to);
                 ui.ctx().request_repaint();
-                if p.long_released {
+                if p.long_released && multi.len() > 1 && multi.contains(&row) {
+                    // A selected pad brings the others along.
+                    out.group = (to != row).then_some((row, to));
+                } else if p.long_released {
                     out.moved = (to != row).then_some((row, to));
                 } else if to != row {
                     // Where it drops: a line over the header and the strip, at the row's far edge.
@@ -885,6 +926,9 @@ pub(crate) struct RowHeaders {
     pub menu: Option<(usize, Pos2)>,
     /// A pad's header held and dragged: from its row to the row it dropped on.
     pub moved: Option<(usize, usize)>,
+    /// As [`Self::moved`], the pad one of several selected together: they all go with it
+    /// ([`crate::ui::multi_select::gather_moves`]).
+    pub group: Option<(usize, usize)>,
     /// A header is held after its long press: the touch is the header's, not the rows' scroll.
     pub held: bool,
 }
@@ -1216,7 +1260,7 @@ impl StepSeqView {
             crate::app::live::steps(ui, cx, song, (&l, sig), key, selection, self.covered);
         }
         // Row headers: pad name over sample name, and the long press's row menu.
-        let heads = (&mut self.selected, &mut self.press, &mut self.fold);
+        let heads = (&mut self.selected, &mut self.press, &mut self.fold, &mut self.multi);
         let headers = row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads);
         if let Some((row, at)) = headers.menu {
             self.overlay = Some(Overlay::Menu { row, at });
@@ -1224,6 +1268,9 @@ impl StepSeqView {
         // A held header has the touch: the rows do not scroll under its drag.
         if headers.held {
             self.scroller.yield_touch();
+        }
+        if let Some((from, to)) = headers.group {
+            self.group = Some((from, to));
         }
         let moved = headers.moved.and_then(|(from, to)| {
             Some(StepAction::Move {
@@ -1360,7 +1407,7 @@ impl StepSeqView {
             rows,
             pads,
             ink,
-            true,
+            (true, &self.multi),
         )
         .or(graph)
         .or(action);
@@ -2039,7 +2086,8 @@ impl StepSeqView {
 }
 
 /// Shows the open `overlay` over the view `rect` and returns what it produced. `rotate`: the row menu lists `Rotate
-/// right` / `Rotate left` (step-sequencer mode only; the free note-grid hides them).
+/// right` / `Rotate left` (step-sequencer mode only; the free note-grid hides them). `selected`: the pads selected
+/// together, whose `Select` reads `Deselect`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn overlays(
     overlay: &mut Option<Overlay>,
@@ -2049,12 +2097,18 @@ pub(crate) fn overlays(
     rows: usize,
     pads: &dyn DrumPads,
     ink: egui::Color32,
-    rotate: bool,
+    (rotate, selected): (bool, &[usize]),
 ) -> Option<StepAction> {
     let midi = |row: usize| (row < pads.count()).then(|| pads.midi_note(row)).flatten();
     match overlay.take()? {
         Overlay::Menu { row, at } => {
             let mut items = row_menu(rows, midi(row));
+            items.retain(|i| row < pads.count() || i.id != Some(RowItem::Select));
+            if selected.contains(&row) {
+                for i in items.iter_mut().filter(|i| i.id == Some(RowItem::Select)) {
+                    i.label = "Deselect".into();
+                }
+            }
             if !rotate {
                 items.retain(|i| !matches!(i.id, Some(RowItem::RotateRight | RowItem::RotateLeft)));
             }
@@ -2156,6 +2210,7 @@ fn pick(
         RowItem::Clear => return Some(StepAction::Clear { pad }),
         RowItem::RotateRight => return Some(StepAction::Rotate { pad, right: true }),
         RowItem::RotateLeft => return Some(StepAction::Rotate { pad, right: false }),
+        RowItem::Select => return Some(StepAction::Select { pad }),
         RowItem::Delete => Overlay::ConfirmDelete(row),
         RowItem::SetMidiNote => Overlay::LearnMidi(row),
         RowItem::SetName => Overlay::Rename {
@@ -2193,6 +2248,8 @@ enum RowItem {
     Clear,
     RotateRight,
     RotateLeft,
+    /// `Select` (0.0.25): the pad into the multi-select, or out (`Deselect`).
+    Select,
 }
 
 /// The row menu: column 0 the sample and kit items, column 1 the pattern items. `Load Sample`,
@@ -2224,6 +2281,7 @@ fn row_menu(rows: usize, midi_note: Option<u8>) -> Vec<PopupItem<RowItem>> {
             None => item(SetMidiNote, "Set MIDI Note"),
         },
         item(SetName, "Set Name"),
+        item(Select, "Select"),
     ]);
     let keep = |id, label| PopupItem {
         keep_open: true,

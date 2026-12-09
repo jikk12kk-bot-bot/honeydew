@@ -42,6 +42,8 @@ pub enum TrackOp {
     MoveToFolder(usize),
     /// `Remove from Folder`: the channel out of its folder.
     LeaveFolder,
+    /// `Select` / `Deselect` (0.0.25): the channel into or out of the multi-select; the playlist takes it.
+    Select,
 }
 
 /// Rows of folders in each column of the folder list, under its header row.

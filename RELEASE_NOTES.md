@@ -1,4 +1,4 @@
-# Honeydew 0.0.25: the Humanizer, Lemon Studio update, Note Echo to 64, editing and drum fixes
+# Honeydew 0.0.25: the Humanizer, multi-select, floating modules, Lemon Studio update and editing fixes
 
 ## Lemon Studio plugins
 - **The built-in Lemon Studio plugins are updated** to Lemon Studio's latest version: Citrus can analyze and export a single-cycle waveform, the Parametric EQ shows its phase, Tesla plays from where you click, the Drum Sampler plays each pad's own sample in a reopened kit, and the Sampler's pitch range, loop and reverse are fixed.
@@ -27,10 +27,14 @@
 - **A drag anywhere inside the selection moves it**, even after a move, in the piano roll and the drum grid.
 - **Dragging near the edge scrolls**: moving notes or drum hits, drawing a selection box, and dragging playlist clips.
 - **Reordering tracks feels smoother**: the dragged track follows your finger, the others slide aside, and the list scrolls when you drag near its top or bottom.
+- **Select several tracks or drum pads at once**: long-press a track header or pad name, let go and tap **Select**, or tap the headers with two fingers to select everything between them. Then tap headers to add or remove them, and drag any selected one to move them all together (pads keep their hits). With a selection, the rack's **Top** and **Bottom** buttons add the effect you pick to every selected track or pad, without touching sends. Tap empty space, press Back or tap ✕ to finish.
 - **The selection box stays as you drew it** (snapped to the grid), and **Duplicate places the copy right after the box**, in the piano roll and the drum grid.
 
 ## Pickers
 - **HONEYDEW and ORIGINAL CONTENT have their own sections** in every picker that lists both, and folders of the same name now show in each.
+
+## Rack
+- **Float a module in its own window**: **Float** in a module card's menu opens it in a window you can move by its title bar and scale with the grip at its bottom, over any view. Open as many as you like; ✕ closes one.
 
 ## Modulator
 - **A Modulator can drive several controls at once**, all at its one Amount: **Modulate recent control** adds a target, and each target has its own **Clear** in the card menu. The card header names them all.

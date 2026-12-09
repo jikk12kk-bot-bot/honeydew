@@ -324,7 +324,7 @@ impl HoneydewApp {
             // Disabled in the menu (see `TrackOp`).
             TrackOp::SyncAllSamples => {}
             // The screen opens the folder list.
-            TrackOp::MoveToFolderMenu => {}
+            TrackOp::MoveToFolderMenu | TrackOp::Select => {}
             TrackOp::NewFolder => {
                 let ids = channel_ids(&self.song);
                 if self.song.new_folder(Some(channel)).is_some() {
