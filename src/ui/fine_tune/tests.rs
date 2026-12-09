@@ -18,7 +18,7 @@ fn mspec(type_id: u16, i: usize) -> &'static ParamSpec {
 
 const DISTORTION: u16 = 6;
 const MINISYNTH_TRANSPOSE: usize = 2;
-const RANDOMIZER: u16 = 49;
+const HUMANIZER: u16 = 49;
 
 // ---- availability ----
 
@@ -49,11 +49,11 @@ fn only_continuous_module_params_without_steps_are_supported() {
     assert!(on(mspec(DISTORTION, 1)));
     assert!(!on(mspec(DISTORTION, 0)));
     assert!(!on(mspec(DISTORTION, 5)));
-    // A continuous param with a discrete step count: MiniSynth Transpose (25 semitone steps), Randomizer Pitch.
+    // A continuous param with a discrete step count: MiniSynth Transpose (25 semitone steps), Humanizer Pitch.
     let minisynth = SynthKind::MiniSynth.type_id();
     assert!(!on(mspec(minisynth, MINISYNTH_TRANSPOSE)));
-    assert!(!on(mspec(RANDOMIZER, 1)));
-    assert!(on(mspec(RANDOMIZER, 2)));
+    assert!(!on(mspec(HUMANIZER, 1)));
+    assert!(on(mspec(HUMANIZER, 2)));
     // The common params are continuous.
     assert!(COMMON_PARAMS.iter().all(on));
     // A module param the registry lacks.
@@ -62,12 +62,12 @@ fn only_continuous_module_params_without_steps_are_supported() {
 
 // ---- what the dialog shows ----
 
-/// Master (0), a MiniSynth (1), an effect track (2) with a Distortion and a Randomizer, Drums (3).
+/// Master (0), a MiniSynth (1), an effect track (2) with a Distortion and a Humanizer, Drums (3).
 fn song() -> Song {
     songs().0
 }
 
-/// [`song`], and the instance ids of its Distortion and Randomizer.
+/// [`song`], and the instance ids of its Distortion and Humanizer.
 fn songs() -> (Song, (i32, i32)) {
     let mut song = Song::default();
     song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
@@ -76,7 +76,7 @@ fn songs() -> (Song, (i32, i32)) {
     let rack = &mut song.channels[2].rack;
     let ids = (
         add_module(rack, DISTORTION, InsertAt::End),
-        add_module(rack, RANDOMIZER, InsertAt::End),
+        add_module(rack, HUMANIZER, InsertAt::End),
     );
     (song, ids)
 }
@@ -136,7 +136,7 @@ fn a_drum_pad_params_scope_is_the_pad_and_its_resets_are_the_spec_list() {
 
 #[test]
 fn a_module_params_scope_is_the_module_and_its_reset_the_module_default() {
-    let (song, (distortion, randomizer)) = songs();
+    let (song, (distortion, humanizer)) = songs();
     let name = &song.channels[2].name;
     let drive = param(&song, 2, target(distortion, 1)).unwrap();
     assert_eq!(drive.title, format!("{name} | Distortion | Drive"));
@@ -148,11 +148,11 @@ fn a_module_params_scope_is_the_module_and_its_reset_the_module_default() {
     assert_eq!(mix.title, format!("{name} | Distortion | Mix"));
     assert_eq!(mix.reset, 1.0);
     // A note effect's continuous param.
-    let velocity = param(&song, 2, target(randomizer, 2)).unwrap();
-    assert_eq!(velocity.title, format!("{name} | Randomizer | Velocity"));
+    let velocity = param(&song, 2, target(humanizer, 2)).unwrap();
+    assert_eq!(velocity.title, format!("{name} | Humanizer | Velocity"));
     assert!(velocity.note_effect);
     // Stepped, two-state, gone.
-    assert_eq!(param(&song, 2, target(randomizer, 1)), None);
+    assert_eq!(param(&song, 2, target(humanizer, 1)), None);
     assert_eq!(param(&song, 2, target(distortion, 0)), None);
     assert_eq!(param(&song, 2, target(99, 1)), None);
     assert_eq!(param(&song, 7, target(0, 0)), None);

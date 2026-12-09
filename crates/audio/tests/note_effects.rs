@@ -1,5 +1,5 @@
 use honeydew_audio::note_effects::{
-    LiveNoteChain, NoteEffectError, NoteEffectModule, NoteEffectRack,
+    LiveNoteChain, NoteEffectError, NoteEffectModule, NoteEffectRack, humanizer,
 };
 use honeydew_audio::sequencer::{InputNoteEvent, NoteKind};
 
@@ -1197,8 +1197,8 @@ fn run_until(
 }
 
 /// Live keys are routed exactly like sequenced notes: through a Transpose, a Note
-/// Echo, the Arpeggiator (Up over two octaves), a Randomizer and a Transpose, a live chain plays what the prepared
-/// chain plays for the same notes.
+/// Echo, the Arpeggiator (Up over two octaves) and a Transpose, a live chain plays what the prepared chain plays for
+/// the same notes. (A Humanizer draws a live note by its count, a sequenced one by its position: they differ.)
 #[test]
 fn the_live_chain_plays_what_the_prepared_chain_plays() {
     let mut echo = vec![0.5; 16];
@@ -1211,8 +1211,6 @@ fn the_live_chain_plays_what_the_prepared_chain_plays() {
         module(48, 2, vec![1.0, 5.0 / 8.0, 0.5]),
         module(47, 3, echo),
         module(51, 4, arp),
-        // ±2 semitones, velocity ±30 %, pan ±0.2, full gate.
-        module(49, 5, vec![1.0, 2.0 / 24.0, 0.3, 0.2, 1.0]),
         module(48, 6, vec![1.0, 0.5, 13.0 / 24.0]),
     ];
     let input = [
@@ -1428,11 +1426,11 @@ fn the_randomizer_times_a_note_early_or_late_by_its_shift() {
 fn the_randomizer_range_rounds_the_f32_product() {
     let v = 5.0f32 / 48.0;
     let widest = (0..200)
-        .flat_map(|id| {
-            pitches(&run(
-                vec![module(49, id, vec![1.0, v, 0.0, 0.0, 1.0])],
-                &note(),
-            ))
+        .flat_map(|seed| {
+            let mut params = vec![1.0, v, 0.0, 0.0, 1.0, 0.0, 0.5];
+            humanizer::complete(&mut params);
+            params[humanizer::SEED] = humanizer::seed_value(seed);
+            pitches(&run(vec![module(49, 5, params)], &note()))
         })
         .map(|p| (p - 60).abs())
         .max();
@@ -1866,4 +1864,84 @@ fn the_randomizer_ends_a_note_where_the_next_on_its_key_starts() {
             }
         }
     }
+}
+
+/// A Humanizer's params: the file's seven (all draws off, full Gate), then its own at their defaults, with `set`.
+fn humanizer_params(set: &[(usize, f32)]) -> Vec<f32> {
+    let mut params = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5];
+    humanizer::complete(&mut params);
+    for &(i, v) in set {
+        params[i] = v;
+    }
+    params
+}
+
+/// The Humanizer (0.0.25) draws a note from its seed, position and key: a note draws the same whatever notes come
+/// before it, and another seed draws otherwise.
+#[test]
+fn the_humanizer_draws_a_note_by_its_seed_and_place_not_its_index() {
+    let params = |seed| humanizer_params(&[(1, 1.0), (humanizer::SEED, humanizer::seed_value(seed))]);
+    let late = [InputNoteEvent::on(4.0, 60, 100), InputNoteEvent::off(5.0, 60)];
+    let mut both = vec![InputNoteEvent::on(1.0, 64, 100), InputNoteEvent::off(2.0, 64)];
+    both.extend(late);
+    let alone = run_until(vec![module(49, 5, params(7))], &late, 8.0);
+    let after = run_until(vec![module(49, 5, params(7))], &both, 8.0);
+    assert_eq!(alone[..], after[2..]);
+    let seeds: std::collections::BTreeSet<i16> = (0..20)
+        .map(|seed| run_until(vec![module(49, 5, params(seed))], &late, 8.0)[0].pitch)
+        .collect();
+    assert!(seeds.len() > 3, "{seeds:?}");
+}
+
+/// Base Length ×4 at 1 and ×0.25 at 0; Base Timing moves the note ±0.25 beat; Base Velocity ±50 %; Base Pan to a side.
+#[test]
+fn the_humanizer_base_scales_and_moves_every_note() {
+    let input = [InputNoteEvent::on(2.0, 60, 100).with_pan(0.5), InputNoteEvent::off(3.0, 60)];
+    let out = |set: &[(usize, f32)]| run_until(vec![module(49, 5, humanizer_params(set))], &input, 8.0);
+    let long = out(&[(humanizer::BASE_LENGTH, 1.0)]);
+    assert!((long[1].beat - long[0].beat - 4.0).abs() < 1e-9, "{long:?}");
+    let short = out(&[(humanizer::BASE_LENGTH, 0.0)]);
+    assert!((short[1].beat - short[0].beat - 0.25).abs() < 1e-9, "{short:?}");
+    let early = out(&[(humanizer::BASE_TIMING, 0.0)]);
+    assert_eq!((early[0].beat, early[1].beat), (1.75, 2.75));
+    let loud = out(&[(humanizer::BASE_VELOCITY, 1.0)]);
+    assert_eq!(loud[0].velocity, 150);
+    let right = out(&[(humanizer::BASE_PAN, 1.0)]);
+    assert_eq!(right[0].pan, 1.0);
+    // All neutral: the note as it came.
+    assert_eq!(out(&[]), run_until(Vec::new(), &input, 8.0));
+}
+
+/// The Modulators: Pitch > Length at +100 % doubles a note two octaves above C5 and halves one two below; Velocity >
+/// Length at −100 % shortens a loud note.
+#[test]
+fn the_humanizer_modulators_bend_the_length() {
+    let length = |key: i16, velocity: u8, set: &[(usize, f32)]| {
+        let input = [InputNoteEvent::on(1.0, key, velocity), InputNoteEvent::off(2.0, key)];
+        let out = run_until(vec![module(49, 5, humanizer_params(set))], &input, 8.0);
+        out[1].beat - out[0].beat
+    };
+    let pitch = [(humanizer::PITCH_LENGTH, 1.0)];
+    assert!((length(84, 100, &pitch) - 2.0).abs() < 1e-9);
+    assert!((length(36, 100, &pitch) - 0.5).abs() < 1e-9);
+    assert!((length(60, 100, &pitch) - 1.0).abs() < 1e-9);
+    assert!(length(60, 255, &[(humanizer::VELOCITY_LENGTH, 0.0)]) < 0.51);
+}
+
+/// `Vary each loop`: another loop pass draws anew; off, every pass draws the same.
+#[test]
+fn the_humanizer_varies_each_loop_pass_only_when_asked() {
+    let input = [InputNoteEvent::on(1.0, 60, 100), InputNoteEvent::off(2.0, 60)];
+    let pitches_over = |vary: f32| -> std::collections::BTreeSet<i16> {
+        (0..12)
+            .map(|pass| {
+                let params = humanizer_params(&[(1, 1.0), (humanizer::VARY, vary)]);
+                let mut rack = NoteEffectRack::new(vec![module(49, 5, params)]).unwrap();
+                rack.pass = pass;
+                rack.process_events(0.0, 8.0, 120.0, &input).unwrap()[0].pitch
+            })
+            .collect()
+    };
+    assert_eq!(pitches_over(0.0).len(), 1);
+    assert!(pitches_over(1.0).len() > 3);
 }

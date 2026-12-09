@@ -287,7 +287,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             M(43),
         ],
     ),
-    (Some("NOTE EFFECT"), &[M(51), M(47), M(49), M(50), M(48)]),
+    (Some("NOTE EFFECT"), &[M(51), M(49), M(47), M(50), M(48)]),
 ];
 
 /// The Modules picker's orderings, in creation order, each with its `ModuleBrowserOrdering` id.
@@ -473,7 +473,26 @@ pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
             rack.modules.len()
         }
     });
-    rack.insert(index, type_id)
+    let id = rack.insert(index, type_id);
+    // A new Humanizer draws from a seed of its own (0.0.25).
+    if type_id == 49
+        && let Some(module) = rack.get_mut(id)
+    {
+        new_seed(&mut module.params);
+    }
+    id
+}
+
+/// A Humanizer's params with a fresh random seed (its `Seed`, param 15).
+pub fn new_seed(params: &mut [f32]) {
+    use honeydew_audio::note_effects::humanizer;
+    use std::hash::{BuildHasher, Hasher};
+    // std's per-process random keys, new for every `RandomState` (getrandom is desktop only).
+    let random = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    let seed = (random % u64::from(humanizer::MAX_SEED + 1)) as u32;
+    if let Some(param) = params.get_mut(humanizer::SEED) {
+        *param = humanizer::seed_value(seed);
+    }
 }
 
 /// Adds a module hosting plugin `uid` at `at`, where [`add_module`] would add a module, started on the channel with id

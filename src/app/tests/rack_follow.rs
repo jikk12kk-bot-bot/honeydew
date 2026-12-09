@@ -250,7 +250,7 @@ fn a_drag_on_a_deleted_channels_rack_moves_nothing_on_the_channel_in_its_place()
 
 #[test]
 fn a_keyboard_switch_mid_drag_still_rebuilds_a_note_effects_edit() {
-    // A Randomizer (a note effect) on synth 2, under its minimized MiniSynth.
+    // A Humanizer (a note effect) on synth 2, under its minimized MiniSynth.
     let mut rig = rig();
     let rack = &mut rig.app.song.channels[2].rack;
     rack.modules[0].minimized = true;

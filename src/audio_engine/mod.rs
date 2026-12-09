@@ -83,6 +83,16 @@ const PITCH_BEND: usize = 4;
 /// Channel param 7 + 64: MIDI CC #64, the sustain pedal.
 const SUSTAIN_PEDAL: usize = 71;
 
+/// How many times a playing loop has wrapped since the app started (0.0.25): a Humanizer with `Vary each loop` draws
+/// anew on each pass. It counts on through Stop, seeks and edits; the app rebuilds the engine when it moves
+/// (the app's `vary_loops`).
+static LOOP_PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// [`LOOP_PASSES`] now.
+pub(crate) fn loop_passes() -> u64 {
+    LOOP_PASSES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The strip param that channel param `index` drives: MIDI CC #7 (14) sets the Level, CC #8 (15) and CC #10 (17) the
 /// Pan. Changes are aliased where they enter (live `SetParam` and prepared automation), so the later of the Level and
 /// CC #7 wins, on seek too.
@@ -1955,6 +1965,9 @@ impl SongAudioEngine {
             true => f64::INFINITY,
             false => (self.frame - end) as f64 + self.phase,
         };
+        if !before {
+            LOOP_PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.release_held();
         for clips in self.clips.iter_mut().flatten() {
             clips.sampler.all_notes_off();

@@ -296,6 +296,10 @@ fn catalog() -> Vec<(Entry, &'static str)> {
 /// (any case; a plugin's without its ` (VST3)`).
 fn find_entry(wanted: &str) -> Option<Entry> {
     let wanted = wanted.trim();
+    // The Humanizer's name before 0.0.25.
+    if wanted.eq_ignore_ascii_case("Randomizer") {
+        return Some(Entry::Module(49));
+    }
     let all = catalog();
     let by_key = all.iter().find(|(e, _)| e.key().as_deref() == Some(wanted));
     let by_id = wanted.parse::<u16>().ok().and_then(|id| {

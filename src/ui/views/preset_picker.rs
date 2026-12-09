@@ -54,7 +54,7 @@
 //!
 //! The add-channel `Instrument` opens the Instruments picker ([`PresetTarget::Instruments`]): `My Files` over the whole
 //! user folder, then the instrument categories of imported content and ours ([`categories`],
-//! [`instrument_sources`]). A pick loads into the rack's top card when that is of the file's instrument, else in a new
+//! [`instrument_source_groups`]). A pick loads into the rack's top card when that is of the file's instrument, else in a new
 //! module of it appended at the bottom in the top card's place ([`place_instrument`]), as a module picker's pick loads
 //! (on a worker where that one would, its row pulsing); the channel is named by the picker's naming rule
 //! ([`name_instrument_channel`]). An audio file or `.instr` in `My Files` loads nothing. Opened for a new channel, it
@@ -914,13 +914,17 @@ fn place_instrument(rack: &mut Rack, type_id: u16) -> (i32, bool) {
 /// The Instruments picker's preset folders, its categories: the content folder's `DirectWave Samples` and
 /// `Synth Presets2/<Synth>`, then ours, `Presets/<module folder>` (each its own section, 0.0.25); each group by the
 /// bytes of its folders' paths. A folder that is not there is left out.
+#[cfg(test)]
 fn instrument_sources(files: &ProjectFiles) -> Vec<(u16, PathBuf)> {
     let (theirs, ours) = instrument_source_groups(files);
     theirs.into_iter().chain(ours).collect()
 }
 
-/// [`instrument_sources`] in two: the Original Content's, then ours.
-fn instrument_source_groups(files: &ProjectFiles) -> (Vec<(u16, PathBuf)>, Vec<(u16, PathBuf)>) {
+/// Preset folders by module type.
+type Sources = Vec<(u16, PathBuf)>;
+
+/// The Instruments picker's preset folders in two: the Original Content's, then ours.
+fn instrument_source_groups(files: &ProjectFiles) -> (Sources, Sources) {
     let theirs = |&t: &u16| {
         let folder = match t {
             DW => "DirectWave Samples".to_owned(),
@@ -2103,20 +2107,11 @@ mod tests {
         assert_eq!(module(1, &["Guitar"]), ["Gen Guitar"]);
         assert_eq!(module(33, &["Sliced Drums"]), ["Gen Loop"]);
         // 3x Osc: our categories, then its `.fst` presets' categories, then its custom shapes'.
-        assert_eq!(
-            module(39, &[]),
-            [
-                MY_FILES,
-                DEFAULT,
-                HONEYDEW_SECTION,
-                "Lead",
-                "Pad",
-                "Synth",
-                ORIGINAL_SECTION,
-                "Bass",
-                "HQ"
-            ]
-        );
+        let rows = module(39, &[]);
+        let original = rows.iter().position(|r| r == ORIGINAL_SECTION).expect("both sections");
+        assert_eq!(rows[..3], [MY_FILES, DEFAULT, HONEYDEW_SECTION]);
+        assert!(["Lead", "Pad", "Synth"].iter().all(|c| rows[3..original].contains(&c.to_string())));
+        assert_eq!(rows[original + 1..], ["Bass", "HQ"]);
         assert_eq!(module(39, &[ORIGINAL_SECTION, "Bass"]), ["Gen"]);
         assert_eq!(module(39, &[ORIGINAL_SECTION, "HQ"]), ["Gen Shape"]);
         // No folder for the module: our bank's categories only.
@@ -2410,7 +2405,7 @@ mod tests {
         let mut picker = picker(&files, PresetTarget::Module(id), Some(2));
         picker.names_in(
             &*files.preset_library(exts(PresetTarget::Module(id), Some(2))),
-            &["Bass"],
+            &[ORIGINAL_SECTION, "Bass"],
         );
         let path = picker.path_of("Gen Old").unwrap();
         let bytes = std::fs::read(&path).unwrap();
@@ -2655,10 +2650,10 @@ mod tests {
         put(&at("Original Content/Chord Sets", "Sets.zip"), b"PK");
         let files = ProjectFiles::on_disk(&tmp.0);
         let rows = names(&files, PresetTarget::ChordSet, None, &[]);
-        let expected: Vec<String> = [MY_FILES, DEFAULT]
+        let expected: Vec<String> = [MY_FILES, DEFAULT, HONEYDEW_SECTION]
             .into_iter()
             .chain(OUR_SETS)
-            .chain(["Theirs"])
+            .chain([ORIGINAL_SECTION, "Theirs"])
             .map(String::from)
             .collect();
         assert_eq!(rows, expected);

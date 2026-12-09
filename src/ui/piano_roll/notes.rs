@@ -448,14 +448,9 @@ fn span(orig: &[Event], which: &[bool]) -> Option<(f64, f64)> {
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
 
-/// The selection's end capsule dragged to tick `finger`: the box's end goes to [`box_end`], and every flagged note's
-/// length changes by as much as the box's width. Only the box has a minimum; a note is only kept at least a tick long.
-/// Not re-sorted.
-pub fn stretch_to(orig: &[Event], which: &[bool], finger: f64, grid: Option<f64>) -> Vec<Event> {
-    stretch_box(orig, which, None, finger, grid)
-}
-
-/// [`stretch_to`] for the box `frame` (start, end) in ticks: a drawn box ([`DrawnSpan`]), or the notes' own.
+/// The selection's end capsule dragged to tick `finger`, for the box `frame` (start, end) in ticks: a drawn box
+/// ([`DrawnSpan`]), or the notes' own. The box's end goes to [`box_end`], and every flagged note's length changes by as
+/// much as the box's width. Only the box has a minimum; a note is only kept at least a tick long. Not re-sorted.
 pub fn stretch_box(
     orig: &[Event],
     which: &[bool],
@@ -469,14 +464,10 @@ pub fn stretch_box(
     stretch_notes(orig, which, box_end(finger, start, grid) - end, 1.0)
 }
 
-/// The selection's ↔ bar dragged to tick `finger`: the box's end goes to [`box_end`] and the flagged notes scale in
-/// time about the box's start A by k = new width / width (1 for no width): start' = A + (start − A)·k (on whole
-/// ticks), length' = length·k. Not re-sorted.
-pub fn scale_notes(orig: &[Event], which: &[bool], finger: f64, grid: Option<f64>) -> Vec<Event> {
-    scale_box(orig, which, None, finger, grid)
-}
-
-/// [`scale_notes`] for the box `frame` (start, end) in ticks: a drawn box ([`DrawnSpan`]), or the notes' own.
+/// The selection's ↔ bar dragged to tick `finger`, for the box `frame` (start, end) in ticks: a drawn box
+/// ([`DrawnSpan`]), or the notes' own. The box's end goes to [`box_end`] and the flagged notes scale in time about the
+/// box's start A by k = new width / width (1 for no width): start' = A + (start − A)·k (on whole ticks),
+/// length' = length·k. Not re-sorted.
 pub fn scale_box(
     orig: &[Event],
     which: &[bool],

@@ -53,7 +53,7 @@ const OVERVIEW: [(u16, &str, &str, usize, bool, Role); 39] = [
     (46, "Tremolo", "Tremolo", 12, false, Role::Effect),
     (47, "Note Echo", "Note Echo", 16, false, Role::NoteEffect),
     (48, "Transpose", "Transpose", 3, false, Role::NoteEffect),
-    (49, "Randomizer", "Randomizer", 7, false, Role::NoteEffect),
+    (49, "Humanizer", "Randomizer", 18, false, Role::NoteEffect),
     (50, "Scale", "Scale", 16, false, Role::NoteEffect),
     (
         51,
@@ -164,6 +164,7 @@ fn tab_strips_follow_the_pages_column() {
         (41, &["SHAPE", "AMP", "EQ", "LFO"]),
         (45, &["TUNING", "EXPRESSION", "OPTIONS"]),
         (47, &["TIME", "PITCH", "VELOCITY", "PAN"]),
+        (49, &["RANDOM", "MODULATORS", "BASE", "SEED"]),
         (51, &["GLOBAL", "ARP 1", "ARP 2"]),
     ];
     for (id, ..) in OVERVIEW {

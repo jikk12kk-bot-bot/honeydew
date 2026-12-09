@@ -32,9 +32,9 @@
 //!   too. Its handles ([`clips::editor_handles`]), drawn while the selection shows and no touch holds its notes, grow
 //!   while held and wobble at their release:
 //!   - the end capsule, 0.15 U right of the box, vertically centred on it: every selected note's length changes by as
-//!     much as the box's width ([`stretch_to`]);
+//!     much as the box's width ([`stretch_box`]);
 //!   - with ≥ 2 notes, the ↔ bar under the box's bottom-right: the notes scale in time about the box's start A,
-//!     start' = A + (start − A)·k, length' = length·k, k = new width / width ([`scale_notes`]).
+//!     start' = A + (start − A)·k, length' = length·k, k = new width / width ([`scale_box`]).
 //!
 //!   A handle takes no grab offset: the box's end goes to the finger's tick, rounded to the snap grid, at least grid/8
 //!   (1/128 beat without snap) after the box's start ([`box_end`]); only the box's end snaps. Each drag is one undo

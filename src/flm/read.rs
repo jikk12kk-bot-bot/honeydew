@@ -840,6 +840,8 @@ impl Reader {
         let mut legacy_reverb = false;
         // Note Echo's Repetitions as Honeydew counts them (`HDEr`, `flm::write`), over 32.
         let mut echo_repetitions = None;
+        // The Humanizer's own params past the file's seven (`HDHu`, `flm::write`).
+        let mut humanizer_extra = None;
         for child in children.by_ref() {
             let child = child?;
             match &child.id {
@@ -947,6 +949,15 @@ impl Reader {
                         .ok()
                         .filter(|v| (0.0..=1.0).contains(v));
                 }
+                // Honeydew's own Humanizer params past FL Studio Mobile's seven (`flm::write`).
+                b"HDHu" if type_id == 49 => {
+                    let mut reader = child.reader();
+                    let values: Vec<f32> = (0..child.payload.len() / 4)
+                        .map_while(|_| reader.f32().ok())
+                        .filter(|v| (0.0..=1.0).contains(v))
+                        .collect();
+                    humanizer_extra = Some(values);
+                }
                 b"PSTA" if plugin::is_plugin(type_id) => {
                     self.charge(child.payload.len(), &child.path)?;
                     let plugin = module.file.plugin.get_or_insert_default();
@@ -960,6 +971,25 @@ impl Reader {
             && let Some(repetitions) = module.params.get_mut(1)
         {
             *repetitions = echo_repetitions.unwrap_or(*repetitions / 2.0);
+        }
+        // The Humanizer (0.0.25): its own params from the `HDHu`; a file without one (FL Studio Mobile's Randomizer,
+        // an older Honeydew's) has them at their defaults, and a seed of its instance id, so that two in one rack
+        // draw apart.
+        if type_id == 49 {
+            use honeydew_audio::note_effects::humanizer;
+            humanizer::complete(&mut module.params);
+            match humanizer_extra {
+                Some(values) => {
+                    let saved = humanizer::SAVED;
+                    for (param, value) in module.params[saved..].iter_mut().zip(values) {
+                        *param = value;
+                    }
+                }
+                None => {
+                    let seed = humanizer::seed_value(instance_id % (humanizer::MAX_SEED + 1));
+                    module.params[humanizer::SEED] = seed;
+                }
+            }
         }
         // A DW Sampler's `PATh` floats are its Attack and Release init values, applied (with the params) once
         // its program loads, which needs the file (`panels::cstm::load_dw_program`); until then they are kept.

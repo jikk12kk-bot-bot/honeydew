@@ -67,7 +67,8 @@ fn dropped_audio_files_become_clips_on_the_audio_track_or_new_channels_one_undo_
         (a.as_str(), b.as_str()),
         ("My Samples/a.wav", "My Samples/b.wav")
     );
-    assert!(*start > 0 && start % PPQ == 0, "{start}");
+    // On the grid drawn there (half beats at this zoom).
+    assert!(*start > 0 && start % (PPQ / 2) == 0, "{start}");
     assert_eq!(*next, start + 4 * PPQ);
     assert!(
         rig.app

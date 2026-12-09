@@ -3753,11 +3753,11 @@ mod tests {
     #[test]
     fn a_tap_on_the_ruler_asks_for_the_playhead_on_the_nearest_grid_line() {
         let mut rig = Rig::new(song_with_a_clip());
-        rig.frame(vec![egui::Event::PointerMoved(ruler(3.4))]);
-        rig.frame(vec![button(ruler(3.4), true)]);
-        // The beat grid at the default zoom.
+        rig.frame(vec![egui::Event::PointerMoved(ruler(3.1))]);
+        rig.frame(vec![button(ruler(3.1), true)]);
+        // The grid drawn at the default zoom.
         assert_eq!(
-            rig.frame(vec![button(ruler(3.4), false)]).playhead,
+            rig.frame(vec![button(ruler(3.1), false)]).playhead,
             Some(384)
         );
         assert_eq!(rig.song.play_loop, None);
@@ -4427,7 +4427,7 @@ mod tests {
         // egui clears the latest position on the `PointerGone` that ends a touch in its release frame; the line and the
         // box must not flash back to the transport's tick for that frame.
         let mut rig = Rig::new(song_with_a_clip());
-        let (from, to) = (pos2(GRID_X, 24.0), GRID_X + 5.3 * BEAT_PT);
+        let (from, to) = (pos2(GRID_X, 24.0), GRID_X + 5.1 * BEAT_PT);
         rig.frame(vec![egui::Event::PointerMoved(from)]);
         rig.frame(vec![button(from, true)]);
         rig.frame(vec![egui::Event::PointerMoved(pos2(to - 10.0, 30.0))]);
@@ -4465,9 +4465,9 @@ mod tests {
         let beat = |b: f32| GRID_X + b * BEAT_PT;
         // The song ends at the MiniSynth's clip end, beat 8 (tick 1024).
         let mut rig = Rig::new(song_with_a_clip());
-        // Snap on (Auto: a beat at this zoom): beat 5.3 → 5.
+        // Snap on (Auto: the grid drawn at this zoom): beat 5.1 → 5.
         assert_eq!(
-            drag(&mut rig, GRID_X, beat(5.3)),
+            drag(&mut rig, GRID_X, beat(5.1)),
             (Some(beat(5.0)), Some(beat(5.0)), Some(640))
         );
         // Snap off: unrounded, the tick under the finger.

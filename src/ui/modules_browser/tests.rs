@@ -83,8 +83,8 @@ const SPEC: &[(&str, &[&str])] = &[
         "NOTE EFFECT",
         &[
             "Arpeggiator",
+            "Humanizer",
             "Note Echo",
-            "Randomizer",
             "Scale",
             "Transpose",
         ],
@@ -242,8 +242,8 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         let notes = [
             "NOTE EFFECT",
             "Arpeggiator",
+            "Humanizer",
             "Note Echo",
-            "Randomizer",
             "Scale",
             "Transpose",
         ];
@@ -941,7 +941,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Tremolo",
             "Note Echo",
             "Transpose",
-            "Randomizer",
+            "Humanizer",
             "Scale",
             "Arpeggiator",
             // Honeydew's own: 1002 … 1010, then the built-in plugin.
@@ -1000,7 +1000,7 @@ fn a_z_lists_every_entry_by_its_name_naturally_with_no_sections() {
     );
     assert!(at("Note Echo") < at("Paste") && at("Paste") < at("Phaser"));
     assert!(at("Graphic EQ") < at("Instrument") && at("Instrument") < at("Lemon Limiter"));
-    assert!(at("Pitcher 2") < at("Rack Preset") && at("Rack Preset") < at("Randomizer"));
+    assert!(at("Pitcher 2") < at("Rack Preset") && at("Graphic EQ") < at("Humanizer"));
     // Without case: a byte compare would put `GMSynth` first.
     assert!(at("Gate") < at("GMSynth"));
     assert_eq!(az.last(), Some(&"Wow & Flutter"));

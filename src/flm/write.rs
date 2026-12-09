@@ -298,6 +298,9 @@ fn write_module(writer: &mut ChunkWriter, module: &ModuleInstance) -> Result<(),
     Ok(())
 }
 
+/// The Humanizer's params FL Studio Mobile saves in `PRMS` (its Randomizer's).
+const HUMANIZER_SAVED: usize = honeydew_audio::note_effects::humanizer::SAVED;
+
 /// The module chunks: `HEAD DESC PRST ADD1 PRMS SMPR [CSTM]`, then the unknown ones kept.
 fn write_module_body(writer: &mut ChunkWriter, module: &ModuleInstance) -> Result<(), FlmError> {
     if crate::params::module_spec(module.type_id).is_none() {
@@ -337,8 +340,14 @@ fn write_module_body(writer: &mut ChunkWriter, module: &ModuleInstance) -> Resul
     // Honeydew's own count in an `HDEr` (`flm::read`).
     let echo = module.type_id == super::read::NOTE_ECHO;
     let repetitions = module.params.get(1).copied().filter(|_| echo);
+    // The Humanizer's (0.0.25) params past FL Studio Mobile's seven go in an `HDHu` (`flm::read`).
+    let humanizer = module.type_id == 49;
+    let saved = match humanizer {
+        true => module.params.len().min(HUMANIZER_SAVED),
+        false => module.params.len(),
+    };
     writer.chunk(*b"PRMS", |writer| {
-        for (i, value) in module.params.iter().enumerate() {
+        for (i, value) in module.params[..saved].iter().enumerate() {
             match repetitions.filter(|_| i == 1) {
                 Some(v) => writer.f32((2.0 * v).min(1.0))?,
                 None => writer.f32(*value)?,
@@ -348,6 +357,14 @@ fn write_module_body(writer: &mut ChunkWriter, module: &ModuleInstance) -> Resul
     })?;
     if let Some(v) = repetitions.filter(|v| 2.0 * v > 1.0) {
         writer.chunk(*b"HDEr", |writer| writer.f32(v))?;
+    }
+    if humanizer && module.params.len() > saved {
+        writer.chunk(*b"HDHu", |writer| {
+            for value in &module.params[saved..] {
+                writer.f32(*value)?;
+            }
+            Ok(())
+        })?;
     }
     writer.chunk(*b"SMPR", |writer| {
         for value in module.common.0 {

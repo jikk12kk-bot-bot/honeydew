@@ -2123,7 +2123,7 @@ fn the_playhead_knob_takes_its_own_taps_and_the_ruler_beside_it_keeps_its_gestur
     rig.click(beat(5.2));
     assert_eq!(rig.take(), ["Seek 640"]);
     // ... and a long press starts a range.
-    rig.press(beat(5.4));
+    rig.press(beat(5.2));
     rig.next_frame_at(rig.time + 0.31);
     rig.frame(vec![]);
     rig.drag_to(beat(7.0));

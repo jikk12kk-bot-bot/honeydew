@@ -51,7 +51,7 @@ const HEADINGS: [&str; 39] = [
     r#"### 2.34 Tremolo (ID 46, effect) — UIHeight 9 U"#,
     r#"### 2.35 Note Echo (ID 47, note effect) — UIHeight 11 U"#,
     r#"### 2.36 Transpose (ID 48, note effect) — UIHeight 6 U"#,
-    r#"### 2.37 Randomizer (ID 49, note effect) — UIHeight 6 U"#,
+    r#"### 2.37 Humanizer (ID 49, note effect) — UIHeight 6 U"#,
     r#"### 2.38 Scale (ID 50, note effect) — UIHeight 6.5 U"#,
     r#"### 2.39 Arpeggiator (ID 51, note effect) — UIHeight 10 U"#,
 ];

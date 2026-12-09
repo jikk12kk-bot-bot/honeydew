@@ -245,11 +245,13 @@ pub fn moved(
 /// goes to [`box_end`] (the nearest snap unit, at least [`min_len`] after the box's start), and every hit's length
 /// changes by as much as the box's width. Only the box has a minimum; a hit is only kept at least a tick long (or as
 /// long as it was, if shorter).
+#[cfg(test)]
 pub fn resized(orig: &[Event], which: &[bool], finger: f64, snap: Option<f64>) -> Vec<Event> {
     resized_box(orig, which, None, finger, snap)
 }
 
-/// [`resized`] for the box `frame` (start, end) in ticks: a drawn box ([`DrawnSpan`]), or the hits' own.
+/// The selection's end capsule resize for the box `frame` (start, end) in ticks: a drawn box ([`DrawnSpan`]), or
+/// the hits' own.
 pub fn resized_box(
     orig: &[Event],
     which: &[bool],

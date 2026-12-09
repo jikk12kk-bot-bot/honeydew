@@ -1,4 +1,4 @@
-# Honeydew 0.0.25: Lemon Studio update, Note Echo to 64, drum and Randomizer fixes
+# Honeydew 0.0.25: the Humanizer, Lemon Studio update, Note Echo to 64, editing and drum fixes
 
 ## Lemon Studio plugins
 - **The built-in Lemon Studio plugins are updated** to Lemon Studio's latest version: Citrus can analyze and export a single-cycle waveform, the Parametric EQ shows its phase, Tesla plays from where you click, the Drum Sampler plays each pad's own sample in a reopened kit, and the Sampler's pitch range, loop and reverse are fixed.
@@ -7,9 +7,19 @@
 ## Note Echo
 - **Repetitions go up to 64.** Songs keep working in FL Studio Mobile, which plays up to 32 of them.
 
-## Drums and Randomizer
-- **A randomized note no longer cuts off the next note on the same key**: when the Randomizer moves notes so they would overlap, the earlier one now ends where the next one starts, in the piano roll and on drum pads.
-- **The first drum hit keeps its full length** with a Randomizer and Note Echo on the pad: each hit's note-off now ends that same hit.
+## Humanizer
+- **The Randomizer is now the Humanizer**, with four tabs in the same card size:
+  - **Random**: Pitch, Velocity, Pan, Gate, Time and Shift, plus a new **Length**.
+  - **Modulators**: Velocity, Pitch and Pan can lengthen or shorten each note (−100 to +100 %). Pitch is neutral at C5 and reaches its full effect two octaves away.
+  - **Base**: Velocity ±50 %, Length ×0.25 to ×4, Timing ±0.25 beat and Pan L100 to R100, applied to every note before the Modulators and the random part.
+  - **Seed**: 0 to 99999, with **New seed**. A new Humanizer gets its own random seed, and a cloned one keeps its seed. **Vary each loop** (off by default) draws new values on each loop pass.
+- A note's random values now depend on the seed and the note's own position and key, so editing other notes no longer changes them. Older songs sound a little different once.
+- Pan and Length also work on drum hits. Notes you play live are never moved earlier than your key press, and live notes only get longer.
+- Songs keep working in FL Studio Mobile, which reads the six original knobs.
+
+## Drums
+- **A randomized note no longer cuts off the next note on the same key**: when the Humanizer moves notes so they would overlap, the earlier one now ends where the next one starts, in the piano roll and on drum pads.
+- **The first drum hit keeps its full length** with a Humanizer and Note Echo on the pad: each hit's note-off now ends that same hit.
 - **Pads Honeydew names are numbered when names repeat** ("Kick", "Kick 2"). Names you type are never changed.
 
 ## Editing

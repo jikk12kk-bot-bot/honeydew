@@ -167,7 +167,7 @@ impl PresetSource {
 
 /// The factory preset folders whose names are not the module's display name: the `Effect Presets` and
 /// `Synth Presets2` folders.
-const FACTORY_FOLDERS: [(u16, &str); 7] = [
+const FACTORY_FOLDERS: [(u16, &str); 8] = [
     (4, "Multi FX"),
     (19, "TransistorBass"),
     (20, "Leveler"),
@@ -175,6 +175,8 @@ const FACTORY_FOLDERS: [(u16, &str); 7] = [
     (29, "Autoduck2"),
     (36, "MBand Comp"),
     (39, "3xOsc"),
+    // The Humanizer (0.0.25) keeps the Randomizer's folder.
+    (49, "Randomizer"),
 ];
 
 /// The folder in `My Presets` of module type `type_id`: its factory folder's name (the category is

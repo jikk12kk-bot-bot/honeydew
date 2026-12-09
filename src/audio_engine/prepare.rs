@@ -294,7 +294,7 @@ fn notes(
     Ok(())
 }
 
-/// `effects` as a rack that runs as playback's: the song's bar, the engine's sample rate and block.
+/// `effects` as a rack that runs as playback's: the song's bar, the engine's sample rate and block, the loop pass.
 pub(super) fn note_rack(
     song: &Song,
     effects: Vec<NoteEffectModule>,
@@ -304,6 +304,8 @@ pub(super) fn note_rack(
     rack.bar_beats = f64::from(song.time_sig.bar_beats());
     rack.sample_rate = f64::from(sample_rate);
     rack.block_frames = super::BLOCK_FRAMES as u64;
+    // A Humanizer with `Vary each loop` draws for the loop pass playing now (`super::loop_passes`).
+    rack.pass = super::loop_passes();
     Ok(rack)
 }
 

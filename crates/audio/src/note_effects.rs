@@ -25,6 +25,76 @@ pub struct NoteEffectRack {
     /// count from the song start); 48 kHz and 1024 frames from `new`.
     pub sample_rate: f64,
     pub block_frames: u64,
+    /// How many times a loop has wrapped so far: a Humanizer with `Vary each loop` on draws anew on each pass
+    /// ([`humanizer::VARY`]); 0 from `new`.
+    pub pass: u64,
+}
+
+/// The Humanizer (module 49, the file's `Randomizer`): its params past FL Studio Mobile's seven (0 Enable, 1 Pitch,
+/// 2 Velocity, 3 Pan, 4 Gate, 5 Time, 6 Shift), which Honeydew keeps as its own extra. A note goes through Base, then
+/// the Modulators, then the random draws.
+pub mod humanizer {
+    /// Random length: ×2^(±v), drawn after the other draws.
+    pub const LENGTH: usize = 7;
+    /// Modulators, −100 … +100 % (0.5: none): length ×2^(amount·d), d in −1 … 1 from the velocity (0.5 neutral),
+    /// the key (C5 neutral, full at ±2 octaves) and the pan (centre neutral).
+    pub const VELOCITY_LENGTH: usize = 8;
+    pub const PITCH_LENGTH: usize = 9;
+    pub const PAN_LENGTH: usize = 10;
+    /// Base: velocity ±50 %, length ×0.25 … ×4, timing ±0.25 beat and pan L100 … R100, 0.5 neutral.
+    pub const BASE_VELOCITY: usize = 11;
+    pub const BASE_LENGTH: usize = 12;
+    pub const BASE_TIMING: usize = 13;
+    pub const BASE_PAN: usize = 14;
+    /// The seed, 0 … 99999 as v·99999 rounded.
+    pub const SEED: usize = 15;
+    /// `Vary each loop`: each loop pass draws anew.
+    pub const VARY: usize = 16;
+    /// The card's `New seed` button (momentary); no sound.
+    pub const NEW_SEED: usize = 17;
+    /// Every param.
+    pub const COUNT: usize = 18;
+    /// The params FL Studio Mobile saves.
+    pub const SAVED: usize = 7;
+    /// The highest seed.
+    pub const MAX_SEED: u32 = 99_999;
+    /// Base Timing at 0 or 1, in beats.
+    pub const BASE_TIMING_BEATS: f64 = 0.25;
+
+    /// The default of param `index` past the saved ones.
+    pub fn default(index: usize) -> f32 {
+        match index {
+            VELOCITY_LENGTH..=BASE_PAN => 0.5,
+            _ => 0.0,
+        }
+    }
+
+    /// The seed param `v` stands for.
+    pub fn seed(v: f32) -> u32 {
+        (f64::from(v.clamp(0.0, 1.0)) * f64::from(MAX_SEED)).round() as u32
+    }
+
+    /// The param value of `seed` (clamped to [`MAX_SEED`]).
+    pub fn seed_value(seed: u32) -> f32 {
+        (f64::from(seed.min(MAX_SEED)) / f64::from(MAX_SEED)) as f32
+    }
+
+    /// `params` with every Humanizer param, the missing ones at their defaults.
+    pub fn complete(params: &mut Vec<f32>) {
+        while params.len() < COUNT {
+            params.push(default(params.len()));
+        }
+    }
+
+    /// Whether `params` change a note's length: Length, a Modulator or Base Length off neutral (the module on).
+    pub fn changes_length(params: &[f32]) -> bool {
+        let at = |i: usize| params.get(i).copied().unwrap_or(default(i));
+        at(0) >= 0.5
+            && (at(LENGTH) > 0.0
+                || [VELOCITY_LENGTH, PITCH_LENGTH, PAN_LENGTH, BASE_LENGTH]
+                    .iter()
+                    .any(|&i| at(i) != 0.5))
+    }
 }
 
 /// What a note effect did over a song, for its panel: it runs ahead of playback, so the engine looks its live
@@ -105,12 +175,17 @@ impl NoteEffectRack {
             if module.params.len() < count || !module.params.iter().all(valid) {
                 return Err(NoteEffectError::InvalidParameter);
             }
+            // The Humanizer's own params past the file's seven, at their defaults where missing.
+            if module.type_id == 49 {
+                humanizer::complete(&mut module.params);
+            }
         }
         Ok(Self {
             modules,
             bar_beats: 4.0,
             sample_rate: 48_000.0,
             block_frames: 1024,
+            pass: 0,
         })
     }
 
@@ -210,7 +285,8 @@ impl NoteEffectRack {
                     let stop = offs.get(offs.partition_point(|&off| off <= note.start));
                     let stop = stop.copied().unwrap_or(f64::INFINITY);
                     let from = generated.len();
-                    per_note(current, note, index, stop, &input, &clock, &mut generated);
+                    let at = (note.start.to_bits(), self.pass);
+                    per_note(current, note, index, at, stop, &input, &clock, &mut generated);
                     if module.type_id == 47 {
                         // Its echoes: what it added after the played note's start.
                         let echoes = generated[from..].iter().filter(|n| n.start > note.start);
@@ -264,13 +340,15 @@ fn end_overlaps(notes: &mut [Note]) {
 
 /// What a note effect other than the Arpeggiator makes of `note`, the `index`th in start order: the note as it is while
 /// the module is off (p0); Note Echo, against the input notes `input` on `clock`, drops its repeats from `stop` on.
+/// The Humanizer draws from its seed, `at`'s position (the note's start bits, or a live note's count) and loop pass.
 /// A note-off alone (an echo whose note-on was dropped): Transpose and Scale move its key as they move every note's;
-/// Echo and the Randomizer pass it unchanged.
+/// Echo and the Humanizer pass it unchanged.
 #[allow(clippy::too_many_arguments)]
 fn per_note(
     module: &NoteEffectModule,
     note: Note,
     index: usize,
+    at: (u64, u64),
     stop: f64,
     input: &InputKeys,
     clock: &EchoClock,
@@ -284,7 +362,7 @@ fn per_note(
         }
         47 => echo(module, note, index, stop, input, clock, output),
         48 => transpose(module, note, output),
-        49 => randomize(module, note, index, output),
+        49 => humanize(module, note, at, output),
         50 => scale(module, note, output),
         _ => unreachable!(),
     }
@@ -395,37 +473,58 @@ fn transpose(module: &NoteEffectModule, note: Note, output: &mut Vec<Note>) {
     }
 }
 
-/// Randomizer: Pitch, Velocity and Pan spread the note; Gate (p4) is the chance it plays at all (100 %: always, 0 %:
-/// never), and a note it drops goes with its note-off (issue #31: a probability, which Gate's 100 % default fits).
+/// Humanizer (the file's Randomizer). In order:
+/// - Base ([`humanizer`]): velocity ×(1 ± 0.5), pan ± a side, length ×0.25 … ×4 and timing ± 0.25 beat;
+/// - Modulators: the length ×2^(amount·d) for the velocity, key and pan after Base;
+/// - Random: Pitch, Velocity and Pan spread the note; Gate (p4) is the chance it plays at all (100 %: always, 0 %:
+///   never), and a note it drops goes with its note-off (issue #31). Time (p5) and Shift (p6, PR #87) move the note
+///   early or late: Time is how far, as a fraction of [`TIME_BEATS`], and Shift leans the draw from all early (0)
+///   through an even mix (0.5) to all late (1), drawn evenly from [−1 + max(b, 0), 1 + min(b, 0)] at b = 2·Shift − 1.
+///   Length (p7) scales the length ×2^(±v).
 ///
-/// Contributor feature (PR #87): Time (p5) and Shift (p6) move the note early or late.
-/// Time is how far, as a fraction of [`TIME_BEATS`] (a 16th note), and Shift leans the draw from all early (0) through an even mix (0.5, the default) to all late (1). The
-/// displacement u is drawn evenly from [−1 + max(b, 0), 1 + min(b, 0)] at b = 2·Shift − 1, so the whole span stays
-/// reachable at an even mix and each end settles on one side; the note keeps its length and its start never goes
-/// before 0. At Time 0 nothing is drawn and the note is untouched.
-fn randomize(module: &NoteEffectModule, note: Note, index: usize, output: &mut Vec<Note>) {
-    let mut random = Random::new(module.instance_id, index);
-    let range = (24.0 * module.params[1]).round() as i16;
+/// The draws come from the seed, the note's position and key (`at.0`), and with `Vary each loop` the loop pass
+/// (`at.1`): the same note draws the same however the notes around it change. Its start never goes before 0, and at
+/// Time 0 and Base Timing neutral it stays put.
+fn humanize(module: &NoteEffectModule, note: Note, at: (u64, u64), output: &mut Vec<Note>) {
+    use humanizer::*;
+    let p = |i: usize| f64::from(module.params.get(i).copied().unwrap_or(default(i)));
+    let pass = if p(VARY) >= 0.5 { at.1 } else { 0 };
+    let seed = seed(module.params.get(SEED).copied().unwrap_or(0.0));
+    let mut random = Random::seeded(seed, at.0, note.pitch, pass);
+    // Base.
+    let velocity = f64::from(note.velocity) * (2.0 * p(BASE_VELOCITY) - 1.0).mul_add(0.5, 1.0);
+    let pan = (f64::from(note.pan) + p(BASE_PAN) - 0.5).clamp(0.0, 1.0);
+    let base_shift = (2.0 * p(BASE_TIMING) - 1.0) * BASE_TIMING_BEATS;
+    // Modulators, on what Base made.
+    let amount = |i: usize| 2.0 * p(i) - 1.0;
+    let bent = amount(VELOCITY_LENGTH) * ((velocity / 255.0).clamp(0.0, 1.0) * 2.0 - 1.0)
+        + amount(PITCH_LENGTH) * (f64::from(note.pitch - 60) / 24.0).clamp(-1.0, 1.0)
+        + amount(PAN_LENGTH) * (2.0 * pan - 1.0);
+    let mut factor = 4f64.powf(2.0 * p(BASE_LENGTH) - 1.0) * bent.exp2();
+    // Random.
+    let range = (24.0 * p(1)).round() as i16;
     let pitch = note.pitch + random.integer(-range, range);
-    let velocity = (f64::from(note.velocity)
-        * (1.0 + random.signed() * f64::from(module.params[2])))
-    .round()
-    .clamp(1.0, 255.0) as u8;
-    let plays = random.unit() < f64::from(module.params[4]);
-    let pan = (f64::from(note.pan) + random.signed() * f64::from(module.params[3])).clamp(0.0, 1.0)
-        as f32;
-    // Early or late: drawn after the other params, and not at all at Time 0, so a Randomizer that does not use it
-    // draws the same notes as before.
-    let far = f64::from(module.params[5]) * TIME_BEATS;
-    let (start, end) = if far > 0.0 {
-        let bias = 2.0 * f64::from(module.params[6]) - 1.0;
+    let velocity = (velocity * (1.0 + random.signed() * p(2))).round().clamp(1.0, 255.0) as u8;
+    let plays = random.unit() < p(4);
+    let pan = (pan + random.signed() * p(3)).clamp(0.0, 1.0) as f32;
+    // Early or late: not drawn at Time 0.
+    let far = p(5) * TIME_BEATS;
+    let mut offset = base_shift;
+    if far > 0.0 {
+        let bias = 2.0 * p(6) - 1.0;
         let (lo, hi) = (-1.0 + bias.max(0.0), 1.0 + bias.min(0.0));
-        // A note that would start before the song stays where it is, both ends: it keeps its length.
-        let offset = (far * (lo + random.unit() * (hi - lo))).max(-note.start);
-        let start = note.start + offset;
-        (start, (note.end + offset).max(start))
+        offset += far * (lo + random.unit() * (hi - lo));
+    }
+    if p(LENGTH) > 0.0 {
+        factor *= (random.signed() * p(LENGTH)).exp2();
+    }
+    // A note that would start before the song starts at 0.
+    let offset = offset.max(-note.start);
+    let start = note.start + offset;
+    let end = if factor == 1.0 {
+        (note.end + offset).max(start)
     } else {
-        (note.start, note.end)
+        start + (note.end - note.start) * factor
     };
     if plays {
         output.push(Note {
@@ -439,7 +538,7 @@ fn randomize(module: &NoteEffectModule, note: Note, index: usize, output: &mut V
     }
 }
 
-/// The Randomizer's Time at 1, in beats: a 16th note (32 of the song's 128 ticks a beat).
+/// The Humanizer's Time at 1, in beats: a 16th note (32 of the song's 128 ticks a beat).
 const TIME_BEATS: f64 = 0.25;
 
 /// `Delay (sync)`'s items in beats.
@@ -1361,11 +1460,19 @@ impl LiveNoteChain {
                 &stage.module,
                 unit,
                 random,
+                ((random as u64) | (1 << 63), 0),
                 f64::INFINITY,
                 &keys,
                 &self.clock,
                 &mut self.scratch,
             );
+            // A live Humanizer note never starts before its key and only lengthens: its length is known at release.
+            if stage.module.type_id == 49 {
+                for made in &mut self.scratch {
+                    made.start = made.start.max(0.0);
+                    made.end = made.end.max(made.start + 1.0);
+                }
+            }
         }
         if echoes {
             // The first repeat as if the key were held there.
@@ -1634,6 +1741,18 @@ fn menu(value: f32, count: usize) -> usize {
 struct Random(u64);
 
 impl Random {
+    /// The Humanizer's draws for one note: from its seed, position (start bits or a live count), key and loop pass.
+    fn seeded(seed: u32, position: u64, key: i16, pass: u64) -> Self {
+        let mut x = u64::from(seed) ^ 0x94d0_49bb_1331_11eb;
+        for part in [position, key as u64, pass] {
+            x = (x ^ part).wrapping_add(0x9e37_79b9_7f4a_7c15);
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            x ^= x >> 31;
+        }
+        Self(x.max(1))
+    }
+
     fn new(instance_id: i32, index: usize) -> Self {
         Self(
             (instance_id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)

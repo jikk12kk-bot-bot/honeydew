@@ -1116,9 +1116,9 @@ fn a_drum_pad_strips_dialog_names_the_pad_and_resets_to_the_spec_value() {
     assert_eq!(rig.take(), [format!("SetParam {drums} {id} 0 0.853")]);
 }
 
-/// [`effects_rig`] plus a Randomizer, a note effect, with the fine tune dialog open on its Velocity (p2, continuous)
+/// [`effects_rig`] plus a Humanizer, a note effect, with the fine tune dialog open on its Velocity (p2, continuous)
 /// and an empty log. Returns the target.
-fn randomizer_rig() -> (Rig, AutomationTarget) {
+fn humanizer_rig() -> (Rig, AutomationTarget) {
     let mut rig = effects_rig();
     let rack = &mut rig.app.song.channels[2].rack;
     let instance_id = crate::ui::modules_browser::add_module(rack, 49, InsertAt::End);
@@ -1135,7 +1135,7 @@ fn randomizer_rig() -> (Rig, AutomationTarget) {
 
 #[test]
 fn a_note_effects_param_rebuilds_the_engine_once_the_drag_ends() {
-    let (mut rig, velocity) = randomizer_rig();
+    let (mut rig, velocity) = humanizer_rig();
     let undos = rig.undos();
     let start = pos2(tune_x(0.0), TUNE_Y);
     rig.press(start);
@@ -1200,7 +1200,7 @@ fn rec_records_a_fine_tune_drag_as_it_does_a_hand_move() {
 
 #[test]
 fn escape_mid_drag_on_a_note_effects_param_still_rebuilds_the_engine() {
-    let (mut rig, _) = randomizer_rig();
+    let (mut rig, _) = humanizer_rig();
     let undos = rig.undos();
     rig.press(pos2(tune_x(0.0), TUNE_Y));
     rig.drag_to(pos2(tune_x(0.3), TUNE_Y));

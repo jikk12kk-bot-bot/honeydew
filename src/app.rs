@@ -238,6 +238,8 @@ pub struct HoneydewApp {
     preview: Option<ClipKey>,
     /// The loop the engine has ([`Self::engine_loop`]), as built or last sent.
     sent_loop: Option<(u32, u32)>,
+    /// The loop passes as of the last frame ([`Self::vary_loops`]).
+    seen_passes: u64,
     /// The song length in beats at the last rebuild ([`Self::reestimate`]).
     song_length: Option<f64>,
     /// The current lane last sent as `LiveLane` ([`Self::live_lane`]): channel, and whether it is a notes lane.
@@ -370,6 +372,7 @@ impl Default for HoneydewApp {
             flash: None,
             preview: None,
             sent_loop: None,
+            seen_passes: 0,
             song_length: None,
             sent_lane: None,
             channel_ids: tracks::channel_ids(&Song::default()),
@@ -957,6 +960,23 @@ impl HoneydewApp {
             && !meta.locked
         {
             meta.editing_seconds += self.now - last;
+        }
+    }
+
+    /// A loop wrapped while a Humanizer with `Vary each loop` on plays (0.0.25): an engine rebuilt for the new pass
+    /// takes over with a re-sync (an undo's, so no note of the last pass hangs), and its notes draw anew
+    /// ([`crate::audio_engine::loop_passes`]).
+    fn vary_loops(&mut self, tick: u64) {
+        let passes = crate::audio_engine::loop_passes();
+        if passes == self.seen_passes {
+            return;
+        }
+        self.seen_passes = passes;
+        let vary = honeydew_audio::note_effects::humanizer::VARY;
+        let varies = (self.song.channels.iter().flat_map(|c| &c.rack.modules))
+            .any(|m| m.type_id == 49 && m.params.get(vary).is_some_and(|&v| v >= 0.5));
+        if varies && self.main_screen.playing && self.audio.running() {
+            self.rebuild_as(tick, Handover::Undo);
         }
     }
 
@@ -2352,6 +2372,7 @@ impl HoneydewApp {
         if let Some(edit) = self.left_view() {
             self.song_edited(edit, snapshot.as_ref().map_or(0, |s| s.transport_tick));
         }
+        self.vary_loops(snapshot.as_ref().map_or(0, |s| s.transport_tick));
         // This frame's live notes wait for the transport's Play or Stop below, which goes out first: while REC is armed
         // and the transport stopped as the frame starts, a press starts playback; and presses queued with a Play start
         // (its tap, Space) go out after its reset. A Stop or an arming in this frame starts nothing.
