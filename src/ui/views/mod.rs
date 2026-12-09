@@ -1069,7 +1069,7 @@ fn multi_added(
 ) -> bool {
     use crate::ui::multi_select::{add_to, adds};
     let Some(ch) = app.song.channels.iter_mut().find(|c| c.id == current.0) else {
-        return;
+        return false;
     };
     let added: Vec<ModuleInstance> = (ch.rack.modules.iter())
         .filter(|m| !before.contains(&m.instance_id) && adds(m.type_id))
