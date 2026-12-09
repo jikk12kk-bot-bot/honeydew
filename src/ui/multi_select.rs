@@ -83,7 +83,7 @@ pub fn adds(type_id: u16) -> bool {
 }
 
 /// Where a group view's add goes (0.0.26): `Add Module`'s at the bottom, after everything; the line's `Insert above` /
-/// `Insert below` before or after every member's existing effects. A note effect goes on top whatever the place.
+/// `Insert below` before or after every member's existing modules. A note effect goes there too (0.0.29), as any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupPlace {
     End,
@@ -98,7 +98,7 @@ pub enum GroupItem {
     Line,
     Added {
         title: String,
-        /// A note effect: on top of every chain, out of the lines' order.
+        /// A note effect (0.0.29: in the lines' order as any other).
         note: bool,
         ids: Vec<(Member, i32)>,
     },
@@ -151,13 +151,9 @@ impl Group {
             .unwrap_or(0)
     }
 
-    /// The lines in the order they show: the note effects first (on top of every chain), then the others.
+    /// The lines in the order they show: the items' own (0.0.29: a note effect's no longer on top by itself).
     pub fn shown(&self) -> Vec<usize> {
-        let note = |i: &GroupItem| matches!(i, GroupItem::Added { note: true, .. });
-        let notes = (0..self.items.len()).filter(|&k| note(&self.items[k]));
-        notes
-            .chain((0..self.items.len()).filter(|&k| !note(&self.items[k])))
-            .collect()
+        (0..self.items.len()).collect()
     }
 
     /// How many existing modules the line stands for, over every member: its effects and note effects (0.0.28), not its
@@ -255,18 +251,14 @@ impl Group {
         true
     }
 
-    /// The index the line at `from` moves to one step up (`up`) or down among the lines that are no note effect's,
-    /// if it can.
+    /// The index the line at `from` moves to one step up (`up`) or down among the lines, if it can (0.0.29: any line,
+    /// a note effect's too).
     pub fn step(&self, from: usize, up: bool) -> Option<usize> {
-        let body: Vec<usize> = (0..self.items.len())
-            .filter(|&k| !matches!(self.items[k], GroupItem::Added { note: true, .. }))
-            .collect();
-        let at = body.iter().position(|&k| k == from)?;
         let next = match up {
-            true => at.checked_sub(1)?,
-            false => at + 1,
+            true => from.checked_sub(1)?,
+            false => from + 1,
         };
-        body.get(next).copied()
+        (from < self.items.len() && next < self.items.len()).then_some(next)
     }
 
     /// Takes an added line's copies out of every member's rack.
@@ -283,9 +275,10 @@ impl Group {
         true
     }
 
-    /// Every member's chain in the lines' order: its existing note effects, the added note effects, its instruments,
-    /// then for each line, its existing effects (in their order) for the line and its copy for an added one. Only the
-    /// order moves; the sends are untouched.
+    /// Every member's chain in the lines' order: for each line its existing modules (in their order) for the line and
+    /// its copy for an added one (0.0.29: a note effect's where its line is, as the rack lets one go anywhere; the
+    /// engine runs the note effects apart, in their order), its instruments then moved up before the first effect if
+    /// one came above them. Only the order moves; the sends are untouched.
     pub fn apply(&self, song: &mut Song) {
         let added = self.added_ids();
         for &(channel_id, pad) in &self.members {
@@ -308,31 +301,22 @@ impl Group {
                 .collect();
             let by_id = |id: i32| chain.iter().find(|m| m.instance_id == id);
             let mut order: Vec<&ModuleInstance> = Vec::new();
-            order.extend(existing.iter().copied().filter(|m| is_note(m)));
-            for item in self
-                .items
-                .iter()
-                .filter(|i| matches!(i, GroupItem::Added { note: true, .. }))
-            {
-                order.extend(mine(item).and_then(by_id));
-            }
-            let instrument = |m: &ModuleInstance| crate::ui::rack::is_instrument_type(m.type_id);
-            order.extend(
-                existing
-                    .iter()
-                    .copied()
-                    .filter(|m| !is_note(m) && instrument(m)),
-            );
             for item in &self.items {
                 match item {
-                    GroupItem::Line => order.extend(
-                        (existing.iter().copied()).filter(|m| !is_note(m) && !instrument(m)),
-                    ),
-                    GroupItem::Added { note: false, .. } => {
-                        order.extend(mine(item).and_then(by_id))
-                    }
-                    GroupItem::Added { note: true, .. } => {}
+                    GroupItem::Line => order.extend(existing.iter().copied()),
+                    GroupItem::Added { .. } => order.extend(mine(item).and_then(by_id)),
                 }
+            }
+            // No effect above an instrument: the instruments go up to before the first effect.
+            let instrument = |m: &ModuleInstance| crate::ui::rack::is_instrument_type(m.type_id);
+            let effect = order.iter().position(|m| !is_note(m) && !instrument(m));
+            if let (Some(e), Some(i)) = (effect, order.iter().position(|m| instrument(m)))
+                && e < i
+            {
+                let instruments: Vec<&ModuleInstance> =
+                    order.iter().copied().filter(|m| instrument(m)).collect();
+                order.retain(|m| !instrument(m));
+                order.splice(e..e, instruments);
             }
             // Anything the lines miss (none should) keeps its place at the end.
             for m in &chain {
@@ -457,20 +441,28 @@ mod tests {
         assert_eq!(types(&song, 1), [old, fx], "after the line");
         assert_eq!(types(&song, 2), [fx]);
         group.add(&mut song, &[ModuleInstance::new(note, 9)], GroupPlace::End);
-        assert_eq!(types(&song, 1), [note, old, fx], "a note effect on top");
+        assert_eq!(
+            types(&song, 1),
+            [old, fx, note],
+            "a note effect where it is put"
+        );
         group.add(
             &mut song,
             &[ModuleInstance::new(fx2, 9)],
             GroupPlace::Before,
         );
-        assert_eq!(types(&song, 1), [note, fx2, old, fx]);
-        assert_eq!(types(&song, 2), [note, fx2, fx]);
+        assert_eq!(types(&song, 1), [fx2, old, fx, note]);
+        assert_eq!(types(&song, 2), [fx2, fx, note]);
         // The line past the effect under it: on every channel.
         let line = group.line();
         let down = group.step(line, false).unwrap();
         assert!(group.move_item(&mut song, line, down));
-        assert_eq!(types(&song, 1), [note, fx2, fx, old]);
-        assert_eq!(group.step(group.line(), false), None, "the last");
+        assert_eq!(types(&song, 1), [fx2, fx, old, note]);
+        // The note effect up past the line, as any line.
+        let last = group.items.len() - 1;
+        assert_eq!(group.step(last, false), None, "the last");
+        assert!(group.move_item(&mut song, last, group.step(last, true).unwrap()));
+        assert_eq!(types(&song, 1), [fx2, fx, note, old]);
         assert_eq!(song.channels[2].file.sends, sends, "sends untouched");
         // Deleted elsewhere: its line goes.
         let fx_ids: Vec<i32> = (1..=2)

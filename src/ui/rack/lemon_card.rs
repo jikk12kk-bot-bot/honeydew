@@ -800,9 +800,14 @@ fn trackpad(ui: &Ui, card: &mut LemonCard, rect: Rect, k: f32, m: &Metrics, deli
     };
     let mut clicked = false;
     let mut at = rect.min + fraction * rect.size();
+    // The part of the editor its pad shows (0.0.29): a floating window's, not what lies outside the window.
+    let shown = match card.pad.area.map(|a| a.intersect(rect)) {
+        Some(r) if r.is_positive() => r,
+        _ => rect,
+    };
     // Back on the editor once a menu that let it out is gone.
     if deliver {
-        at = at.clamp(rect.min, rect.max);
+        at = at.clamp(shown.min, shown.max);
     }
     let px = |p: Pos2| ((p.x - rect.left()) * k, (p.y - rect.top()) * k);
     let (held, now, none_down, lost, events) = ui.input(|i| {
@@ -845,8 +850,9 @@ fn trackpad(ui: &Ui, card: &mut LemonCard, rect: Rect, k: f32, m: &Metrics, deli
     let on_pad = |o: Pos2| area.contains(o) && !keep_out.iter().any(|r| r.contains(o));
     // Zoomed in, the finger moves the cursor less: the editor under it moves as far as the finger on the screen.
     let speed = PAD_SPEED * view(card, rect).width() / rect.width().max(1e-3);
-    // The cursor stays on the editor, or while a menu shows, on the pad (a menu may stand out of the editor).
-    let bounds = if deliver { rect } else { area.union(rect) };
+    // The cursor stays on the editor where its pad shows it, or while a menu shows, on the pad (a menu may stand out of
+    // the editor).
+    let bounds = if deliver { shown } else { area.union(rect) };
     // The pad's finger at `p`: the cursor follows once it leaves its calm zone.
     let move_to = |card: &mut LemonCard, at: &mut Pos2, p: Pos2| {
         let Some((_, origin, _)) = card.pad.down else {
