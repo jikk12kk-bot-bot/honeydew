@@ -47,7 +47,11 @@ impl State {
     /// Opens module `instance_id` of the channel with id `channel_id`, cascading in `area` (points); a module that
     /// already has a window keeps that one.
     pub fn open(&mut self, channel_id: i32, instance_id: i32, area: Rect, u: f32) {
-        if self.windows.iter().any(|w| (w.channel_id, w.instance_id) == (channel_id, instance_id)) {
+        if self
+            .windows
+            .iter()
+            .any(|w| (w.channel_id, w.instance_id) == (channel_id, instance_id))
+        {
             return;
         }
         let step = (self.windows.len() % 6) as f32 * CASCADE * u;
@@ -65,12 +69,15 @@ impl State {
 
     /// Closes the windows whose module or channel is gone.
     pub fn retain_live(&mut self, song: &Song) {
-        self.windows.retain(|w| module(song, w.channel_id, w.instance_id).is_some());
+        self.windows
+            .retain(|w| module(song, w.channel_id, w.instance_id).is_some());
     }
 
     /// The open windows' modules, as (channel id, instance id), back to front.
     pub fn open_modules(&self) -> Vec<(i32, i32)> {
-        (self.windows.iter()).map(|w| (w.channel_id, w.instance_id)).collect()
+        (self.windows.iter())
+            .map(|w| (w.channel_id, w.instance_id))
+            .collect()
     }
 }
 
@@ -146,7 +153,10 @@ pub fn show(
             // The title bar: a drag moves the window.
             let bar = Rect::from_min_size(rect.min, vec2(width, title_h));
             painter.rect_filled(bar, 0.0, ink);
-            let x = Rect::from_min_size(pos2(bar.right() - title_h, bar.top()), vec2(title_h, title_h));
+            let x = Rect::from_min_size(
+                pos2(bar.right() - title_h, bar.top()),
+                vec2(title_h, title_h),
+            );
             let drag = ui.interact(bar.with_max_x(x.left()), id.with("title"), Sense::drag());
             if drag.dragged() {
                 w.at += drag.drag_delta();
@@ -184,7 +194,10 @@ pub fn show(
             for i in 1..=3 {
                 let d = foot_h * i as f32 / 4.0;
                 let corner = foot.max - vec2(2.0, 2.0);
-                painter.line_segment([corner - vec2(d, 0.0), corner - vec2(0.0, d)], Stroke::new(1.5, edge));
+                painter.line_segment(
+                    [corner - vec2(d, 0.0), corner - vec2(0.0, d)],
+                    Stroke::new(1.5, edge),
+                );
             }
             if resize.dragged() {
                 let to = (width + resize.drag_delta().x).max(1.0);
@@ -193,7 +206,10 @@ pub fn show(
             painter.rect_stroke(rect, wm.u(0.25), Stroke::new(1.0, ink), StrokeKind::Inside);
             nav
         });
-        if let Some(nav) = response.inner.filter(|n| !matches!(n, Nav::Close | Nav::Swap(_))) {
+        if let Some(nav) = response
+            .inner
+            .filter(|n| !matches!(n, Nav::Close | Nav::Swap(_)))
+        {
             navs.push(nav);
         }
         // What the card asked of the app goes the side rack's way.
@@ -226,7 +242,10 @@ mod tests {
         let mut song = Song::default();
         song.add_channel(ChannelKind::AudioClip);
         let ch = song.channels.len() - 1;
-        let (a, b) = (song.channels[ch].rack.add(6), song.channels[ch].rack.add(11));
+        let (a, b) = (
+            song.channels[ch].rack.add(6),
+            song.channels[ch].rack.add(11),
+        );
         let id = song.channels[ch].id;
         let area = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 500.0));
         let mut state = State::default();
@@ -235,7 +254,11 @@ mod tests {
         state.open(id, b, area, 10.0);
         assert_eq!(state.open_modules(), [(id, a), (id, b)]);
         assert_eq!(state.windows[0].at, pos2(100.0, 50.0));
-        assert_eq!(state.windows[1].at, pos2(115.0, 65.0), "the next one cascades");
+        assert_eq!(
+            state.windows[1].at,
+            pos2(115.0, 65.0),
+            "the next one cascades"
+        );
         state.retain_live(&song);
         assert_eq!(state.open_modules().len(), 2);
         song.channels[ch].rack.remove(a);
@@ -248,7 +271,8 @@ mod tests {
 
     #[test]
     fn a_zoomed_window_keeps_whole_pixels() {
-        let m = crate::metrics::Metrics::from_pixels_per_point(2.0, crate::metrics::DEFAULT_UI_SCALE);
+        let m =
+            crate::metrics::Metrics::from_pixels_per_point(2.0, crate::metrics::DEFAULT_UI_SCALE);
         let z = m.scaled(1.37);
         assert_eq!(z.u_px(), (m.u_px() * 1.37).round());
         assert_eq!(z.u(1.0), z.u_px() / 2.0);

@@ -2031,7 +2031,11 @@ impl RackPanel {
         self.panels.retain(|&(ch, id, ty), _| {
             ch != index || channel.rack.get(id).is_some_and(|m| m.type_id == ty)
         });
-        let kind = if channel.kind == ChannelKind::AudioRecord { 1 } else { 2 };
+        let kind = if channel.kind == ChannelKind::AudioRecord {
+            1
+        } else {
+            2
+        };
         if let Some(module) = channel.rack.get_mut(id) {
             let edits = self.card(ui, cx, rect, module, false, ink, kind);
             if edits.double_tap {

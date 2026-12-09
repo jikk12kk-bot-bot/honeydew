@@ -1238,7 +1238,12 @@ fn the_humanizers_extras_round_trip_and_an_old_one_is_seeded_by_its_id() {
         .map(|i| (i as f32 * 0.37).fract())
         .collect();
     module.params[humanizer::SAVED..].copy_from_slice(&extras);
-    song.channels[1].rack.get_mut(b).unwrap().params.truncate(humanizer::SAVED);
+    song.channels[1]
+        .rack
+        .get_mut(b)
+        .unwrap()
+        .params
+        .truncate(humanizer::SAVED);
     let loaded = read(&write(&song).unwrap()).unwrap();
     let a = loaded.channels[1].rack.get(a).unwrap();
     assert_eq!(a.params[humanizer::SAVED..], extras[..]);

@@ -725,7 +725,13 @@ impl Slots {
             corner(ui);
         }
         // The floating module windows, in front of the views and the racks; the overlays they open go on top.
-        let floating = floating::show(&mut self.floating, &mut self.rack, ui, app, &mut self.clipboard);
+        let floating = floating::show(
+            &mut self.floating,
+            &mut self.rack,
+            ui,
+            app,
+            &mut self.clipboard,
+        );
         navs.extend(floating.into_iter().map(|nav| (overlays.len(), nav)));
         navs
     }
