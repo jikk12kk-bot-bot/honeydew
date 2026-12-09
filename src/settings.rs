@@ -711,6 +711,15 @@ impl Settings {
             .ui_scale
             .clamp(*UI_SCALE_RANGE.start(), *UI_SCALE_RANGE.end());
         s.low_latency = s.low_latency.min((BUFFER_SIZES.len() - 1) as u8);
+        // Pinned and recent plugins saved by a Lemon Studio plugin's id before its rename, by its id now.
+        for keys in [&mut s.pinned_modules, &mut s.recent_modules] {
+            let mut seen = std::collections::HashSet::new();
+            let renamed = std::mem::take(keys).into_iter().map(|key| match key.strip_prefix("plugin:") {
+                Some(uid) => format!("plugin:{}", crate::plugins::canonical_id(uid)),
+                None => key,
+            });
+            *keys = renamed.filter(|key| seen.insert(key.clone())).collect();
+        }
         if !SOUND_MODES.iter().any(|&(id, _)| id == s.sound_mode) {
             s.sound_mode = d.sound_mode;
         }

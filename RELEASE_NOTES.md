@@ -1,17 +1,21 @@
-# Honeydew 0.0.24: screen, background and import fixes
+# Honeydew 0.0.25: Lemon Studio update, Note Echo to 64, drum and Randomizer fixes
 
-## Original content import
-- **Importing `assets.obb` (or the APK) into the Original Content folder works on Android again.** It failed with "Operation not permitted (os error 1)" and 0 files, because Android's shared storage does not allow the hard links the importer used. Where links are refused, each file is now placed with a rename instead, and it still never overwrites a file of yours. Put the archive back in the folder (or open Settings) to import it.
+## Lemon Studio plugins
+- **The built-in Lemon Studio plugins are updated** to Lemon Studio's latest version: Citrus can analyze and export a single-cycle waveform, the Parametric EQ shows its phase, Tesla plays from where you click, the Drum Sampler plays each pad's own sample in a reopened kit, and the Sampler's pitch range, loop and reverse are fixed.
+- Lemon Studio changed its plugins' IDs. Songs and presets saved before still find their Lemon Studio plugins.
 
-## Screen and background (Android)
-- **Keep screen on** (Settings, User interface): **Always**, **While playing** (the default) or **Off**. While playing, the screen does not dim or lock while the song plays, records or exports.
-- **Play in background** (Settings, Audio), on by default: turn it off and leaving the app stops the song.
-- The **"Running in the background" notification has a Stop button**: it stops the song at once, and the notification goes away unless an export or MCP still needs the app.
+## Note Echo
+- **Repetitions go up to 64.** Songs keep working in FL Studio Mobile, which plays up to 32 of them.
 
-## MCP
-- **Keep running in background** (Settings, MCP), off by default: with MCP on, Honeydew keeps running off the screen (with the background notification), so an assistant in another app can go on working.
-- **An assistant can edit while Honeydew is in the background.** Only exporting and removing drum pads wait for you to open the app; opening or starting a song and overwriting a preset still ask you first, and you answer when you come back. Edits made in the background are kept at once, as unsaved changes.
-- **Producer instructions you can edit:** an assistant that connects is told how to work like a producer in Honeydew: plan, build in passes (drums, bass, chords, lead, effects, sounds, mix, automation), write varied 4- or 8-bar phrases, keep the mix tidy with a shared reverb, never delete or replace things unasked, and be honest that it cannot hear the result.
-  - The text is saved as **`MCP Instructions.txt` in your user folder** (beside My Songs) once MCP is on. Edit it with any text editor; the assistant reads it each time it connects, no restart needed. Lines starting with `#` are notes for you and are not sent.
-  - Honeydew always adds its own guide to its tools after your text, so it stays correct after updates.
-  - An empty or missing file uses the built-in text, and **Settings, MCP, Instructions, Restore default** writes it back.
+## Drums and Randomizer
+- **A randomized note no longer cuts off the next note on the same key**: when the Randomizer moves notes so they would overlap, the earlier one now ends where the next one starts, in the piano roll and on drum pads.
+- **The first drum hit keeps its full length** with a Randomizer and Note Echo on the pad: each hit's note-off now ends that same hit.
+- **Pads Honeydew names are numbered when names repeat** ("Kick", "Kick 2"). Names you type are never changed.
+
+## Displayer
+- The window **stays in front of the keyboard at the same size** when the keyboard opens.
+- **Minimized / Maximized** shows only for Display: Window, and a maximized window has no border. **Hidden** is gone: songs that used it open with source None.
+
+## Audio
+- **Spectral Ducker and Spectral Ceiling: Attack goes down to 0 ms.**
+- **Buffer size goes up to 65536 frames**, and the Displayer's video stays in step with what you hear.

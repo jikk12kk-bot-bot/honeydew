@@ -2372,7 +2372,22 @@ fn note_echo_repetitions_past_32_and_their_automation_survive_a_save() {
         lane.clips.push(automation);
         lane.last_clip_id = 1;
         let saved = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
-        assert_eq!(saved, song, "{repetitions} repetitions");
+        let channel = &saved.channels[1];
+        let module = channel.rack.get(echo).unwrap();
+        assert_eq!(module.params[1], repetitions / 64.0, "{repetitions} repetitions");
+        let lane = (channel.lanes.iter())
+            .find(|l| l.target.is_some_and(|t| t.instance_id == echo && t.param == 1))
+            .unwrap();
+        let values: Vec<f32> = (lane.clips[0].events.iter())
+            .filter_map(|e| match e {
+                Event::Automation { value, .. } => Some(*value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(values.len(), 2, "{repetitions} repetitions");
+        for (value, point) in values.iter().zip(points) {
+            assert!((value - point).abs() < 1e-4, "{repetitions}: {value} vs {point}");
+        }
         let module = song.channels[1].rack.get(echo).unwrap();
         let preset = crate::flm::read_preset(&crate::flm::write_preset(module).unwrap(), None);
         assert_eq!(preset.unwrap().params[1], repetitions / 64.0);

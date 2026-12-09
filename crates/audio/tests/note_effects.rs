@@ -1203,7 +1203,7 @@ fn run_until(
 fn the_live_chain_plays_what_the_prepared_chain_plays() {
     let mut echo = vec![0.5; 16];
     // Two repeats a quarter beat apart (Sync on), no Delay Rand., no Ping-Pong.
-    (echo[0], echo[1], echo[4], echo[11], echo[14]) = (1.0, 2.0 / 32.0, 1.0, 0.0, 0.0);
+    (echo[0], echo[1], echo[4], echo[11], echo[14]) = (1.0, 2.0 / 64.0, 1.0, 0.0, 0.0);
     echo[3] = ((0.25 - 1.0 / 32.0) / (8.0 - 1.0 / 32.0_f64)).sqrt() as f32;
     let mut arp = arp_params();
     (arp[10], arp[11]) = (2.0 / 23.0, 1.0 / 3.0);
@@ -1234,7 +1234,7 @@ fn the_live_note_echo_plays_the_prepared_series() {
     for (delay, time_drift) in [(0.0, 0.5), (0.2, 0.9), (0.1, 0.0)] {
         let mut echo = vec![0.5; 16];
         // Six repeats, Sync off at `delay`, Pitch Drift +1, no Delay Rand.
-        (echo[0], echo[1], echo[2], echo[4]) = (1.0, 6.0 / 32.0, delay, 0.0);
+        (echo[0], echo[1], echo[2], echo[4]) = (1.0, 6.0 / 64.0, delay, 0.0);
         (echo[8], echo[9], echo[11]) = (13.0 / 24.0, time_drift, 0.0);
         let modules = vec![
             module(47, 3, echo),
@@ -1604,7 +1604,7 @@ fn chain_of(modules: Vec<NoteEffectModule>) -> LiveNoteChain {
 fn echo_module(id: i32, repeats: f32) -> NoteEffectModule {
     let mut params = vec![0.5; 16];
     (params[0], params[1], params[4], params[11], params[14]) =
-        (1.0, repeats / 32.0, 1.0, 0.0, 0.0);
+        (1.0, repeats / 64.0, 1.0, 0.0, 0.0);
     params[3] = (0.96875_f32 / 7.96875).sqrt();
     module(47, id, params)
 }
