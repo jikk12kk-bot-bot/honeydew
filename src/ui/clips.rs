@@ -2066,7 +2066,9 @@ fn paint_clip(
     let r = m.u(CORNER);
     if look.current {
         let (lit, lit_r, lit_a) = current_frame(cx, b, look.dimmed);
-        painter.rect_filled(lit, lit_r, bg.to_color32());
+        // See-through over the Displayer's background, whatever the clip's size (0.0.27).
+        let under = crate::ui::views::displayer::backdrop_alpha(painter.ctx());
+        painter.rect_filled(lit, lit_r, bg.to_color32().gamma_multiply(under));
         painter.rect_filled(lit, lit_r, alpha(text, lit_a));
     }
     painter.rect_filled(b.expand(px), r + px, alpha(bg, FRAME_ALPHA));

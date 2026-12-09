@@ -937,6 +937,18 @@ pub(crate) fn row_headers(
     out
 }
 
+/// `range` moved by `dy`.
+fn shifted(range: Rangef, dy: f32) -> Rangef {
+    Rangef::new(range.min + dy, range.max + dy)
+}
+
+/// The rows' offsets from their slots as the headers' slide last kept them ([`RowSlide`], under the headers' `id`):
+/// the step rows slide with their headers (0.0.27).
+fn row_slide_offsets(ui: &Ui, id: Id) -> Vec<f32> {
+    ui.data(|d| d.get_temp(id.with("row slide")))
+        .unwrap_or_default()
+}
+
 /// The headers' slide while a pad's header drags and as the dropped pads settle (0.0.26): each row's offset from its
 /// own slot, in points, kept between frames.
 struct RowSlide {
@@ -982,10 +994,12 @@ impl RowSlide {
                 };
             }
         }
+        // The held row is at the finger; the others, the pads selected with it too (0.0.27), slide to their places.
+        let finger = drag.map(|(h, _)| h.row);
         let mut moving = false;
         for (r, o) in offsets.iter_mut().enumerate() {
             let t = target[r];
-            *o = match followers.contains(&r) {
+            *o = match finger == Some(r) {
                 true => t,
                 false => *o + (t - *o) * k,
             };
@@ -1335,17 +1349,29 @@ impl StepSeqView {
         let cells = painter.with_clip_rect(painter.clip_rect().intersect(l.grid()));
         let held = (self.press && l.visible_rows().contains(&self.selected))
             .then(|| header_pulse(ui, id(), true) / l.ppp);
-        for row in l.visible_rows() {
-            if held.is_none() || row != self.selected {
-                self.paint_row(&cells, &l, row, 0.0, &look);
+        // 0.0.27: a row slides with its header (its drag, the rows it passes, the pads gathering and settling), as the
+        // headers' slide last left it ([`RowSlide`]); the moved rows go over the others, the held one last.
+        let slide = row_slide_offsets(ui, id());
+        let dy = |row: usize| slide.get(row).copied().unwrap_or(0.0);
+        let mut rows: Vec<usize> = l.visible_rows().collect();
+        rows.sort_by_key(|&r| (held.is_some() && r == self.selected, dy(r) != 0.0));
+        for &row in &rows {
+            if held.is_some() && row == self.selected {
+                continue;
             }
+            if dy(row) != 0.0 {
+                let band = shifted(l.cell(row, 0).y_range(), dy(row));
+                cells.rect_filled(Rect::from_x_y_ranges(l.grid().x_range(), band), 0.0, bg);
+            }
+            self.paint_row(&cells, &l, row, (0.0, dy(row)), &look);
         }
         paint_lines(&cells, &l, sig, cx);
         if let Some(grow) = held {
-            let band = l.cell(self.selected, 0).y_range().expand(grow / 2.0);
+            let shift = dy(self.selected);
+            let band = shifted(l.cell(self.selected, 0).y_range(), shift).expand(grow / 2.0);
             let grid = l.grid();
             cells.rect_filled(Rect::from_x_y_ranges(grid.x_range(), band), 0.0, bg);
-            self.paint_row(&cells, &l, self.selected, grow, &look);
+            self.paint_row(&cells, &l, self.selected, (grow, shift), &look);
             ui.ctx().request_repaint();
         }
         // The selected steps' box pulses over them (a box's live catch and a drag's hits too), as in the other editors.
@@ -1608,8 +1634,16 @@ impl StepSeqView {
     /// - a hit sits on its cell, inset 2 px left, right and top, trunc(R − 4) px tall, in the hit colour blended toward
     ///   `text` by its pop-in a, with r + 1 `background` dashes (r its repeat) t tall, 2t in from its sides, the first
     ///   2t below its top and each next 3t lower.
-    fn paint_row(&self, painter: &Painter, l: &Layout, row: usize, grow: f32, look: &RowLook) {
-        let band = l.cell(row, 0).y_range().expand(grow / 2.0);
+    /// `grow`: the press growth, in height only; `dy`: its slide with its header (0.0.27).
+    fn paint_row(
+        &self,
+        painter: &Painter,
+        l: &Layout,
+        row: usize,
+        (grow, dy): (f32, f32),
+        look: &RowLook,
+    ) {
+        let band = shifted(l.cell(row, 0).y_range(), dy).expand(grow / 2.0);
         for step in l.visible_steps() {
             let cell = Rect::from_x_y_ranges(l.cell(row, step).x_range(), band);
             let shade = if (step as f64) < look.loop_steps {

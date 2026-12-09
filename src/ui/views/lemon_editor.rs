@@ -297,13 +297,13 @@ fn close(state: &mut State) -> Option<Nav> {
 }
 
 /// Screen point `p` as a fraction of `screen`.
-fn fraction(screen: Rect, p: egui::Pos2) -> Vec2 {
+pub(super) fn fraction(screen: Rect, p: egui::Pos2) -> Vec2 {
     (p - screen.min) / screen.size().max(Vec2::splat(1.0))
 }
 
 /// The floating buttons' rect: centred at `at` (a fraction of `screen`; `None`: [`BUTTONS_IN`] in from its bottom right
 /// corner), kept on the screen.
-fn buttons_rect(screen: Rect, at: Option<Vec2>, m: &Metrics) -> Rect {
+pub(super) fn buttons_rect(screen: Rect, at: Option<Vec2>, m: &Metrics) -> Rect {
     let size = vec2(m.u(BUTTONS_W), m.u(BUTTONS_H));
     let half = size / 2.0;
     let centre = match at {
@@ -316,7 +316,7 @@ fn buttons_rect(screen: Rect, at: Option<Vec2>, m: &Metrics) -> Rect {
 }
 
 /// The floating buttons' parts in `pill`: Left, Right, and the grip strip above them.
-fn button_parts(pill: Rect, m: &Metrics) -> [Rect; 3] {
+pub(super) fn button_parts(pill: Rect, m: &Metrics) -> [Rect; 3] {
     let grip = pill.with_max_y(pill.top() + m.u(GRIP_H));
     let body = pill.with_min_y(grip.bottom() + m.u(BUTTONS_GAP));
     let half = (body.width() - m.u(BUTTONS_GAP)) / 2.0;
@@ -327,7 +327,7 @@ fn button_parts(pill: Rect, m: &Metrics) -> [Rect; 3] {
 
 /// The floating buttons in `pill`: the grip (a `background` strip with three lines), Left and Right (`background`, lit
 /// `accent` while held), each with its letter.
-fn paint_buttons(
+pub(super) fn paint_buttons(
     painter: &Painter,
     pill: Rect,
     card: &LemonCard,
@@ -373,7 +373,7 @@ fn paint_buttons(
 }
 
 /// A computer mouse in `disc` in `ink`: its body, the line between its buttons, and its wheel.
-fn mouse_icon(painter: &Painter, disc: Rect, ink: Color32, m: &Metrics) {
+pub(super) fn mouse_icon(painter: &Painter, disc: Rect, ink: Color32, m: &Metrics) {
     let size = disc.width();
     let body = Rect::from_center_size(disc.center(), vec2(size * 0.32, size * 0.48));
     let stroke = Stroke::new(m.u(0.06).max(1.0), ink);

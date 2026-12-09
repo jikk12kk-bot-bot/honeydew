@@ -6,7 +6,7 @@
 //! selected rack (its sends untouched), one undo step each. A tap on empty space, Back, Escape or the ✕ ends it. There
 //! is no action bar: only moving and adding.
 
-use eframe::egui::{self, Align2, Id, Order, Rect, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Order, Rect, pos2, vec2};
 
 use crate::metrics::FontSize;
 use crate::params::{Role, module_spec};
@@ -349,7 +349,8 @@ impl Group {
 
 /// The multi-select's pill at the right end of `area` (a ruler), in front of everything: how many are selected, and
 /// its ✕. Whether the ✕ was tapped.
-pub fn pill(ui: &egui::Ui, id: Id, area: Rect, count: usize, cx: &UiCtx) -> bool {
+/// `ink`: the current channel's colour, the rack tab's icon's.
+pub fn pill(ui: &egui::Ui, id: Id, area: Rect, count: usize, ink: Color32, cx: &UiCtx) -> bool {
     let (m, c) = (cx.m, &cx.theme.colors);
     let h = area.height().min(m.u(1.25));
     let w = m.u(6.0).min(area.width());
@@ -364,18 +365,27 @@ pub fn pill(ui: &egui::Ui, id: Id, area: Rect, count: usize, cx: &UiCtx) -> bool
         .constrain(false)
         .show(ui.ctx(), |ui| {
             ui.set_min_size(rect.size());
-            // Neutral (0.0.26): the menus' dark fill and the theme's text, not the accent.
-            let (fill, ink) = (c.menu_fill.to_color32(), c.text.to_color32());
-            ui.painter().rect_filled(rect, h / 2.0, fill);
-            let edge = egui::Stroke::new(1.0, ink.gamma_multiply(0.3));
+            // As the rack tab (0.0.27): its `moduleFill`, its rim (`background` mixed 30 % toward `text`) and, for the
+            // text and the ✕, its icon's colour, the current channel's.
+            let fill = c.module_fill.to_color32();
+            let (bg, text) = (c.background, c.text);
+            let mix = |a: f32, b: f32| 0.7 * a + 0.3 * b;
+            let rim = crate::theme::Rgba::rgb(mix(bg.r, text.r), mix(bg.g, text.g), mix(bg.b, text.b));
+            let t = m.t();
             ui.painter()
-                .rect_stroke(rect, h / 2.0, edge, egui::StrokeKind::Inside);
+                .rect_filled(rect.expand(t), h / 2.0 + t, rim.to_color32());
+            ui.painter().rect_filled(rect, h / 2.0, fill);
             let text = format!("{count} selected");
             let font = m.font_id(FontSize::Pt8);
             let at = pos2(rect.left() + m.u(0.5), rect.center().y);
             ui.painter().text(at, Align2::LEFT_CENTER, text, font, ink);
             let x = Rect::from_min_size(pos2(rect.right() - h, rect.top()), vec2(h, h));
-            let close = crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (fill, 0.45), 0.6);
+            let close = ui.interact(x, id.with("close"), egui::Sense::click());
+            if close.hovered() {
+                ui.painter()
+                    .circle_filled(x.center(), 0.45 * h, ink.gamma_multiply(0.2));
+            }
+            crate::icons::draw_icon(ui.painter(), x, crate::icons::IconId::Close, ink, 0.6, m);
             closed = close.clicked();
         });
     closed

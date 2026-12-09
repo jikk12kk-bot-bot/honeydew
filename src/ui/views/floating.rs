@@ -7,9 +7,15 @@
 //! draws the song's module each frame, so an edit from anywhere (the rack, automation, MCP) shows at once. Windows are
 //! the app's, not the song's: a song that opens starts with none.
 //!
-//! They draw in the views' layer, after the views and the side rack (0.0.26): behind the keyboard (they end at the
-//! transport bar's bottom), and behind every browser, picker, dialog and popup, which are layers above it. A press on
-//! one brings it in front of the others.
+//! They draw in the views' layer, after the views and the side rack (0.0.26): behind the keyboard and its transport bar
+//! (they end at the bar's top, 0.0.27), and behind every browser, picker, dialog and popup, which are layers above it.
+//! A press on one brings it in front of the others. A window opens no taller than most of the room above the keyboard,
+//! so its bottom edge is always there to resize it (0.0.27: a tall Lemon editor filled the screen).
+//!
+//! A built-in Lemon plugin's window drives its editor, and the side rack's card shows the same picture and passes its
+//! own touches on (0.0.27, [`lemon_card::mirror`]). Its title bar has the virtual mouse's switch (0.0.27), as the
+//! editor's full screen has: on, the card is a touchpad moving an arrow cursor, and the floating Left and Right buttons
+//! click at it (their grip moves them in the window).
 
 use eframe::egui::{
     self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, UiBuilder, Vec2, pos2, vec2,
@@ -17,6 +23,7 @@ use eframe::egui::{
 
 use super::{AppCtx, Nav, rack};
 use crate::metrics::FontSize;
+use crate::ui::rack::lemon_card;
 use crate::song::{ModuleInstance, Song};
 
 /// A card's width in U at zoom 1: the side rack's card column.
@@ -31,6 +38,8 @@ const EDGE: f32 = 0.5;
 const SCROLL: f32 = 0.35;
 /// The least card height shown, in U.
 const LEAST: f32 = 2.0;
+/// The most of the room above the keyboard a window's card takes as it opens.
+const OPEN_SHARE: f32 = 0.7;
 /// The zoom range.
 const ZOOM: [f32; 2] = [0.5, 2.5];
 /// How far each new window opens down and right of the last one, in U.
@@ -52,6 +61,10 @@ pub struct Window {
     scroll: f32,
     /// Collapsed to its title bar (0.0.26).
     minimized: bool,
+    /// A Lemon editor's virtual mouse is on, and where its Left and Right buttons were moved to (their centre as a
+    /// fraction of the card's view; `None`: its bottom right corner), 0.0.27.
+    mouse: bool,
+    buttons: Option<Vec2>,
     /// What keeps the window's widget ids apart from every other's.
     key: u64,
     rack: rack::State,
@@ -68,11 +81,12 @@ impl State {
     /// Opens module `instance_id` of the channel with id `channel_id`, cascading in `area` (points); a module that
     /// already has a window keeps that one.
     pub fn open(&mut self, channel_id: i32, instance_id: i32, area: Rect, u: f32) {
-        if self
-            .windows
-            .iter()
-            .any(|w| (w.channel_id, w.instance_id) == (channel_id, instance_id))
-        {
+        // Already open: it comes in front, its card shown (0.0.27: the side rack's `Float` is no longer dimmed).
+        let key = (channel_id, instance_id);
+        if let Some(i) = (self.windows.iter()).position(|w| (w.channel_id, w.instance_id) == key) {
+            let mut w = self.windows.remove(i);
+            w.minimized = false;
+            self.windows.push(w);
             return;
         }
         let step = (self.windows.len() % 6) as f32 * CASCADE * u;
@@ -85,6 +99,8 @@ impl State {
             body: None,
             scroll: 0.0,
             minimized: false,
+            mouse: false,
+            buttons: None,
             key: self.next,
             rack: rack::State::default(),
         });
@@ -95,6 +111,15 @@ impl State {
     pub fn retain_live(&mut self, song: &Song) {
         self.windows
             .retain(|w| module(song, w.channel_id, w.instance_id).is_some());
+    }
+
+    /// The modules whose window shows its card (not collapsed), as (channel id, instance id): a Lemon editor's is driven
+    /// there.
+    pub fn shown_modules(&self) -> Vec<(i32, i32)> {
+        (self.windows.iter())
+            .filter(|w| !w.minimized)
+            .map(|w| (w.channel_id, w.instance_id))
+            .collect()
     }
 
     /// The open windows' modules, as (channel id, instance id), back to front.
@@ -140,6 +165,8 @@ struct Chrome {
     close: bool,
     minimize: bool,
     restore: bool,
+    /// The virtual mouse's switch was tapped (a Lemon editor's window).
+    mouse: bool,
 }
 
 /// Draws the windows over the views and the racks, takes in the card `Float` of the side rack (`main`), and passes
@@ -164,8 +191,8 @@ pub fn show(
     let mut rects = Vec::new();
     let mut close = None;
     let screen = ctx.content_rect();
-    // Behind the keyboard: nothing of a window shows or takes a touch under the transport bar.
-    let room = screen.with_max_y(app.regions.transport.bottom().max(screen.top() + m.u(4.0)));
+    // Behind the keyboard and its transport bar (0.0.27): nothing of a window shows or takes a touch there.
+    let room = screen.with_max_y(app.regions.transport.top().max(screen.top() + m.u(4.0)));
     let covered = std::mem::replace(&mut app.covered, false);
     let theme = app.cx.theme;
     for w in &mut state.windows {
@@ -179,12 +206,15 @@ pub fn show(
             continue;
         };
         let natural = (w.rack.card_units(module) * wm.u_px()).round() / ppp;
+        let lemon = crate::ui::rack::lemon_plugin(module).is_some();
         let title = format!("{} · {}", app.song.channels[channel].name, module.title());
         let hue = app.song.channels[channel].hue;
         let (title_h, foot_h) = (wm.u(TITLE), wm.u(FOOT));
+        // Until a bottom edge sets it, the card's own height, at most most of the room (0.0.27).
+        let opening = natural.min((room.height() * OPEN_SHARE).max(wm.u(LEAST)));
         let shown_h = match w.minimized {
             true => 0.0,
-            false => w.body.unwrap_or(natural).max(wm.u(LEAST)),
+            false => w.body.unwrap_or(opening).max(wm.u(LEAST)),
         };
         let shown_h = (shown_h * ppp).round() / ppp;
         let foot_h = if w.minimized { 0.0 } else { foot_h };
@@ -214,7 +244,11 @@ pub fn show(
         let bar = Rect::from_min_size(rect.min, vec2(width, title_h));
         painter.rect_filled(bar, 0.0, ink);
         let cx = crate::ui::UiCtx { theme, m: &wm };
-        let (chrome, name) = title_bar(ui, &cx, id, bar, (title.as_str(), ink, w.minimized));
+        let mouse = lemon.then_some(w.mouse);
+        let (chrome, name) = title_bar(ui, &cx, id, bar, (title.as_str(), ink, w.minimized), mouse);
+        if chrome.mouse {
+            w.mouse = !w.mouse;
+        }
         let drag = ui.interact(name, id.with("title"), Sense::drag());
         if drag.dragged() {
             w.at += drag.drag_delta();
@@ -241,6 +275,19 @@ pub fn show(
             }
             let card = Rect::from_min_size(view.min - vec2(0.0, w.scroll), vec2(width, natural));
             w.rack.recent = main.recent;
+            // Full screen, the editor is driven there: the window paints its last frame, as the side rack does.
+            w.rack.full = main.full;
+            // A Lemon editor's virtual mouse: the card's view is its pad, but for the Left and Right buttons.
+            let pill = (lemon && w.mouse).then(|| super::lemon_editor::buttons_rect(view, w.buttons, &wm));
+            if lemon {
+                let lc = w.rack.lemon_card(channel, w.instance_id);
+                lemon_card::set_mouse(lc, w.mouse);
+                let parts = pill.map(|p| super::lemon_editor::button_parts(p, &wm));
+                lemon_card::set_buttons(lc, parts);
+                let scroll_bar = Rect::from_min_max(pos2(view.right() - wm.u(SCROLL), view.top()), view.max);
+                let keep_out = pill.into_iter().chain([scroll_bar]).collect();
+                lemon_card::set_pad_area(lc, view, keep_out);
+            }
             let place = rack::Place {
                 rect: card,
                 id: id.with("card"),
@@ -258,6 +305,18 @@ pub fn show(
                 None,
                 place,
             );
+            if let Some(pill) = pill {
+                let lc = w.rack.lemon_card(channel, w.instance_id);
+                let painter = ui.painter().with_clip_rect(view.intersect(clip));
+                super::lemon_editor::paint_buttons(&painter, pill, lc, &cx, &wm);
+                // A finger on their grip moves them, kept in the view.
+                let moved = lemon_card::take_buttons_moved(lc);
+                if moved != Vec2::ZERO {
+                    let at = super::lemon_editor::fraction(view, pill.center() + moved);
+                    let r = super::lemon_editor::buttons_rect(view, Some(at), &wm);
+                    w.buttons = Some(super::lemon_editor::fraction(view, r.center()));
+                }
+            }
             if over > 0.0 {
                 let track = Rect::from_min_max(pos2(view.right() - scroll_w, view.top()), view.max);
                 let r = ui.interact(track, id.with("scroll"), Sense::drag());
@@ -367,12 +426,14 @@ pub fn show(
 /// The title bar in `bar`: the ✕ at its left (far from the card's ≡ under its right end, 0.0.26), the name, then `–`
 /// (collapse to the bar) and `□` (bring a collapsed window back; dimmed while it is open). What they asked, and the
 /// name's rect, which a drag moves the window by.
+/// `mouse`: a Lemon editor's window, its virtual mouse on or off; its switch goes left of `–` (0.0.27).
 fn title_bar(
     ui: &mut egui::Ui,
     cx: &crate::ui::UiCtx,
     id: Id,
     bar: Rect,
     (title, ink, minimized): (&str, Color32, bool),
+    mouse: Option<bool>,
 ) -> (Chrome, Rect) {
     let wm = cx.m;
     let h = bar.height();
@@ -427,7 +488,30 @@ fn title_bar(
             }
         }
     }
-    let name = Rect::from_x_y_ranges(x.right()..=mini.left(), bar.y_range());
+    // The virtual mouse's switch: lit (a `text` disc, the icon in the bar's colour) while it is on.
+    let mut name_end = mini.left();
+    if let Some(on) = mouse {
+        let r = mini.translate(vec2(-h, 0.0));
+        name_end = r.left();
+        let response = ui.interact(r, id.with("mouse"), Sense::click());
+        let disc = r.shrink(h * 0.12);
+        let icon_ink = match on {
+            true => {
+                ui.painter().circle_filled(disc.center(), disc.width() / 2.0, text);
+                ink
+            }
+            false => {
+                if response.hovered() {
+                    let lit = Color32::from_white_alpha(40);
+                    ui.painter().circle_filled(r.center(), h * 0.4, lit);
+                }
+                text
+            }
+        };
+        super::lemon_editor::mouse_icon(ui.painter(), disc, icon_ink, wm);
+        chrome.mouse = response.clicked();
+    }
+    let name = Rect::from_x_y_ranges(x.right()..=name_end, bar.y_range());
     let font = wm.font_id(FontSize::Pt8);
     let shown = name.shrink2(vec2(wm.u(0.3), 0.0));
     (ui.painter().with_clip_rect(shown.intersect(ui.clip_rect()))).text(

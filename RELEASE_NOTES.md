@@ -1,29 +1,24 @@
-# Honeydew 0.0.26: multi-select group view, floating windows and Displayer fixes
-
-## Multi-select
-- **Hold two fingers on the track headers or pad names to select a range**: both rows and everything between them are selected. A quick two-finger tap no longer does it.
-- **While you are selecting, no track or pad is current**, so it is clear that you are editing the selection.
-- **The rack shows a group view**:
-  - The header bar uses the colour of the topmost selected track and shows how many are selected.
-  - One line stands for every existing effect on every selected track. Its ≡ menu has **Move up**, **Move down**, **Insert above** and **Insert below**. You can also drag the line.
-  - **Add Module** adds the effect you pick to the bottom of every selected track or pad. A note effect goes to the top. **Insert above** and **Insert below** put the effect before or after every track's existing effects.
-  - Each added effect gets its own line. Moving the big line past an added effect reorders it on every track. Added lines can also be moved or deleted from their ≡ menu.
-  - Sends are never changed, and every action is one undo step.
-- **Selected tracks and pads move together**: when you drag a selected row, all selected rows follow your finger, and the other rows slide aside.
-- **Reordering drum pads slides smoothly**: the dragged pad follows your finger, the other pad names slide aside, and the pads settle into place when you let go.
-- **Selection colours match the theme**: each selected row is outlined in its own channel colour, and the "selected" pill uses the theme's normal colours.
-
-## Floating windows
-- **Lemon Studio plugins work in a floating window**: taps, drags and the mouse reach the plugin. While a plugin is open in a floating window, its rack card shows "In a floating window".
-- **Resize windows freely**: drag the left or right edge to change the width, the bottom edge to change the height, or a bottom corner to change both. A window shorter than its card scrolls with the wheel or the bar on its right.
-- **The ✕ is now at the left of the title bar**, away from the card's ≡ menu.
-- **New Minimize and Maximize buttons**: Minimize collapses the window to its title bar, and Maximize brings a minimized window back.
-- **Floating windows stay behind the keyboard**, the browsers, dialogs and popups. Tapping a window brings it in front of the other windows.
-- **Float is greyed out** when the module already has a floating window.
+# Honeydew 0.0.27: see-through Background mode, Displayer panel, floating Lemon plugins and smoother reordering
 
 ## Displayer
-- **Window mode stays on top of everything**, including the browsers, so it no longer disappears when a browser opens.
-- **The keyboard no longer cuts off the Displayer window.**
-- **Background mode covers the whole screen** at a fixed size, so opening or resizing the keyboard no longer changes it.
-- **The background also shows in the gaps** when both side panels are open: between the track headers and the grid, and around the rack.
-- **The opacity and volume sliders use the theme's normal colour** instead of orange.
+- **Background mode is see-through everywhere**: the beat ruler, the grid lanes, the header columns, the gaps beside the side panels, the keyboard's top bar and a selected clip (short clips too) now let the picture show through, whatever the size of the screen, the keyboard or the panels. Buttons stay solid.
+- **The views under the keyboard and the side rack stay hidden** behind them, so the picture there is not mixed with tracks underneath.
+- **The Displayer panel works like the Humanize and Generator panels**: it floats over the whole screen, the keyboard included, is never cut off, scrolls when it doesn't fit and can be dragged by its background.
+- **Opening a browser no longer hides the Displayer panel.**
+- **The Displayer sliders use the current channel's colour**, like the corner rack button.
+
+## Floating windows
+- **Floating windows stay behind the keyboard's top bar too**, not only behind the keys.
+- **Lemon Studio plugins are live in both places**: the rack card and the floating window both show the plugin and both take taps and drags. The "In a floating window" block is gone.
+- **The virtual mouse in floating Lemon windows**: the mouse button in the title bar turns the window into a touchpad with an arrow cursor and floating Left and Right buttons, as in full screen. Drag their grip to move them.
+- **Large Lemon plugins (Lemon Trio) open at a normal size**: a window opens no taller than most of the room above the keyboard, so its bottom edge is always there to resize it.
+- **Float on a module that already has a window** brings that window to the front and opens it if it was minimized.
+
+## Rack
+- **Module cards have an outline** in the theme's outline grey, expanded or minimized, in the side rack, the floating windows and the group view.
+
+## Multi-select
+- **Open an added effect in the group view**: tap its line to show its full card under it, and tap again to close it. Every change goes to that effect on every selected track or pad, one undo step each.
+- **The "n selected" pill matches the corner rack button**: dark fill, grey outline, and text and ✕ in the current channel's colour.
+- **Reordering pads moves their steps too**: the dragged pad's step row follows your finger with its name, and the other rows, steps included, slide aside.
+- **Smoother group moves**: when you drag a selected track or pad, the other selected rows slide over to join it, and every row slides into its new place when you let go.

@@ -35,10 +35,11 @@ const WINDOW: [f32; 4] = [0.58, 0.5, 0.4, 0.45];
 const PANEL_RECT: &str = "displayer panel";
 /// What is left of a view's backdrop over the background picture: enough to keep a grid's rows apart.
 const BACKDROP_ALPHA: f32 = 0.3;
-/// A backdrop is a fill of the theme's background, control or module colour at least this share of the area wide, or
-/// [`BACKDROP_TALL`] of it high: a lane, a grid, a column; a button is neither.
-const BACKDROP_WIDE: f32 = 0.3;
-const BACKDROP_TALL: f32 = 0.5;
+/// A backdrop is a fill of the theme's background, control or module colour at least [`BACKDROP_LONG`] long one way and
+/// [`BACKDROP_THICK`] the other (U), whatever the layout (0.0.27): a lane, a ruler, a column, a gap, a bar; not a
+/// slider's track. The sizes are the screen's own, so the side panels and the keyboard's height change nothing.
+const BACKDROP_LONG: f32 = 2.0;
+const BACKDROP_THICK: f32 = 0.3;
 
 /// The Displayer's run-time state: its media, the panel's scrub and a pick's error.
 #[derive(Default)]
@@ -55,6 +56,15 @@ pub struct State {
     pending: Option<Pending>,
     /// The window drew this frame: [`after_overlays`] lifts it over the overlays.
     window_shown: bool,
+    /// Where the keyboard panel's shapes start in the views' layer this pass, and its rect ([`chrome_starts`], 0.0.27):
+    /// what the views drew under it is hidden, as the panel hides it without the picture.
+    chrome: Option<(usize, Rect)>,
+}
+
+/// Before the keyboard panel draws (the transport bar, the keys) over `panel` in `ui`'s layer: what the views drew
+/// under it stays hidden once the panel turns see-through over the background (0.0.27). `None`: the panel is hidden.
+pub fn chrome_starts(state: &mut State, ui: &egui::Ui, panel: Option<Rect>) {
+    state.chrome = panel.map(|r| (next_shape(ui).0, r));
 }
 
 /// The background between [`over_views`] and [`after_overlays`].
@@ -62,6 +72,8 @@ struct Pending {
     layer: LayerId,
     at: ShapeIdx,
     views_end: usize,
+    /// [`State::chrome`] as the views ended.
+    chrome: Option<(usize, Rect)>,
     picture: (egui::TextureId, egui::Vec2),
     fit: Fit,
     opacity: f32,
@@ -202,6 +214,7 @@ pub fn over_views(
                     layer,
                     at,
                     views_end,
+                    chrome: state.chrome.filter(|&(from, _)| from <= views_end),
                     picture,
                     fit: s.fit,
                     opacity,
@@ -336,7 +349,8 @@ pub fn after_overlays(state: &mut State, ctx: &egui::Context, cx: &UiCtx) {
 /// The background: the picture at its opacity into the place kept under the views, over the whole screen whatever the
 /// keyboard does (0.0.26), and the views' backdrops drawn since made see-through over it ([`BACKDROP_ALPHA`]), so that
 /// their notes, clips and controls show on the picture; of the side rack's shapes (`rack`, a range in the layer) its
-/// backdrop alone.
+/// backdrop alone. What the keyboard panel or the side rack covers of the views is hidden (0.0.27): through a
+/// see-through panel it would show, and stack into a solid black.
 fn behind(ctx: &egui::Context, cx: &UiCtx, p: &Pending, rack: Option<RackShapes>) {
     let c = &cx.theme.colors;
     let backdrops = [
@@ -345,11 +359,9 @@ fn behind(ctx: &egui::Context, cx: &UiCtx, p: &Pending, rack: Option<RackShapes>
         c.module_fill.to_color32(),
     ];
     let screen = ctx.content_rect();
+    let u = cx.m.u(1.0);
+    let size = (u * BACKDROP_LONG, u * BACKDROP_THICK);
     let ((texture, texture_size), at) = (p.picture, p.at);
-    let size = (
-        screen.width() * BACKDROP_WIDE,
-        screen.height() * BACKDROP_TALL,
-    );
     let tint = Color32::from_white_alpha((p.opacity * 255.0).round() as u8);
     let to = placed((texture_size.x, texture_size.y), screen, p.fit);
     let picture = Shape::image(texture, to, uv(), tint);
@@ -359,17 +371,28 @@ fn behind(ctx: &egui::Context, cx: &UiCtx, p: &Pending, rack: Option<RackShapes>
         if at.0 >= end {
             return;
         }
+        let rack_from = rack.map_or(end, |r| r.from.max(p.views_end));
         for i in at.0 + 1..p.views_end.min(end) {
             list.mutate_shape(ShapeIdx(i), |clipped| {
-                let clip = clipped.clip_rect.intersect(screen);
-                see_through(&mut clipped.shape, &backdrops, size, clip);
+                // The views' own under the keyboard panel, and anything under the side rack.
+                let mut clip = clipped.clip_rect;
+                if let Some((from, panel)) = p.chrome
+                    && i < from
+                {
+                    clip = hidden_under(clip, panel);
+                }
+                if let Some(r) = rack.filter(|_| i < rack_from) {
+                    clip = hidden_under(clip, r.rect);
+                }
+                clipped.clip_rect = clip;
+                see_through(&mut clipped.shape, &backdrops, size);
             });
         }
         // The rack's backdrop, the fill of its whole rect in whatever colour stands out against the channel's, and
         // not its cards (0.0.26).
         if let Some(r) = rack {
             let whole = r.rect.shrink(1.0);
-            for i in r.from.max(p.views_end)..r.end.min(end) {
+            for i in rack_from..r.end.min(end) {
                 list.mutate_shape(ShapeIdx(i), |clipped| {
                     if let Shape::Rect(s) = &mut clipped.shape
                         && s.brush.is_none()
@@ -384,24 +407,41 @@ fn behind(ctx: &egui::Context, cx: &UiCtx, p: &Pending, rack: Option<RackShapes>
     });
 }
 
-/// A backdrop in `shape` made see-through: a fill of one of `backdrops` at least `wide` wide or `tall` high (see
-/// [`BACKDROP_WIDE`]), or as big a share of its clip (`clip`) while that is no small box: a lane of a grid that both
-/// side panels narrow, a header column's band (0.0.26).
-fn see_through(shape: &mut Shape, backdrops: &[Color32], (wide, tall): (f32, f32), clip: Rect) {
+/// `clip` less what `cover` (a band across the screen's bottom, or a panel at its right) hides of it: cut at the
+/// cover's edge, or nothing when the cover holds it all.
+fn hidden_under(clip: Rect, cover: Rect) -> Rect {
+    if !clip.intersects(cover) {
+        return clip;
+    }
+    if cover.contains_rect(clip) {
+        return Rect::NOTHING;
+    }
+    // Whichever cut keeps more of the clip: above the cover, or left of it.
+    let above = clip.with_max_y(cover.top().max(clip.top()));
+    let left = clip.with_max_x(cover.left().max(clip.left()));
+    let below_spans = cover.left() <= clip.left() && cover.right() >= clip.right();
+    let right_spans = cover.top() <= clip.top() && cover.bottom() >= clip.bottom();
+    match (below_spans, right_spans) {
+        (true, false) => above,
+        (false, true) => left,
+        _ if above.area() >= left.area() => above,
+        _ => left,
+    }
+}
+
+/// A backdrop in `shape` made see-through: a fill of one of `backdrops` at least `long` long one way and `thick` the
+/// other ([`BACKDROP_LONG`]), in points.
+fn see_through(shape: &mut Shape, backdrops: &[Color32], (long, thick): (f32, f32)) {
     match shape {
         Shape::Vec(shapes) => {
             for s in shapes {
-                see_through(s, backdrops, (wide, tall), clip);
+                see_through(s, backdrops, (long, thick));
             }
         }
         Shape::Rect(r) => {
             let (w, h) = (r.rect.width(), r.rect.height());
-            let big = w >= wide || h >= tall;
-            // A clip at least half the backdrop's least size both ways: a column, a view, not a button's box.
-            let room = clip.width() >= wide / 2.0 && clip.height() >= tall / 2.0
-                || clip.height() >= tall && clip.width() >= wide / 4.0;
-            let share = w >= clip.width() * BACKDROP_WIDE || h >= clip.height() * BACKDROP_TALL;
-            if (big || room && share) && r.brush.is_none() && backdrops.contains(&r.fill) {
+            let backdrop = w.max(h) >= long && w.min(h) >= thick;
+            if backdrop && r.brush.is_none() && backdrops.contains(&r.fill) {
                 r.fill = r.fill.gamma_multiply(BACKDROP_ALPHA);
             }
         }
@@ -454,7 +494,8 @@ fn clock(secs: f64) -> String {
 }
 
 /// Shows the panel. Its X, Escape or the Displayer button close it.
-pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Nav> {
+/// `top`: no overlay is over it, so Escape and Back are its own.
+pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -> Option<Nav> {
     let ctx = ui.ctx().clone();
     let (theme, m) = (app.cx.theme, app.cx.m);
     let c = &theme.colors;
@@ -463,8 +504,9 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
         c.background.to_color32(),
         c.menu_fill.to_color32(),
     );
-    // The sliders in the theme's text colour, as the app's other sliders that belong to no channel (0.0.26).
-    let accent = c.text.to_color32();
+    // The sliders in the current channel's colour, as the rack tab's icon (0.0.27).
+    let hue = app.song.channels.get(*app.selected).map_or(0.0, |ch| ch.hue);
+    let accent = crate::theme::channel_color(hue, theme).to_color32();
     let s = &mut app.settings.displayer;
     let video = s.source == Source::Video;
     // Source, file, the picks, Display, Opacity and Fit, the video's four, and the window's size for a window.
@@ -477,15 +519,20 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
         };
     let want = m.u(2.0 * PAD + rows * (ROW + GAP) + 0.5);
     let area = app.regions.area;
-    let width = m.u(PANEL_W).min(area.width());
-    let height = want.min(area.height());
+    // As the Humanize panel (0.0.27): over the whole screen, the keyboard included, so the keyboard never cuts it; at
+    // most the screen less 1 U tall, its rows scrolling when they do not fit.
+    let screen = ctx.content_rect();
+    let width = m.u(PANEL_W).min(screen.width() - m.u(1.0));
+    let height = want.min(screen.height() - m.u(1.0));
     let id = Id::new("displayer panel");
     // At the views' top right, or where its drags moved it.
-    let home = Rect::from_min_size(pos2(area.right() - width, area.top()), vec2(width, height));
-    let screen = ctx.content_rect();
+    let home = Rect::from_min_size(
+        pos2(area.right() - width, area.top().max(screen.top() + m.u(0.5))),
+        vec2(width, height),
+    );
     let rect = crate::ui::dialog::moved(&ctx, id, home, screen);
     ctx.data_mut(|d| d.insert_temp(Id::new(PANEL_RECT), rect));
-    let mut close = crate::ui::close_pressed(&ctx);
+    let mut close = top && crate::ui::close_pressed(&ctx);
     let mut scrub = None;
     let mut pick = None;
     egui::Area::new(id)
