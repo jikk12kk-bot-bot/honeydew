@@ -247,7 +247,9 @@ impl NoteEffectRack {
 /// so that its note-off does not cut the next one short (full-length steps, which touched, moved a hair apart the
 /// wrong way). Notes on one beat and lone note-offs (velocity 0) stay as they are.
 fn end_overlaps(notes: &mut [Note]) {
-    let mut order: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].velocity > 0).collect();
+    let mut order: Vec<usize> = (0..notes.len())
+        .filter(|&i| notes[i].velocity > 0)
+        .collect();
     order.sort_by(|&a, &b| {
         (notes[a].pitch.cmp(&notes[b].pitch)).then(notes[a].start.total_cmp(&notes[b].start))
     });
@@ -372,7 +374,11 @@ fn events_from_notes(notes: Vec<Note>) -> Vec<InputNoteEvent> {
             let on = InputNoteEvent::on(note.start, note.pitch, note.velocity);
             events.push(on.with_pan(note.pan).with_tag(note.tag));
         }
-        events.push(InputNoteEvent::off(note.end, note.pitch).with_pan(note.pan).with_tag(note.tag));
+        events.push(
+            InputNoteEvent::off(note.end, note.pitch)
+                .with_pan(note.pan)
+                .with_tag(note.tag),
+        );
     }
     crate::sequencer::sort_note_events(&mut events);
     events

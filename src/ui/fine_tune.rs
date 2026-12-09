@@ -90,40 +90,41 @@ pub fn param(song: &Song, channel: usize, target: AutomationTarget) -> Option<Pa
     let ch = song.channels.get(channel)?;
     ch.param(target)?;
     let index = usize::try_from(target.param);
-    let (scope, spec, reset, note_effect): (std::borrow::Cow<str>, _, _, _) = match target.instance_id {
-        0 => {
-            let (spec, reset) = match target.param {
-                0x2000..=0x2FFF => (CHANNEL_PARAMS[0], widgets::UNITY),
-                1 => (CHANNEL_PARAMS[1], 0.5),
-                _ => (*CHANNEL_PARAMS.get(index.ok()?)?, widgets::UNITY),
-            };
-            ("Channel".into(), spec, reset, false)
-        }
-        id if id < 0 => {
-            ch.drum_kit.as_ref()?.slot_by_id(id.unsigned_abs())?;
-            // As its automation lanes name it: the pad's name, else its sample's.
-            let pad = ch.pad_name(id.unsigned_abs());
-            let i = index.ok()?;
-            (
-                pad.unwrap_or_default(),
-                *DRUM_SLOT_PARAMS.get(i)?,
-                *PAD_RESETS.get(i)?,
-                false,
-            )
-        }
-        id => {
-            let instance = ch.rack.get(id)?;
-            let module = module_spec(instance.type_id)?;
-            let spec = match index {
-                Ok(i) => instance.param_spec(i)?,
-                // −1, −2, −3: Post Gain, Mix, Wet Pan.
-                Err(_) => *COMMON_PARAMS.get(usize::try_from(-1 - target.param).ok()?)?,
-            };
-            let note = module.role == Role::NoteEffect
-                || honeydew_audio::lemon::rebuilds(instance.type_id, target.param);
-            (instance.title().into(), spec, spec.default, note)
-        }
-    };
+    let (scope, spec, reset, note_effect): (std::borrow::Cow<str>, _, _, _) =
+        match target.instance_id {
+            0 => {
+                let (spec, reset) = match target.param {
+                    0x2000..=0x2FFF => (CHANNEL_PARAMS[0], widgets::UNITY),
+                    1 => (CHANNEL_PARAMS[1], 0.5),
+                    _ => (*CHANNEL_PARAMS.get(index.ok()?)?, widgets::UNITY),
+                };
+                ("Channel".into(), spec, reset, false)
+            }
+            id if id < 0 => {
+                ch.drum_kit.as_ref()?.slot_by_id(id.unsigned_abs())?;
+                // As its automation lanes name it: the pad's name, else its sample's.
+                let pad = ch.pad_name(id.unsigned_abs());
+                let i = index.ok()?;
+                (
+                    pad.unwrap_or_default(),
+                    *DRUM_SLOT_PARAMS.get(i)?,
+                    *PAD_RESETS.get(i)?,
+                    false,
+                )
+            }
+            id => {
+                let instance = ch.rack.get(id)?;
+                let module = module_spec(instance.type_id)?;
+                let spec = match index {
+                    Ok(i) => instance.param_spec(i)?,
+                    // −1, −2, −3: Post Gain, Mix, Wet Pan.
+                    Err(_) => *COMMON_PARAMS.get(usize::try_from(-1 - target.param).ok()?)?,
+                };
+                let note = module.role == Role::NoteEffect
+                    || honeydew_audio::lemon::rebuilds(instance.type_id, target.param);
+                (instance.title().into(), spec, spec.default, note)
+            }
+        };
     if !supported(target, Some(&spec)) {
         return None;
     }

@@ -78,7 +78,8 @@ impl DrumKit {
         if !slot.file.custom_pad_name.is_empty() || slot.pad_name().is_empty() {
             return slot.display_name().into();
         }
-        let named = |s: &&SamplerSlot| s.file.custom_pad_name.is_empty() && s.pad_name() == slot.pad_name();
+        let named =
+            |s: &&SamplerSlot| s.file.custom_pad_name.is_empty() && s.pad_name() == slot.pad_name();
         match self.slots[..pad].iter().filter(named).count() {
             0 => slot.pad_name().into(),
             earlier => format!("{} {}", slot.pad_name(), earlier + 1).into(),

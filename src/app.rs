@@ -2523,8 +2523,10 @@ impl HoneydewApp {
                 // The Displayer's media follows the transport, its panel open or not: at the drawn playhead, the tick
                 // heard now (behind the engine's by the output's latency, the buffer's too), so the picture is in step
                 // with the sound, as the meters and analyzers are.
-                let heard = (snapshot.as_ref())
-                    .map_or(0, |s| s.transport_tick.saturating_add_signed(self.audio.playhead_lead()));
+                let heard = (snapshot.as_ref()).map_or(0, |s| {
+                    s.transport_tick
+                        .saturating_add_signed(self.audio.playhead_lead())
+                });
                 views::displayer::frame(
                     &mut self.slots.displayer,
                     ui.ctx(),
@@ -2717,7 +2719,8 @@ impl HoneydewApp {
                 // The Displayer's background behind the views, or its window over them and in front of the transport
                 // bar and the keys (which it keeps its size over as the keyboard moves), under the overlays.
                 let stage = (regions.area).with_max_y(
-                    (regions.screen.bottom() - regions.transport.height()).max(regions.area.bottom()),
+                    (regions.screen.bottom() - regions.transport.height())
+                        .max(regions.area.bottom()),
                 );
                 views::displayer::over_views(
                     &mut self.slots.displayer,

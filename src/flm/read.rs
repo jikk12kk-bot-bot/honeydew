@@ -58,7 +58,6 @@ pub fn read_with_notices(bytes: &[u8]) -> Result<(Song, Vec<String>), FlmError> 
     Ok((song, reader.notices))
 }
 
-
 /// Note Echo's module type: its Repetitions count to 64 here and to 32 in the file ([`Reader::module`],
 /// `flm::write`).
 pub(super) const NOTE_ECHO: u16 = 47;
@@ -918,7 +917,11 @@ impl Reader {
                 b"HDKp" => module.key_pad = child.reader().u32().ok(),
                 // Honeydew's own Note Echo Repetitions past FL Studio Mobile's 32 (`flm::write`).
                 b"HDEr" if type_id == NOTE_ECHO => {
-                    echo_repetitions = child.reader().f32().ok().filter(|v| (0.0..=1.0).contains(v));
+                    echo_repetitions = child
+                        .reader()
+                        .f32()
+                        .ok()
+                        .filter(|v| (0.0..=1.0).contains(v));
                 }
                 b"PSTA" if plugin::is_plugin(type_id) => {
                     self.charge(child.payload.len(), &child.path)?;

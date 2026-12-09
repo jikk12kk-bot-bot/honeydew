@@ -615,9 +615,17 @@ fn honeydew_numbers_the_pad_names_it_gave_twice_but_never_a_typed_one() {
         kit.insert_slot(kit.slots.len(), slot(folder, custom));
     }
     let names: Vec<_> = (0..kit.slots.len()).map(|i| kit.numbered_name(i)).collect();
-    assert_eq!(names, ["Kick", "Snare", "Kick 2", "Kick", "Kick 3", "", "Mine", "Mine"]);
+    assert_eq!(
+        names,
+        [
+            "Kick", "Snare", "Kick 2", "Kick", "Kick 3", "", "Mine", "Mine"
+        ]
+    );
     assert_eq!(kit.numbered_name(99), "");
-    assert_eq!(kit.numbered_name_of(kit.slots[2].file.id).as_deref(), Some("Kick 2"));
+    assert_eq!(
+        kit.numbered_name_of(kit.slots[2].file.id).as_deref(),
+        Some("Kick 2")
+    );
 }
 
 #[test]
