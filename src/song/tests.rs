@@ -2374,9 +2374,16 @@ fn note_echo_repetitions_past_32_and_their_automation_survive_a_save() {
         let saved = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
         let channel = &saved.channels[1];
         let module = channel.rack.get(echo).unwrap();
-        assert_eq!(module.params[1], repetitions / 64.0, "{repetitions} repetitions");
+        assert_eq!(
+            module.params[1],
+            repetitions / 64.0,
+            "{repetitions} repetitions"
+        );
         let lane = (channel.lanes.iter())
-            .find(|l| l.target.is_some_and(|t| t.instance_id == echo && t.param == 1))
+            .find(|l| {
+                l.target
+                    .is_some_and(|t| t.instance_id == echo && t.param == 1)
+            })
             .unwrap();
         let values: Vec<f32> = (lane.clips[0].events.iter())
             .filter_map(|e| match e {
@@ -2386,7 +2393,10 @@ fn note_echo_repetitions_past_32_and_their_automation_survive_a_save() {
             .collect();
         assert_eq!(values.len(), 2, "{repetitions} repetitions");
         for (value, point) in values.iter().zip(points) {
-            assert!((value - point).abs() < 1e-4, "{repetitions}: {value} vs {point}");
+            assert!(
+                (value - point).abs() < 1e-4,
+                "{repetitions}: {value} vs {point}"
+            );
         }
         let module = song.channels[1].rack.get(echo).unwrap();
         let preset = crate::flm::read_preset(&crate::flm::write_preset(module).unwrap(), None);
