@@ -331,7 +331,7 @@ pub fn set_rate(rate: u32) {
 pub fn instantiate(channel_id: i32, instance_id: i32, uid: &str) -> Result<ModuleInstance, String> {
     with(|host| {
         let entry = (host.entries.iter())
-            .find(|e| e.desc.uid() == uid)
+            .find(|e| super::same_id(&e.desc.uid(), uid))
             .ok_or_else(|| format!("{uid} is not installed"))?;
         let (desc, file) = (entry.desc.clone(), entry.file.clone());
         let plugin = start_instance(&file, &desc, None, host.rate_or_start())?;
@@ -500,7 +500,7 @@ impl Host {
         let same = |e: &&Entry| e.desc.format == format;
         let file = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or(p).to_lowercase();
         let entries = || self.entries.iter().filter(same);
-        (entries().find(|e| !plugin.id.is_empty() && e.desc.id.eq_ignore_ascii_case(&plugin.id)))
+        (entries().find(|e| !plugin.id.is_empty() && super::same_id(&e.desc.id, &plugin.id)))
             .or_else(|| {
                 entries().find(|e| {
                     !plugin.path.is_empty()

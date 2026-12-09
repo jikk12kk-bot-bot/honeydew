@@ -1057,7 +1057,7 @@ mod tests {
         // Pitch Offset +6, Pitch Drift +2 and a 9th echo: every marker moves more than a pixel.
         rig.module.params[5] = 0.625;
         rig.module.params[8] = 14.0 / 24.0;
-        rig.module.params[1] = 9.0 / 32.0;
+        rig.module.params[1] = 9.0 / 64.0;
         rig.frame(vec![]);
         let (after, now) = (targets(&rig), centres(&rig));
         assert_eq!(now.len(), 10);

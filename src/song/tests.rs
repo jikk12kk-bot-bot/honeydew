@@ -2344,3 +2344,33 @@ fn a_cloned_pads_rack_is_a_copy_with_its_own_ids() {
     assert_eq!(rack.last_instance_id, 7);
     assert_eq!(rack.chain(Some(1)).count(), 2, "the original keeps its own");
 }
+
+#[test]
+fn note_echo_repetitions_past_32_and_their_automation_survive_a_save() {
+    for (repetitions, points) in [(8.0, [0.125, 0.5]), (40.0, [0.25, 0.75]), (64.0, [0.0, 1.0])] {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Instrument);
+        let channel = song.channel_mut(1).unwrap();
+        let echo = channel.rack.add(47);
+        channel.rack.get_mut(echo).unwrap().params[1] = repetitions / 64.0;
+        let lane = channel.add_automation_lane(AutomationTarget {
+            instance_id: echo,
+            param: 1,
+        });
+        let mut automation = clip(0, 4.0, 4.0, 0.0);
+        automation.events = (points.iter().zip([0, 128]))
+            .map(|(&value, pos)| Event::Automation {
+                pos,
+                value,
+                control: true,
+            })
+            .collect();
+        lane.clips.push(automation);
+        lane.last_clip_id = 1;
+        let saved = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+        assert_eq!(saved, song, "{repetitions} repetitions");
+        let module = song.channels[1].rack.get(echo).unwrap();
+        let preset = crate::flm::read_preset(&crate::flm::write_preset(module).unwrap(), None);
+        assert_eq!(preset.unwrap().params[1], repetitions / 64.0);
+    }
+}

@@ -114,7 +114,7 @@ fn live_keys_play_as_the_same_notes_sequenced_through_echo_and_the_arpeggiator()
         &mut song,
         0,
         47,
-        &[(1, 1.0 / 32.0), (3, echo), (4, 1.0), (11, 0.0)],
+        &[(1, 1.0 / 64.0), (3, echo), (4, 1.0), (11, 0.0)],
     );
     insert(&mut song, 0, 51, &[(1, 2.0 / 7.0), (10, 2.0 / 23.0)]);
     let mut sequenced = song.clone();

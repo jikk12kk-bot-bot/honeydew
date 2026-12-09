@@ -467,7 +467,18 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
     for lane in lanes {
         let tempo = channel.kind == ChannelKind::Master && lane.target == Some(TEMPO_TARGET);
         let id = if tempo { *b"HDTk" } else { *b"TRKH" };
-        writer.chunk(id, |writer| write_lane(writer, lane))?;
+        if super::read::echo_repetitions_target(channel, lane.target) {
+            let (lane, honeydew) = echo_file_lane(lane);
+            writer.chunk(id, |writer| {
+                write_lane(writer, &lane)?;
+                if honeydew {
+                    writer.chunk(*b"HDEh", |_| Ok(()))?;
+                }
+                Ok(())
+            })?;
+        } else {
+            writer.chunk(id, |writer| write_lane(writer, lane))?;
+        }
     }
     // Honeydew's own MIDI input, only when set (`flm::read` reads it back; FL Studio Mobile skips it): `vstr32` the
     // device ("" for All) and `u32` the MIDI channel 1…16 (0 for All).
@@ -515,6 +526,23 @@ fn write_send(writer: &mut ChunkWriter, send: &SendState) -> Result<(), FlmError
     writer.f32(send.level_init)?;
     writer.f32(send.level)?;
     writer.raw(&send.extra)
+}
+
+/// A Note Echo Repetitions automation lane as the file has it: FL Studio Mobile's values (round(32v), twice
+/// Honeydew's round(64v)) while every point is at most 32 repetitions; else Honeydew's as they are, and `true` for the
+/// `HDEh` that says so (`flm::read`, which halves the values of a lane without one).
+fn echo_file_lane(lane: &Lane) -> (Lane, bool) {
+    let points = || lane.clips.iter().flat_map(|clip| &clip.events);
+    let past = points().any(|event| matches!(event, Event::Automation { value, .. } if *value > 0.5));
+    let mut lane = lane.clone();
+    if !past {
+        for event in lane.clips.iter_mut().flat_map(|clip| &mut clip.events) {
+            if let Event::Automation { value, .. } = event {
+                *value *= 2.0;
+            }
+        }
+    }
+    (lane, past)
 }
 
 /// The `DESc` target of a lane: (instance, file param) for automation, else −1 and −1 (audio: 0).

@@ -672,11 +672,13 @@ impl HoneydewApp {
     pub(super) fn insert_plugin_channel(&mut self, at: usize, uid: &str, tick: u64) {
         let name = crate::plugins::available()
             .into_iter()
-            .find(|p| p.uid == uid && p.kind == crate::plugins::PluginKind::Instrument)
+            .find(|p| {
+                crate::plugins::same_id(&p.uid, uid) && p.kind == crate::plugins::PluginKind::Instrument
+            })
             .map(|p| p.name)
             .or_else(|| {
                 (crate::plugins::builtin::all().iter())
-                    .find(|p| p.uid == uid && p.instrument())
+                    .find(|p| crate::plugins::same_id(p.uid, uid) && p.instrument())
                     .map(|p| p.name.to_owned())
             });
         let Some(plugin_name) = name else {

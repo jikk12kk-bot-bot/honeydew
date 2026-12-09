@@ -58,29 +58,37 @@ const ENTRIES: &[*const c_void] = &lemon_plugins![
 /// Each one's VST3 copy's class id, by CLAP id: upstream's `Vst3Plugin::VST3_CLASS_ID` (`plugins/*/src/lib.rs`), which
 /// the `linked` build leaves out. A plugin not here has no VST3 copy to know.
 const VST3_CLASSES: &[(&str, &[u8; 16])] = &[
-    ("org.openstudio.open-3x-osc", b"OpenStudio3xOsc!"),
-    ("org.openstudio.open-sampler", b"OpenStudioSamplr"),
-    ("org.openstudio.open-parametric-eq-2", b"OpenStudioParEQ2"),
-    ("org.openstudio.lemon-soft-clipper", b"LemonStudioClipr"),
-    ("org.openstudio.lemon-fast-distortion", b"LemonStudioFDist"),
-    ("org.openstudio.lemon-balance", b"LemonStudioBalnc"),
-    ("org.openstudio.lemon-stereo-enhancer", b"LemonStudioStEnh"),
+    ("org.lemonstudio.lemon-trio", b"LemonStudioTrio!"),
+    ("org.lemonstudio.lemon-sampler", b"LemonStudioSmplr"),
+    ("org.lemonstudio.lemon-parametric-eq", b"LemonStudioParEQ"),
+    ("org.lemonstudio.lemon-soft-clipper", b"LemonStudioClipr"),
+    ("org.lemonstudio.lemon-fast-distortion", b"LemonStudioFDist"),
+    ("org.lemonstudio.lemon-balance", b"LemonStudioBalnc"),
+    ("org.lemonstudio.lemon-stereo-enhancer", b"LemonStudioStEnh"),
     (
-        "org.openstudio.lemon-transient-processor",
+        "org.lemonstudio.lemon-transient-processor",
         b"LemonStudioTrPro",
     ),
-    ("org.openstudio.lemon-chorus", b"LemonStudioChrus"),
-    ("org.openstudio.lemon-stereo-shaper", b"LemonStudioStShp"),
-    ("org.openstudio.lemon-filter", b"LemonStudioFiltr"),
-    ("org.openstudio.lemon-flanger", b"LemonStudioFlngr"),
-    ("org.openstudio.lemon-phaser", b"LemonStudioPhasr"),
-    ("org.openstudio.lemon-delay", b"LemonStudioDelay"),
-    ("org.openstudio.lemon-vocoder", b"LemonStudioVocdr"),
-    ("org.openstudio.press", b"LemonStudioPress"),
-    ("org.openstudio.pulp-filter", b"LemonStudioPulpF"),
-    ("org.openstudio.citrus", b"LemonStudioCitrs"),
-    ("org.openstudio.lemon-drum-sampler", b"LemonStudioDrums"),
-    ("org.openstudio.lemon-slicer", b"LemonStudioSlicr"),
+    ("org.lemonstudio.lemon-chorus", b"LemonStudioChrus"),
+    ("org.lemonstudio.lemon-stereo-shaper", b"LemonStudioStShp"),
+    ("org.lemonstudio.lemon-filter", b"LemonStudioFiltr"),
+    ("org.lemonstudio.lemon-flanger", b"LemonStudioFlngr"),
+    ("org.lemonstudio.lemon-phaser", b"LemonStudioPhasr"),
+    ("org.lemonstudio.lemon-delay", b"LemonStudioDelay"),
+    ("org.lemonstudio.lemon-vocoder", b"LemonStudioVocdr"),
+    ("org.lemonstudio.press", b"LemonStudioPress"),
+    ("org.lemonstudio.pulp-filter", b"LemonStudioPulpF"),
+    ("org.lemonstudio.citrus", b"LemonStudioCitrs"),
+    ("org.lemonstudio.lemon-drum-sampler", b"LemonStudioDrums"),
+    ("org.lemonstudio.lemon-slicer", b"LemonStudioSlicr"),
+];
+
+/// The VST3 class ids upstream's copies had before Lemon Studio `385da7a`, by CLAP id: an installed copy that old is
+/// still the built-in plugin.
+const OLD_VST3_CLASSES: [(&str, &[u8; 16]); 3] = [
+    ("org.lemonstudio.lemon-trio", b"OpenStudio3xOsc!"),
+    ("org.lemonstudio.lemon-sampler", b"OpenStudioSamplr"),
+    ("org.lemonstudio.lemon-parametric-eq", b"OpenStudioParEQ2"),
 ];
 
 /// The editor size of a plugin that reports none.
@@ -133,13 +141,17 @@ impl Builtin {
         })
     }
 
-    /// Whether a plugin of `format` with `id` is this one (its CLAP id, or its VST3 copy's class id).
+    /// Whether a plugin of `format` with `id` is this one (its CLAP id, or its VST3 copy's class id), by its id now or
+    /// its id before Lemon Studio renamed its plugins ([`super::same_id`], [`OLD_VST3_CLASSES`]).
     fn is(&self, format: &str, id: &str) -> bool {
+        let hex = |class: &[u8; 16]| class.iter().map(|b| format!("{b:02X}")).collect::<String>();
+        let old = (OLD_VST3_CLASSES.iter()).find(|(clap, _)| *clap == self.clap_id());
         match (format, self.vst3_class) {
-            ("clap", _) => id.eq_ignore_ascii_case(self.clap_id()),
-            ("vst3", Some(class)) => id.eq_ignore_ascii_case(
-                &class.iter().map(|b| format!("{b:02X}")).collect::<String>(),
-            ),
+            ("clap", _) => super::same_id(id, self.clap_id()),
+            ("vst3", Some(class)) => {
+                id.eq_ignore_ascii_case(&hex(class))
+                    || old.is_some_and(|(_, class)| id.eq_ignore_ascii_case(&hex(class)))
+            }
             _ => false,
         }
     }
@@ -206,8 +218,8 @@ pub fn of(plugin: &PluginRef) -> Option<&'static Builtin> {
 /// The controllers (0.4.9), by CLAP id: they put out a value (MIDI, `os_clap`'s `control_fx`) that their
 /// link sets a param of the song to (`crate::audio_engine`'s modulation), as a Modulator's target is.
 const CONTROLLERS: [&str; 2] = [
-    "org.openstudio.lemon-formula-controller",
-    "org.openstudio.lemon-peak-controller",
+    "org.lemonstudio.lemon-formula-controller",
+    "org.lemonstudio.lemon-peak-controller",
 ];
 
 /// Whether a module's `plugin` is a built-in controller ([`CONTROLLERS`]).
@@ -235,20 +247,20 @@ mod tests {
             [
                 (
                     "Lemon Trio",
-                    "clap:org.openstudio.open-3x-osc",
-                    Some(*b"OpenStudio3xOsc!"),
+                    "clap:org.lemonstudio.lemon-trio",
+                    Some(*b"LemonStudioTrio!"),
                     (lemon_3x_osc::view::EDITOR_W, lemon_3x_osc::view::EDITOR_H)
                 ),
                 (
                     "Lemon Sampler",
-                    "clap:org.openstudio.open-sampler",
-                    Some(*b"OpenStudioSamplr"),
+                    "clap:org.lemonstudio.lemon-sampler",
+                    Some(*b"LemonStudioSmplr"),
                     (lemon_sampler::view::EDITOR_W, lemon_sampler::view::EDITOR_H)
                 ),
                 (
                     "Lemon Parametric EQ",
-                    "clap:org.openstudio.open-parametric-eq-2",
-                    Some(*b"OpenStudioParEQ2"),
+                    "clap:org.lemonstudio.lemon-parametric-eq",
+                    Some(*b"LemonStudioParEQ"),
                     (
                         lemon_parametric_eq_2::view::W,
                         lemon_parametric_eq_2::view::H
@@ -256,37 +268,37 @@ mod tests {
                 ),
                 (
                     "Lemon Formula Controller",
-                    "clap:org.openstudio.lemon-formula-controller",
+                    "clap:org.lemonstudio.lemon-formula-controller",
                     None,
                     (486, 159)
                 ),
                 (
                     "Lemon Peak Controller",
-                    "clap:org.openstudio.lemon-peak-controller",
+                    "clap:org.lemonstudio.lemon-peak-controller",
                     None,
                     (731, 159)
                 ),
                 (
                     "Tesla",
-                    "clap:org.openstudio.tesla",
+                    "clap:org.lemonstudio.tesla",
                     None,
                     (tesla::view::W, tesla::view::H)
                 ),
                 (
                     "Citrus",
-                    "clap:org.openstudio.citrus",
+                    "clap:org.lemonstudio.citrus",
                     Some(*b"LemonStudioCitrs"),
                     (citrus::view::W, citrus::view::H)
                 ),
                 (
                     "Lemon Drum Sampler",
-                    "clap:org.openstudio.lemon-drum-sampler",
+                    "clap:org.lemonstudio.lemon-drum-sampler",
                     Some(*b"LemonStudioDrums"),
                     (lemon_drum_sampler::view::W, lemon_drum_sampler::view::H)
                 ),
                 (
                     "Lemon Slicer",
-                    "clap:org.openstudio.lemon-slicer",
+                    "clap:org.lemonstudio.lemon-slicer",
                     Some(*b"LemonStudioSlicr"),
                     (lemon_slicer::view::W, lemon_slicer::view::H)
                 ),
@@ -306,7 +318,7 @@ mod tests {
         let row = |name, id: &str, class: &str| {
             (
                 name,
-                format!("clap:org.openstudio.{id}"),
+                format!("clap:org.lemonstudio.{id}"),
                 Some(class.to_owned()),
             )
         };

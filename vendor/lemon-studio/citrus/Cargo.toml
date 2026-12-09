@@ -30,9 +30,12 @@ miniz_oxide = "0.8"
 serde = "1"
 serde_json = "1"
 tiny-skia = "0.11"
+# The harmonics editor's single-cycle open / save dialogs: rfd's, or Honeydew's own picker where it answers
+# (`host-rfd`).
+rfd = { package = "host-rfd", path = "../host-rfd" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Controls", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_System_LibraryLoader"] }
 
 # Upstream allows a lint that Rust 1.91 (Honeydew's CI) does not know yet; with `embed` the Win32 editor goes unused on
 # Windows.

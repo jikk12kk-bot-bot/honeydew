@@ -829,7 +829,7 @@ fn a_drum_note_echo_repeats_the_hit_on_its_pad() {
     hits(&mut song, [hit(0, 0)]);
     // One repeat, `Delay (sync)` at 1 beat (as `live::tests`), Sync on.
     let delay = (0.96875_f32 / 7.96875).sqrt();
-    note_effect(&mut song, 47, &[(1, 1.0 / 32.0), (3, delay), (4, 1.0)]);
+    note_effect(&mut song, 47, &[(1, 1.0 / 64.0), (3, delay), (4, 1.0)]);
     let output = play(&song, 2 * BEAT);
     let runs = onsets(&output);
     assert_eq!(runs.len(), 2, "{runs:?}");
@@ -958,4 +958,21 @@ fn a_pads_midi_send_plays_its_hits_on_the_target_as_its_note() {
     render(&mut engine, 1000);
     assert_eq!(engine.sounding(2), 1 << key);
     assert!(strip_peak(&engine, 2) > 0.01, "the target plays it");
+}
+
+/// A hit the channel's Randomizer moves early still holds for its step and then releases: it is found by its tag, not
+/// by its beat (a hit a hair before its step found none and rang its whole sample).
+#[test]
+fn a_hit_the_randomizer_moves_early_still_ends_after_its_step() {
+    let mut song = kit(&["dc"]);
+    slots(&mut song)[0].params[9] = 0.0; // EG R: instant
+    hits(&mut song, [hit(128, 0)]);
+    note_effect(&mut song, 49, &[(1, 0.0), (2, 0.0), (3, 0.0), (4, 1.0), (5, 1.0), (6, 0.0)]);
+    let output = play(&song, 3 * BEAT);
+    let start = onset(&output);
+    assert!(start < BEAT, "early: {start}");
+    assert!(
+        output[start + BEAT / 2..].iter().all(|s| s.abs() < 0.01),
+        "it ends after its step"
+    );
 }

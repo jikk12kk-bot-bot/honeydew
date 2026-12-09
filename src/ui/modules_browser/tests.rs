@@ -1063,7 +1063,7 @@ fn dragging_scrolls_to_the_end_of_the_list_and_no_further() {
     assert!(!rig.shows("Paste"));
     assert_eq!(rig.text_at("Tesla").y, list.bottom() - 24.0);
     let at = rig.text_at("Tesla");
-    let tesla = "clap:org.openstudio.tesla";
+    let tesla = "clap:org.lemonstudio.tesla";
     assert_eq!(rig.click(at), Some(BrowserAction::Plugin(tesla)));
 }
 

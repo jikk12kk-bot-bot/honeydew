@@ -21,9 +21,9 @@ use serde_json::{Map, Value};
 use crate::song::Song;
 use crate::song::plugin::{PluginRef, is_plugin};
 
-const SAMPLER: &str = "org.openstudio.open-sampler";
-const DRUM_SAMPLER: &str = "org.openstudio.lemon-drum-sampler";
-const SLICER: &str = "org.openstudio.lemon-slicer";
+const SAMPLER: &str = "org.lemonstudio.lemon-sampler";
+const DRUM_SAMPLER: &str = "org.lemonstudio.lemon-drum-sampler";
+const SLICER: &str = "org.lemonstudio.lemon-slicer";
 
 /// The sample fields.
 const SAMPLE_FIELD: &str = "sample-path";
@@ -48,7 +48,7 @@ fn kind(plugin: &PluginRef) -> Option<Kind> {
         (SLICER, Kind::Slicer),
     ];
     (kinds.into_iter())
-        .find(|(id, _)| plugin.id.eq_ignore_ascii_case(id))
+        .find(|(id, _)| crate::plugins::same_id(&plugin.id, id))
         .map(|(_, kind)| kind)
 }
 

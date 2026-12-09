@@ -336,6 +336,6 @@ fn the_lemon_plugins_presets_are_in_their_plugins_folders() {
         .expect("Lemon Reverb's Cathedral");
     let bytes = factory().read(&cathedral.path).unwrap();
     let preset = crate::plugins::presets::read(&cathedral.path, &bytes).unwrap();
-    assert_eq!(preset.plugin, "org.openstudio.lemon-reverb");
+    assert_eq!(preset.plugin, "org.lemonstudio.lemon-reverb");
     assert_eq!(preset.name, "Cathedral");
 }

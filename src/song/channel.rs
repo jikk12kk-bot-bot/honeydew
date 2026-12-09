@@ -280,9 +280,11 @@ impl Channel {
             return ChannelParams::name(index);
         }
         if target.instance_id < 0 {
+            let slot = target.instance_id.unsigned_abs();
+            (self.drum_kit.as_ref())?.slot_by_id(slot)?;
             let param = params::DRUM_SLOT_PARAMS.get(usize::try_from(target.param).ok()?)?;
             // A pad with no name (no custom name, no folder) reads its sample's name, else the param alone.
-            let pad = self.pad_name(target.instance_id.unsigned_abs());
+            let pad = self.pad_name(slot);
             return Some(match pad {
                 Some(pad) => format!("{} : {pad}", param.name),
                 None => param.name.to_owned(),

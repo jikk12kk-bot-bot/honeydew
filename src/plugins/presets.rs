@@ -85,7 +85,7 @@ pub fn write_state(plugin: &crate::song::plugin::PluginRef, state: &[u8]) -> Vec
 
 /// `preset` is for `plugin` (its format's id, without case).
 pub fn is_for(preset: &Preset, plugin: &crate::song::plugin::PluginRef) -> bool {
-    preset.plugin.eq_ignore_ascii_case(&plugin.id)
+    super::same_id(&preset.plugin, &plugin.id)
 }
 
 /// The preset in file `rel` (its path below the presets folder: `<plugin>/[<category>/]<name>.ospreset`) of `bytes`;
@@ -100,8 +100,10 @@ pub fn parse(rel: &str, bytes: &[u8]) -> Option<Preset> {
     let (mut plugin, mut params) = (None, false);
     for field in header.split('\t') {
         match field.split_once('=') {
+            // As Lemon Studio names the plugin now (an older preset has its old id, `super::canonical_id`).
             Some(("id", id)) => {
-                plugin = Some(id.split_once(':').map_or(id, |(_, id)| id).to_owned())
+                let id = id.split_once(':').map_or(id, |(_, id)| id);
+                plugin = Some(super::canonical_id(id).into_owned());
             }
             Some(("body", "params")) => params = true,
             _ => {}
@@ -173,7 +175,7 @@ fn order(p: &Preset) -> (bool, bool, String, String) {
 /// The presets of the plugin with CLAP id `plugin`, in list order.
 pub fn of(plugin: &str) -> Vec<&'static Preset> {
     (all().iter())
-        .filter(|p| p.plugin.eq_ignore_ascii_case(plugin))
+        .filter(|p| super::same_id(&p.plugin, plugin))
         .collect()
 }
 
@@ -192,8 +194,8 @@ pub fn categories(plugin: &str) -> Vec<&'static str> {
 /// presets are Lemon Studio's plugins' all the same, by their CLAP ids, and set the module's params by name: Lemon's
 /// knobs in Lemon's order (each normalized over its range, which is what a preset's step count from the minimum
 /// divided by the range is), then the switches.
-const REVERB_ID: &str = "org.openstudio.lemon-reverb";
-const LIMITER_ID: &str = "org.openstudio.lemon-limiter";
+const REVERB_ID: &str = "org.lemonstudio.lemon-reverb";
+const LIMITER_ID: &str = "org.lemonstudio.lemon-limiter";
 
 /// Lemon Reverb's knobs and switches, as its presets name them, in its params' order (after Enable).
 const REVERB_NAMES: [&str; 17] = [
@@ -286,7 +288,8 @@ mod tests {
         let text = "OSPRESET 1\nplugin=Lemon Filter\tid=clap:org.openstudio.lemon-filter\tformat=clap\tbody=params\n\
                     # a comment\n\nCutoff frequency = 160\nResonance = 0.5\n";
         let p = parse("Lemon Filter/Party/Next door.ospreset", text.as_bytes()).expect("a preset");
-        assert_eq!(p.plugin, "org.openstudio.lemon-filter");
+        // An old id reads as the plugin's id now.
+        assert_eq!(p.plugin, "org.lemonstudio.lemon-filter");
         assert_eq!(
             (p.category.as_str(), p.name.as_str()),
             ("Party", "Next door")
@@ -314,7 +317,7 @@ mod tests {
         );
         for p in all() {
             assert!(
-                p.plugin.starts_with("org.openstudio."),
+                p.plugin.starts_with("org.lemonstudio."),
                 "{} / {}",
                 p.category,
                 p.name

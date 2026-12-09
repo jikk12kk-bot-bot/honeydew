@@ -61,6 +61,30 @@ pub fn read_with_notices(bytes: &[u8]) -> Result<(Song, Vec<String>), FlmError> 
 /// Note Echo's module type: its Repetitions count to 64 here and to 32 in the file ([`Reader::module`],
 /// `flm::write`).
 pub(super) const NOTE_ECHO: u16 = 47;
+
+/// Whether automation target `target` on channel `channel` is a Note Echo's Repetitions, which count to 64 here and to
+/// 32 in the file (an automation lane's values like the module's, [`echo_lane_values`]).
+pub(super) fn echo_repetitions_target(channel: &Channel, target: Option<AutomationTarget>) -> bool {
+    target.is_some_and(|target| {
+        target.param == 1
+            && (channel.rack.get(target.instance_id)).is_some_and(|m| m.type_id == NOTE_ECHO)
+    })
+}
+
+/// A Note Echo Repetitions automation lane's points as Honeydew counts them: FL Studio Mobile's (round(32v)) halved,
+/// unless `honeydew` (an `HDEh`: Honeydew wrote them as it counts, as some were past 32, `flm::write`).
+fn echo_lane_values(lane: &mut Lane, honeydew: bool) {
+    if honeydew {
+        return;
+    }
+    for clip in &mut lane.clips {
+        for event in &mut clip.events {
+            if let Event::Automation { value, .. } = event {
+                *value /= 2.0;
+            }
+        }
+    }
+}
 /// Reads a module preset, `.flmpst`: an `RMOd` body without its prefix, whose `HEAD` names the module type. With
 /// `into`, it reads as a module of that type, as a song's module does: a `HEAD` of another type fails, but a legacy
 /// Reverb (12) reads into a Reverb v2 (32) by param name ([`preset_fits`]). The module has instance id 0: the rack it
@@ -1004,7 +1028,10 @@ impl Reader {
                 }
                 // An `HDTk` is the master's tempo lane (`flm::write`).
                 b"TRKH" | b"HDTk" => {
-                    if let Some(lane) = self.lane(&child, &mut next_slot)? {
+                    if let Some((mut lane, honeydew)) = self.lane(&child, &mut next_slot)? {
+                        if echo_repetitions_target(channel, lane.target) {
+                            echo_lane_values(&mut lane, honeydew);
+                        }
                         channel.lanes.push(lane);
                     }
                 }
@@ -1060,7 +1087,13 @@ impl Reader {
 
     /// `TRKH`; `None` (skipped) without a `DESc` or with an unknown lane kind. The first `DESc` is read first,
     /// then the clips as they come (none is held back unread).
-    fn lane(&mut self, chunk: &Chunk<'_>, next_slot: &mut u32) -> Result<Option<Lane>, FlmError> {
+    /// A `TRKH`: the lane, and whether it has an `HDEh` (Honeydew's own: a Note Echo Repetitions lane's values as
+    /// Honeydew counts them, [`echo_lane_values`]).
+    fn lane(
+        &mut self,
+        chunk: &Chunk<'_>,
+        next_slot: &mut u32,
+    ) -> Result<Option<(Lane, bool)>, FlmError> {
         let Some(desc) = (chunk.children()).find_map(|c| c.ok().filter(|c| c.id == *b"DESc"))
         else {
             return Ok(None);
@@ -1069,6 +1102,7 @@ impl Reader {
             return Ok(None);
         };
         let mut seen_desc = false;
+        let mut honeydew_echo = false;
         for child in chunk.children() {
             let child = child?;
             match &child.id {
@@ -1080,6 +1114,7 @@ impl Reader {
                 // `Hide track`, `Collapse` and a step lane's random timing (0.0.16), which Honeydew had (its own
                 // chunks): dropped.
                 b"HDHd" | b"HDCo" | b"HDTr" => {}
+                b"HDEh" => honeydew_echo = true,
                 _ => self.unknown(&child, &mut lane.file.unknown_chunks)?,
             }
         }
@@ -1087,7 +1122,7 @@ impl Reader {
         lane.clips.sort_by_key(|clip| clip.start_tick);
         let max = lane.clips.iter().map(|clip| clip.id).max().unwrap_or(0);
         lane.last_clip_id = lane.last_clip_id.max(max).min(MAX_ID);
-        Ok(Some(lane))
+        Ok(Some((lane, honeydew_echo)))
     }
 
     /// `DESc`: the lane it describes and its file param; `None` for an unknown lane kind.

@@ -555,6 +555,15 @@ fn tagged_input(hits: &[Strike], tick: f64) -> Vec<InputNoteEvent> {
     input
 }
 
+/// The note a note-off tagged `tag` ends, of those open on its key (`open`, oldest first, with their tags): the
+/// oldest with its tag, else (untagged, or none with its tag) the oldest. A hit the Randomizer moved past the next one
+/// on its key still ends with its own note-off.
+fn close<T>(open: &mut VecDeque<(u32, T)>, tag: u32) -> Option<(u32, T)> {
+    let tagged = open.iter().position(|(t, _)| tag != 0 && *t == tag);
+    let at = tagged.unwrap_or(0);
+    open.remove(at)
+}
+
 /// The hit of [`tagged_input`]'s `hits` that a note tagged `tag` was made of; `None` for an untagged note.
 fn tagged_from(hits: &[Strike], tag: u32) -> Option<Strike> {
     let index = usize::try_from(tag).ok()?.checked_sub(1)?;
@@ -609,7 +618,7 @@ fn own_racks(
                 continue;
             };
             if event.kind == NoteKind::Off {
-                if let Some(at) = open[usize::from(key)].pop_front() {
+                if let Some((_, at)) = close(&mut open[usize::from(key)], event.tag) {
                     let made: &mut Strike = &mut out[at];
                     made.off = made.off.map(|_| event.beat);
                 }
@@ -633,7 +642,7 @@ fn own_racks(
                     turn.or(latest.checked_sub(1)).map(|i| hits[i])
                 }
             };
-            open[usize::from(key)].push_back(out.len());
+            open[usize::from(key)].push_back((event.tag, out.len()));
             out.push(Strike {
                 beat: event.beat,
                 key,
@@ -693,13 +702,13 @@ fn through(
     };
     // Per key, the pads each note sounding there plays when its note-off releases them (none: it rings), oldest
     // first.
-    let mut open: Vec<VecDeque<Vec<usize>>> = vec![VecDeque::new(); 128];
+    let mut open: Vec<VecDeque<(u32, Vec<usize>)>> = vec![VecDeque::new(); 128];
     let mut used = vec![false; struck.len()];
     let mut played = Vec::new();
     for event in output {
         let key = event.pitch as u8;
         if event.kind == NoteKind::Off {
-            if let Some(released) = open[usize::from(key)].pop_front() {
+            if let Some((_, released)) = close(&mut open[usize::from(key)], event.tag) {
                 played.extend(
                     released
                         .into_iter()
@@ -728,7 +737,8 @@ fn through(
         };
         let held = from.is_some_and(|s| s.off.is_some());
         let to = targets(key, from);
-        open[usize::from(key)].push_back(if held { to.clone() } else { Vec::new() });
+        let releases = if held { to.clone() } else { Vec::new() };
+        open[usize::from(key)].push_back((event.tag, releases));
         let mut pitch = hit_pitch(from.map_or(Event::DEFAULT_PITCH, |s| s.value));
         // A pad's own-rack note: its semitones from the pad's key, as far as the sampler goes (±4 octaves).
         if let Some(base) = from.and_then(|s| s.base) {

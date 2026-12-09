@@ -1693,7 +1693,7 @@ fn load_plugin_preset(
             return Ok(());
         };
         let ours = presets::native_plugin(module.type_id);
-        if !ours.is_some_and(|id| id.eq_ignore_ascii_case(&preset.plugin)) {
+        if !ours.is_some_and(|id| crate::plugins::same_id(id, &preset.plugin)) {
             return Err(format!(
                 "The preset is for another plugin ({}).",
                 preset.plugin
@@ -1708,7 +1708,7 @@ fn load_plugin_preset(
         return Ok(());
     };
     let preset = match preset {
-        Some(p) if !p.plugin.eq_ignore_ascii_case(&plugin_id) => {
+        Some(p) if !crate::plugins::same_id(&p.plugin, &plugin_id) => {
             return Err(format!(
                 "The preset is for another plugin than {name} ({}).",
                 p.plugin

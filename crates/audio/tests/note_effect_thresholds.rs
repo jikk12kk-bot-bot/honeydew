@@ -74,7 +74,7 @@ fn ons(events: &[InputNoteEvent]) -> Vec<(f64, i16, f32)> {
 fn echo(set: &[(usize, f32)]) -> NoteEffectModule {
     let mut params = vec![0.5; 16];
     params[0] = 1.0;
-    params[1] = 1.0 / 32.0;
+    params[1] = 1.0 / 64.0;
     params[3] = ((0.5 - 1.0 / 32.0) / (8.0 - 1.0 / 32.0_f64)).sqrt() as f32;
     params[4] = 1.0;
     params[5] = 0.75;
@@ -99,7 +99,7 @@ fn note_echo_sync_is_on_above_half() {
 fn note_echo_ping_pong_is_on_above_half() {
     two_state("Note Echo p14 Ping-Pong", false, |v| {
         // Two repeats at pan +0.5 (Pan Offset 0.75, no drift): repeat 2 is -0.5 with Ping-Pong.
-        let module = echo(&[(1, 2.0 / 32.0), (12, 0.75), (13, 0.5), (14, v)]);
+        let module = echo(&[(1, 2.0 / 64.0), (12, 0.75), (13, 0.5), (14, v)]);
         ons(&run(module, 400.0, &held(60, 0.25)))
     });
 }

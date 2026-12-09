@@ -26,7 +26,7 @@ use citrus::state::{
 };
 
 /// Citrus's CLAP id, without the format.
-pub const ID: &str = "org.openstudio.citrus";
+pub const ID: &str = "org.lemonstudio.citrus";
 /// Its presets' folder: its name ([`super::presets::folder`]).
 pub const FOLDER: &str = "Citrus";
 /// The preset a fresh instance plays, the picker's `Default` row.
