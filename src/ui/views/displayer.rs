@@ -56,6 +56,8 @@ pub struct State {
     pending: Option<Pending>,
     /// The window drew this frame: [`after_overlays`] lifts it over the overlays.
     window_shown: bool,
+    /// The panel drew this frame: [`after_overlays`] lifts it over the browsers and pickers opened after it (0.0.29).
+    panel_shown: bool,
     /// Where the keyboard panel's shapes start in the views' layer this pass, and its rect ([`chrome_starts`], 0.0.27):
     /// what the views drew under it is hidden, as the panel hides it without the picture.
     chrome: Option<(usize, Rect)>,
@@ -333,9 +335,15 @@ pub fn after_overlays(state: &mut State, ctx: &egui::Context, cx: &UiCtx) {
     // The window over every overlay opened this frame (a browser, a picker, a floating module), and the Displayer's
     // panel over it, for the next frame's touches as for this one's picture (0.0.26).
     let window = LayerId::new(egui::Order::Foreground, Id::new("displayer window"));
+    let panel = LayerId::new(egui::Order::Foreground, Id::new(PANEL_RECT));
     if std::mem::take(&mut state.window_shown) {
         ctx.move_to_top(window);
-        ctx.move_to_top(LayerId::new(egui::Order::Foreground, Id::new(PANEL_RECT)));
+        ctx.move_to_top(panel);
+    }
+    // The panel in front of every browser and picker, from the frame one opens (0.0.29): a new layer went on top of
+    // it until a touch on it lifted it.
+    if std::mem::take(&mut state.panel_shown) {
+        ctx.move_to_top(panel);
     }
     let Some(p) = state.pending.take() else {
         return;
@@ -543,6 +551,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
     );
     let rect = crate::ui::dialog::moved(&ctx, id, home, screen);
     ctx.data_mut(|d| d.insert_temp(Id::new(PANEL_RECT), rect));
+    state.panel_shown = true;
     let mut close = top && crate::ui::close_pressed(&ctx);
     let mut scrub = None;
     let mut pick = None;

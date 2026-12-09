@@ -770,10 +770,16 @@ impl MainScreen {
         );
         let row_h = self.row_h(m);
         let axis = self.axis(grid.left(), m);
-        // The ruler row is a `background` panel over the full width; the time ruler starts at the grid.
+        // The ruler row is a `background` panel over the full width; the time ruler starts at the grid. Over the
+        // Displayer's background both are see-through whatever their size (0.0.29), the panel only left of the ruler
+        // so that the two do not stack.
         let marks = ruler_area.with_min_x(grid.left());
-        ui.painter()
-            .rect_filled(ruler_area, 0.0, c.background.to_color32());
+        let under = crate::ui::views::displayer::backdrop_alpha(ui.ctx());
+        ui.painter().rect_filled(
+            ruler_area.with_max_x(grid.left()),
+            0.0,
+            c.background.to_color32().gamma_multiply(under),
+        );
         timeline::ruler(
             ui.painter(),
             marks,
@@ -2972,7 +2978,9 @@ fn paint_track_rows(
     let UiCtx { theme, m } = *cx;
     let c = &theme.colors;
     let (bg, ink) = (c.background.to_color32(), crate::theme::grid_ink(c));
-    painter.rect_filled(rect, 0.0, bg);
+    // See-through over the Displayer's background however thin a tall keyboard leaves it (0.0.29).
+    let under = crate::ui::views::displayer::backdrop_alpha(painter.ctx());
+    painter.rect_filled(rect, 0.0, bg.gamma_multiply(under));
     let grid = rect.with_min_x(grid_left);
     let px = 1.0 / m.ppp();
     let (t0, t1) = (axis.tick(grid.left()), axis.tick(grid.right()));
@@ -3000,7 +3008,6 @@ fn paint_track_rows(
             painter.rect_filled(gap.with_min_x(from), 0.0, h_ink);
         }
         // See-through over the Displayer's background whatever the lane's size (0.0.28).
-        let under = crate::ui::views::displayer::backdrop_alpha(painter.ctx());
         painter.rect_filled(
             lane.with_min_x(from),
             0.0,

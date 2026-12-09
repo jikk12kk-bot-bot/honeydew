@@ -1,15 +1,17 @@
-# Honeydew 0.0.28: the keyboard no longer cuts the screen, full cards in the group view
+# Honeydew 0.0.29: free order and a collapse tab in the group rack, floating window fixes
+
+## Multi-select group rack
+- **Reorder everything freely**: note effects are no longer pushed to the top. Every added module, note effects included, and the "Modules (n)" line can go anywhere.
+- **Cards shrink while you drag**: long-press a card's name and every card shrinks to its header bar, like in the single rack, then opens again when you let go.
+- **Collapse tab**: the group rack has the same ">" tab on its left edge as the single rack. It closes the rack; your selection stays.
+- **No "n selected" header** in the group rack any more. The "n selected ✕" pill over the playlist stays.
 
 ## Displayer
-- **The keyboard and its top bar are whole again in Background mode**: with the side rack open they stopped at the rack's left edge and the picture showed in the rest. Only what really lies under the keyboard is hidden now, and the side rack is never cut.
-- **The track headers are see-through in Background mode** when the header column is collapsed, and the track lanes too, like the rest of the playlist.
+- **The Displayer panel stays in front of browsers and pickers** as soon as they open, not only after you touch the panel.
+- **The playlist ruler is see-through in Background mode** even when the side pages squeeze it, and so is the thin playlist strip left by a tall keyboard.
 
 ## Floating windows
-- **Floating windows go under the keyboard and its top bar**: you can move a window down under them and the keyboard covers it, instead of the window stopping above the keyboard.
-- **The main menu's file browser and the dialogs cover floating windows** instead of being drawn under them.
-
-## Multi-select group view
-- **The "n selected" header is a pill** like the corner rack button: dark fill, grey outline and the channel's colour for the text.
-- **Added modules are full cards**, always open like in the rack. Every change goes to that module on every selected track or pad, one undo step each. Note effects such as Transpose can be edited too.
-- **Long-press a card's name and drag to reorder it**, like in the rack. The line for the tracks' own modules can be dragged the same way.
-- **"Effects (n)" is now "Modules (n)"** and counts the note effects too. Its ≡ menu is still there.
+- **Drag a window by its buttons too**: the ✕, the minimize button and the mouse button move the window when dragged (a tap still works as before), so a window pushed to the side can be brought back.
+- **One minimize button**: `–` turns into `□` in the same place when the window is minimized.
+- **Lemon plugins fit the window**: resizing a floating Lemon window scales the whole plugin to fit inside it, keeping its shape, instead of cutting it off.
+- **The virtual mouse cursor stays inside the window.**

@@ -294,7 +294,6 @@ pub fn show_in(
         state.group.sync(&state.multi, app.song);
         crate::ui::rack::GroupShown {
             hue: crate::ui::rack::group::top_hue(&state.multi, app.song),
-            count: state.multi.len(),
             lines: crate::ui::rack::group::lines(&state.group, app.song),
         }
     });

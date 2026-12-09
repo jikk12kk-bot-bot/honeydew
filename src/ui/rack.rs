@@ -3323,44 +3323,8 @@ impl RackPanel {
             draw_icon(&painter, x, IconId::Close, contrast, HEADER_BUTTON_ICON, m);
             close |= response.clicked();
         }
-        // A side rack: a shadow over the view on its left and a t-wide channel-colour line at its edge, and the
-        // collapse tab.
-        if let Some(tab) = (!c.full).then(|| px(collapse_tab(rack, u, self.tab_y * ppp))) {
-            let (left, t) = (rack.left() / ppp, m.t());
-            let line = Rect::from_x_y_ranges(left - t..=left, rect_y(rack, ppp));
-            painter.rect_filled(line, 0.0, ink);
-            let shadow =
-                Rect::from_x_y_ranges(line.left() - m.u(SHADOW)..=line.left(), line.y_range());
-            let dark = Color32::from_black_alpha((SHADOW_ALPHA * 255.0) as u8);
-            let mut mesh = Mesh::default();
-            let corners = [
-                (shadow.left_top(), Color32::TRANSPARENT),
-                (shadow.right_top(), dark),
-                (shadow.right_bottom(), dark),
-                (shadow.left_bottom(), Color32::TRANSPARENT),
-            ];
-            for (at, color) in corners {
-                mesh.colored_vertex(at, color);
-            }
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            painter
-                .with_clip_rect(ui.ctx().content_rect())
-                .add(Shape::mesh(mesh));
-            let response = ui.interact(tab, ui.id().with("rack collapse"), Sense::click());
-            let grown = if widgets::hovered(ui, &response) {
-                1.05
-            } else {
-                1.0
-            };
-            let pill = Rect::from_center_size(tab.center(), tab.size() * grown);
-            // The ring: a channel-colour pill 2 px larger on every side, under the pill's own full-size fill.
-            let ring = pill.expand(COLLAPSE_RING_PX / ppp);
-            painter.rect_filled(ring, ring.width() / 2.0, ink);
-            painter.rect_filled(pill, pill.width() / 2.0, contrast);
-            // Icon 10, the small `›`.
-            draw_icon(&painter, pill, IconId::Collapse, ink, COLLAPSE_ICON, m);
-            close |= response.clicked();
+        if !c.full {
+            close |= self.side_edge(ui, cx, rack, ink, contrast);
         }
         // A tap in the left margin, under the header, closes the rack too.
         let margin = Rect::from_x_y_ranges(
@@ -3371,6 +3335,57 @@ impl RackPanel {
             .interact(px(margin), ui.id().with("rack margin"), Sense::click())
             .clicked();
         close
+    }
+
+    /// A side rack's edge on `rack` (device px): a shadow over the view on its left, a t-wide channel-colour line at
+    /// its edge, and the collapse tab, which the rack's group view has too (0.0.29). Whether the tab was tapped.
+    fn side_edge(
+        &self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        rack: Rect,
+        ink: Color32,
+        contrast: Color32,
+    ) -> bool {
+        let m = cx.m;
+        let (ppp, u) = (m.ppp(), m.u_px());
+        let painter = ui.painter().clone();
+        let tab = collapse_tab(rack, u, self.tab_y * ppp) / ppp;
+        let (left, t) = (rack.left() / ppp, m.t());
+        let line = Rect::from_x_y_ranges(left - t..=left, rect_y(rack, ppp));
+        painter.rect_filled(line, 0.0, ink);
+        let shadow =
+            Rect::from_x_y_ranges(line.left() - m.u(SHADOW)..=line.left(), line.y_range());
+        let dark = Color32::from_black_alpha((SHADOW_ALPHA * 255.0) as u8);
+        let mut mesh = Mesh::default();
+        let corners = [
+            (shadow.left_top(), Color32::TRANSPARENT),
+            (shadow.right_top(), dark),
+            (shadow.right_bottom(), dark),
+            (shadow.left_bottom(), Color32::TRANSPARENT),
+        ];
+        for (at, color) in corners {
+            mesh.colored_vertex(at, color);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter
+            .with_clip_rect(ui.ctx().content_rect())
+            .add(Shape::mesh(mesh));
+        let response = ui.interact(tab, ui.id().with("rack collapse"), Sense::click());
+        let grown = if widgets::hovered(ui, &response) {
+            1.05
+        } else {
+            1.0
+        };
+        let pill = Rect::from_center_size(tab.center(), tab.size() * grown);
+        // The ring: a channel-colour pill 2 px larger on every side, under the pill's own full-size fill.
+        let ring = pill.expand(COLLAPSE_RING_PX / ppp);
+        painter.rect_filled(ring, ring.width() / 2.0, ink);
+        painter.rect_filled(pill, pill.width() / 2.0, contrast);
+        // Icon 10, the small `›`.
+        draw_icon(&painter, pill, IconId::Collapse, ink, COLLAPSE_ICON, m);
+        response.clicked()
     }
 
     /// The open card menu, rack menu or dialog, and what picking from them does.

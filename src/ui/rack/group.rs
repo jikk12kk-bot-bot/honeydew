@@ -1,11 +1,11 @@
 //! The rack's group view (0.0.26): while channels or pads are selected together ([`crate::ui::multi_select`]), it
-//! takes the side rack's place. A header in the multi-select pill's look says how many are selected; under it one line
-//! stands for every member's own modules, `Modules (n)` (not expandable; its ≡ has `Move up`, `Move down`, `Insert
-//! above` and `Insert below`, no `Delete`), then the full card of each module the view added to every member (a note
-//! effect's on top), and one `Add Module` row, whose pick goes to the bottom of every member's chain. A long press on
-//! the line or on a card's name holds it, and its drag moves it, as the rack's cards move (0.0.28). The host applies
-//! what was asked ([`GroupAction`]), each an undo step, and gives a card's edits (the first member's copy) to every
-//! copy; the sends are never touched.
+//! takes the side rack's place, with the rack's collapse tab at its left (0.0.29). One line stands for every member's
+//! own modules, `Modules (n)` (not expandable; its ≡ has `Move up`, `Move down`, `Insert above` and `Insert below`, no
+//! `Delete`), with the full card of each module the view added to every member in any order around it (0.0.29: a note
+//! effect's too), and one `Add Module` row, whose pick goes to the bottom of every member's chain. A long press on the
+//! line or on a card's name holds it, and its drag moves it, as the rack's cards move (0.0.28). The host applies what
+//! was asked ([`GroupAction`]), each an undo step, and gives a card's edits (the first member's copy) to every copy;
+//! the sends are never touched.
 
 use eframe::egui::{Align2, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -24,22 +24,20 @@ const LINE: f32 = 1.75;
 const GAP: f32 = 0.25;
 const INSET: f32 = 0.5;
 
-/// What the group view shows: the top selected channel's hue, how many are selected, and its lines in order.
+/// What the group view shows: the top selected channel's hue and its lines in order.
 #[derive(Clone, Debug, Default)]
 pub struct GroupShown {
     pub hue: f32,
-    pub count: usize,
     pub lines: Vec<GroupLine>,
 }
 
-/// One line: its index among the group's items, its label, and whether it is the line for the existing effects or a
-/// note effect's; the indices one step up and down move it to, if any.
+/// One line: its index among the group's items, its label, and whether it is the line for the existing modules; the
+/// indices one step up and down move it to, if any.
 #[derive(Clone, Debug)]
 pub struct GroupLine {
     pub item: usize,
     pub label: String,
     pub line: bool,
-    pub note: bool,
     pub up: Option<usize>,
     pub down: Option<usize>,
 }
@@ -69,11 +67,10 @@ fn line_menu(line: &GroupLine) -> Vec<PopupItem<LineMenu>> {
         disabled: !enabled,
         ..PopupItem::new(action, 0, row, label)
     };
-    let mut items = Vec::new();
-    if !line.note {
-        items.push(item(LineMenu::Up, 0, "Move up", line.up.is_some()));
-        items.push(item(LineMenu::Down, 1, "Move down", line.down.is_some()));
-    }
+    let mut items = vec![
+        item(LineMenu::Up, 0, "Move up", line.up.is_some()),
+        item(LineMenu::Down, 1, "Move down", line.down.is_some()),
+    ];
     if line.line {
         items.push(item(LineMenu::Above, 2, "Insert above", true));
         items.push(item(LineMenu::Below, 3, "Insert below", true));
@@ -91,20 +88,22 @@ pub struct GroupCard<'a> {
     pub module: &'a mut ModuleInstance,
 }
 
-/// A held line or card of the group view: its place among the lines and where the press went down, in points down the
-/// lines (the scroll taken out).
+/// A held line or card of the group view: its place among the lines and how far down it the press took it (points),
+/// which stays under the finger as every card shrinks to its header.
 #[derive(Clone, Copy, Debug)]
 struct GroupDrag {
     k: usize,
-    origin: f32,
+    grip: f32,
 }
 
 impl RackPanel {
-    /// Draws the group view in `rect` (the side rack's place) and returns what it asked, in [`RackActions::group`]; an
-    /// add also opens the Modules browser ([`RackActions::open_browser`]). Each added line is its module's full card
-    /// (0.0.28, `cards`), edited as in the rack, its edits in the actions as a card's are; a long press on a card's name
-    /// or on the modules' line holds it, and the drag moves it among the others (not above a note effect's, which stays
-    /// on top). Taller than the rect, the lines scroll (a drag on the background, the wheel).
+    /// Draws the group view in `rect` (the side rack's place, `rack` its device-px rect) and returns what it asked, in
+    /// [`RackActions::group`]; an add also opens the Modules browser ([`RackActions::open_browser`]), the side rack's
+    /// collapse tab closes it ([`RackActions::close`], 0.0.29). Each added line is its module's full card (0.0.28,
+    /// `cards`), edited as in the rack, its edits in the actions as a card's are; a long press on a card's name or on
+    /// the modules' line holds it, every card shrinks to its header (0.0.29, as in the rack), and the drag moves it
+    /// among all the others, a note effect's too. Taller than the rect, the lines scroll (a drag on the background, the
+    /// wheel).
     pub fn show_group(
         &mut self,
         ui: &mut Ui,
@@ -126,32 +125,38 @@ impl RackPanel {
         // The whole rack's place first: the touches that hit none of its parts stay here, and its drag scrolls.
         let back = ui.interact(rect, id.with("back"), Sense::click_and_drag());
         painter.rect_filled(rect, 0.0, contrast);
-        let inner = rect.shrink(m.u(INSET));
-        let (line_h, gap) = (m.u(LINE), m.u(GAP));
         let ppp = m.ppp();
-        // The header, as the multi-select's pill (0.0.28): `moduleFill` in the floating buttons' rim, its text in the
-        // top selected channel's colour.
-        let header = Rect::from_min_size(inner.min, vec2(inner.width(), line_h));
-        let t = m.t();
-        let rim = super::card_outline(cx).color;
-        painter.rect_filled(header.expand(t), line_h / 2.0 + t, rim);
-        painter.rect_filled(header, line_h / 2.0, colors.module_fill.to_color32());
-        painter.text(
-            header.left_center() + vec2(m.u(0.75), 0.0),
-            Align2::LEFT_CENTER,
-            format!("{} selected", shown.count),
-            m.font_id(FontSize::Pt10),
-            ink,
+        // The rack's margins (0.0.29): the collapse tab in the left one, as on a channel's rack.
+        let rack = Rect::from_min_max((rect.min.to_vec2() * ppp).to_pos2(), (rect.max.to_vec2() * ppp).to_pos2());
+        let chrome = super::Chrome::new(rack, m.u_px());
+        let side = match chrome.full {
+            true => m.u(INSET),
+            false => chrome.margin / ppp,
+        };
+        let inner = Rect::from_x_y_ranges(
+            rect.left() + side..=rect.right() - side,
+            rect.top() + m.u(INSET)..=rect.bottom() - m.u(INSET),
         );
-        let body = rect.with_min_y(header.bottom() + gap * 2.0);
+        let (line_h, gap) = (m.u(LINE), m.u(GAP));
+        // No header (0.0.29): the lines start at the top.
+        let body = rect.with_min_y(inner.top());
         self.column = ((inner.width() * ppp).floor(), m.u_px());
+        let n = shown.lines.len();
+        // The held line and where the finger is: held, every card is its header alone.
+        let drag_id = id.with("drag");
+        let mut drag = ui
+            .data(|d| d.get_temp::<Option<GroupDrag>>(drag_id))
+            .flatten();
+        drag = drag.filter(|d| d.k < n);
+        let header_h = m.u(super::CARD_HEADER);
         // Each line's height: a card's as the rack's, the modules' line and a card-less line 1.75 U.
         let card_of =
             |cards: &[GroupCard<'_>], item: usize| cards.iter().position(|c| c.item == item);
         let kept = (self.channel, self.channel_id);
-        let mut heights = Vec::with_capacity(shown.lines.len());
+        let mut heights = Vec::with_capacity(n);
         for l in &shown.lines {
             heights.push(match card_of(&cards, l.item) {
+                Some(_) if drag.is_some() => header_h,
                 Some(c) => {
                     let card = &mut cards[c];
                     card.module.minimized = false;
@@ -162,14 +167,6 @@ impl RackPanel {
             });
         }
         (self.channel, self.channel_id) = kept;
-        let n = shown.lines.len();
-        let first_body = shown.lines.iter().take_while(|l| l.note).count();
-        // The held line (not a note effect's) and where the finger is.
-        let drag_id = id.with("drag");
-        let mut drag = ui
-            .data(|d| d.get_temp::<Option<GroupDrag>>(drag_id))
-            .flatten();
-        drag = drag.filter(|d| d.k < n && d.k >= first_body);
         let finger = ui.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
         let content = n as f32 * gap + heights.iter().sum::<f32>() + line_h + gap;
         // The scroll: the background's drag, the wheel over the view, a held line near the view's ends; kept to the
@@ -191,12 +188,6 @@ impl RackPanel {
         }
         self.group_scroll = self.group_scroll.clamp(0.0, most);
         let y0 = body.top() - self.group_scroll;
-        // The held line follows the finger (its press point kept in the lines' own coordinates, so a scroll under it
-        // moves its drop place); the others are laid out as if it were where it would drop.
-        let dy = match (drag, finger) {
-            (Some(d), Some(p)) => p.y - y0 - d.origin,
-            _ => 0.0,
-        };
         let stack = |order: &[usize]| -> Vec<f32> {
             let mut tops = vec![0.0; n];
             let mut y = 0.0;
@@ -208,12 +199,18 @@ impl RackPanel {
         };
         let natural: Vec<usize> = (0..n).collect();
         let home = stack(&natural);
-        let to = drag.map(|d| {
-            let centre = home[d.k] + dy + heights[d.k] / 2.0;
-            let above = (first_body..n)
+        // The held line's top under the finger, where it was taken, in the lines' own coordinates; the others are
+        // laid out as if it were where it would drop.
+        let held_top = match (drag, finger) {
+            (Some(d), Some(p)) => Some(p.y - d.grip - y0),
+            (Some(d), None) => Some(home[d.k]),
+            _ => None,
+        };
+        let to = drag.zip(held_top).map(|(d, top)| {
+            let centre = top + heights[d.k] / 2.0;
+            (0..n)
                 .filter(|&j| j != d.k && home[j] + heights[j] / 2.0 < centre)
-                .count();
-            first_body + above
+                .count()
         });
         let order: Vec<usize> = match (drag, to) {
             (Some(d), Some(to)) => {
@@ -231,15 +228,22 @@ impl RackPanel {
         let mut menu_at = None;
         let mut held_rect = None;
         let mut released = false;
+        // Where on a line a long press took it: its grip, at most its header's height down.
+        let grip = |r: Rect| {
+            let at = ui.input(|i| i.pointer.press_origin()).map_or(r.top(), |p| p.y);
+            (at - r.top()).clamp(0.0, header_h.min(r.height()))
+        };
+        // Held since the last frame: every card is its header (the heights above).
+        let shrunk = drag.is_some();
         // The held one last, over the others.
         let mut draw: Vec<usize> = (0..n).collect();
         draw.sort_by_key(|&k| drag.is_some_and(|d| d.k == k));
         for k in draw {
             let line = &shown.lines[k];
             let held = drag.is_some_and(|d| d.k == k);
-            let top = match held {
-                true => y0 + home[k] + dy,
-                false => y0 + tops[k],
+            let top = match (held, held_top) {
+                (true, Some(top)) => y0 + top,
+                _ => y0 + tops[k],
             };
             let r = Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), heights[k]));
             if !held && !r.intersects(clip) {
@@ -249,22 +253,18 @@ impl RackPanel {
                 held_rect = Some(r);
             }
             if let Some(c) = card_of(&cards, line.item) {
-                // The added module's full card, as the rack draws it.
-                // Always open (0.0.28): its double tap and its menu's `Minimize` do nothing here.
+                // The added module's full card, as the rack draws it, always open (0.0.28): its double tap and its
+                // menu's `Minimize` do nothing here. While one is held, every card is its header.
                 let GroupCard {
                     channel: (index, channel_id),
                     ref mut module,
                     ..
                 } = cards[c];
                 (self.channel, self.channel_id) = (index, channel_id);
-                let edits = self.card(ui, cx, r, module, false, ink, 2);
+                let edits = self.card(ui, cx, r, module, shrunk, ink, 2);
                 let header = edits.header;
-                if header.long && header.held && !line.note {
-                    let origin = ui
-                        .input(|i| i.pointer.press_origin())
-                        .map_or(r.top(), |p| p.y)
-                        - y0;
-                    drag = Some(GroupDrag { k, origin });
+                if header.long && header.held {
+                    drag = Some(GroupDrag { k, grip: grip(r) });
                 }
                 released |= held && header.long_released;
                 // Its ≡ is its line's in the group: for every copy.
@@ -301,9 +301,6 @@ impl RackPanel {
             {
                 menu_at = Some((line.item, menu.center()));
             }
-            if line.note {
-                continue;
-            }
             // A long press holds it, as a card's name does.
             let mut grab = ui.interact(
                 r.with_max_x(menu.left()),
@@ -312,11 +309,7 @@ impl RackPanel {
             );
             let p = gesture::press(ui, &mut grab, m, gesture::vertical);
             if p.long {
-                let origin = ui
-                    .input(|i| i.pointer.press_origin())
-                    .map_or(r.top(), |p| p.y)
-                    - y0;
-                drag = Some(GroupDrag { k, origin });
+                drag = Some(GroupDrag { k, grip: grip(r) });
             }
             released |= held && p.long_released;
         }
@@ -337,6 +330,9 @@ impl RackPanel {
             }
             drag = None;
         }
+        if drag.is_some() && up {
+            drag = None;
+        }
         ui.data_mut(|d| d.insert_temp(drag_id, drag));
         // One `Add Module` row under the lines: its pick goes to the bottom of every member's chain.
         let last = order.last().map_or(0.0, |&k| tops[k] + heights[k] + gap);
@@ -350,6 +346,11 @@ impl RackPanel {
             actions.group = Some(GroupAction::Add(GroupPlace::End));
         }
         ui.set_clip_rect(old_clip);
+        // The side rack's edge, its shadow and its collapse tab (0.0.29): the tab closes the rack, the multi-select
+        // stays.
+        if !chrome.full {
+            actions.close |= self.side_edge(ui, cx, rack, ink, contrast);
+        }
         if let Some(open) = menu_at {
             self.group_menu = Some(open);
         }
@@ -395,17 +396,16 @@ pub fn lines(group: &crate::ui::multi_select::Group, song: &crate::song::Song) -
     use crate::ui::multi_select::GroupItem;
     (group.shown().into_iter())
         .map(|k| {
-            let (label, line, note) = match &group.items[k] {
-                GroupItem::Line => (format!("Modules ({})", group.existing(song)), true, false),
-                GroupItem::Added { title, note, .. } => (title.clone(), false, *note),
+            let (label, line) = match &group.items[k] {
+                GroupItem::Line => (format!("Modules ({})", group.existing(song)), true),
+                GroupItem::Added { title, .. } => (title.clone(), false),
             };
             GroupLine {
                 item: k,
                 label,
                 line,
-                note,
-                up: (!note).then(|| group.step(k, true)).flatten(),
-                down: (!note).then(|| group.step(k, false)).flatten(),
+                up: group.step(k, true),
+                down: group.step(k, false),
             }
         })
         .collect()

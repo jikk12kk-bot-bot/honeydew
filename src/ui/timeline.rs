@@ -214,9 +214,12 @@ pub fn ruler(
     cx: &UiCtx,
 ) {
     let (c, q) = (&cx.theme.colors, q(cx.m));
-    painter.rect_filled(rect, 0.0, c.background.to_color32());
+    // See-through over the Displayer's background whatever the ruler's size (0.0.29): squeezed between the side pages,
+    // or under a tall keyboard, it is smaller than a backdrop the Displayer finds by its size; its baseline too.
+    let under = crate::ui::views::displayer::backdrop_alpha(painter.ctx());
+    painter.rect_filled(rect, 0.0, c.background.to_color32().gamma_multiply(under));
     let base = Rect::from_x_y_ranges(rect.x_range(), baseline_top(rect, cx.m)..=rect.bottom() - q);
-    painter.rect_filled(base, 0.0, c.menu_fill.to_color32());
+    painter.rect_filled(base, 0.0, c.menu_fill.to_color32().gamma_multiply(under));
     ruler_marks(painter, rect, marks, x0, beat_w, sig, cx);
 }
 

@@ -1,9 +1,10 @@
 //! Floating module windows (0.0.25): a card's `Float` puts its module in a window of its own, in front of any view.
 //! Any number can be open, each once per module (its `Float` is dimmed meanwhile). A window's title bar (channel and
-//! module name) moves it; its edges resize it (0.0.26): the left or right one the width, which zooms the card (its
-//! look kept), the bottom one the height, which shows less or more of the card (a wheel or the bar at its right
-//! scrolls it), a bottom corner both. Its ✕, at the bar's left, far from the card's ≡, closes it; its `–` collapses it
-//! to the title bar and its `□` (only then) brings it back. It closes by itself once its module or channel is gone. It
+//! module name) moves it, a drag on its buttons too (0.0.29); its edges resize it (0.0.26): the left or right one the
+//! width, which zooms the card (its look kept), the bottom one the height, which shows less or more of the card (a
+//! wheel or the bar at its right scrolls it), a bottom corner both; a Lemon editor's picture fits the window instead,
+//! whole and in its proportions (0.0.29). Its ✕, at the bar's left, far from the card's ≡, closes it; its `–` collapses
+//! it to the title bar, and in the same place its `□` brings it back (0.0.29). It closes by itself once its module or channel is gone. It
 //! draws the song's module each frame, so an edit from anywhere (the rack, automation, MCP) shows at once. Windows are
 //! the app's, not the song's: a song that opens starts with none.
 //!
@@ -248,13 +249,15 @@ pub fn show(
         painter.rect_filled(bar, 0.0, ink);
         let cx = crate::ui::UiCtx { theme, m: &wm };
         let mouse = lemon.then_some(w.mouse);
-        let (chrome, name) = title_bar(ui, &cx, id, bar, (title.as_str(), ink, w.minimized), mouse);
-        if chrome.mouse {
-            w.mouse = !w.mouse;
-        }
-        let drag = ui.interact(name, id.with("title"), Sense::drag());
+        // The whole title bar moves the window, its buttons too (0.0.29): they take only taps, drawn over it, so a
+        // window pushed to the side with only its buttons showing still comes back.
+        let drag = ui.interact(bar, id.with("title"), Sense::drag());
         if drag.dragged() {
             w.at += drag.drag_delta();
+        }
+        let chrome = title_bar(ui, &cx, id, bar, (title.as_str(), ink, w.minimized), mouse);
+        if chrome.mouse {
+            w.mouse = !w.mouse;
         }
         if chrome.close {
             close = Some(w.key);
@@ -267,16 +270,31 @@ pub fn show(
         }
         let mut nav = None;
         if !w.minimized {
-            // The card, scrolled in the room it has.
+            // The card, scrolled in the room it has; a Lemon editor's fits it instead (0.0.29): the whole card at
+            // most the view's height, smaller in its proportions and centred, never cut or scrolled.
             let view = Rect::from_min_size(pos2(rect.left(), bar.bottom()), vec2(width, shown_h));
-            let over = (natural - shown_h).max(0.0);
+            let fit = match lemon {
+                true => (shown_h / natural.max(1e-3)).min(1.0),
+                false => 1.0,
+            };
+            let cm = wm.scaled(fit);
+            let over = match lemon {
+                true => 0.0,
+                false => (natural - shown_h).max(0.0),
+            };
             w.scroll = w.scroll.clamp(0.0, over);
             let scroll_w = if over > 0.0 { wm.u(SCROLL) } else { 0.0 };
             if over > 0.0 && ui.rect_contains_pointer(view) {
                 let wheel = ctx.input(|i| i.smooth_scroll_delta.y);
                 w.scroll = (w.scroll - wheel).clamp(0.0, over);
             }
-            let card = Rect::from_min_size(view.min - vec2(0.0, w.scroll), vec2(width, natural));
+            let card = match lemon {
+                true => Rect::from_min_size(
+                    pos2(view.center().x - width * fit / 2.0, view.top()),
+                    vec2(width * fit, natural * fit),
+                ),
+                false => Rect::from_min_size(view.min - vec2(0.0, w.scroll), vec2(width, natural)),
+            };
             w.rack.recent = main.recent;
             // Full screen, the editor is driven there: the window paints its last frame, as the side rack does.
             w.rack.full = main.full;
@@ -288,16 +306,13 @@ pub fn show(
                 lemon_card::set_mouse(lc, w.mouse);
                 let parts = pill.map(|p| super::lemon_editor::button_parts(p, &wm));
                 lemon_card::set_buttons(lc, parts);
-                let scroll_bar =
-                    Rect::from_min_max(pos2(view.right() - wm.u(SCROLL), view.top()), view.max);
-                let keep_out = pill.into_iter().chain([scroll_bar]).collect();
-                lemon_card::set_pad_area(lc, view, keep_out);
+                lemon_card::set_pad_area(lc, view, pill.into_iter().collect());
             }
             let place = rack::Place {
                 rect: card,
                 id: id.with("card"),
                 solo: Some(w.instance_id),
-                m: Some(wm),
+                m: Some(cm),
             };
             let mut card_ui = ui.new_child(UiBuilder::new().max_rect(view));
             card_ui.set_clip_rect(view.intersect(clip));
@@ -428,9 +443,9 @@ pub fn show(
     navs
 }
 
-/// The title bar in `bar`: the ✕ at its left (far from the card's ≡ under its right end, 0.0.26), the name, then `–`
-/// (collapse to the bar) and `□` (bring a collapsed window back; dimmed while it is open). What they asked, and the
-/// name's rect, which a drag moves the window by.
+/// The title bar in `bar`: the ✕ at its left (far from the card's ≡ under its right end, 0.0.26), the name, then one
+/// button in one place (0.0.29): `–` (collapse to the bar), which collapsed is `□` (bring the window back). What they
+/// asked; a drag anywhere on the bar, its buttons too, moves the window ([`show`]).
 /// `mouse`: a Lemon editor's window, its virtual mouse on or off; its switch goes left of `–` (0.0.27).
 fn title_bar(
     ui: &mut egui::Ui,
@@ -439,7 +454,7 @@ fn title_bar(
     bar: Rect,
     (title, ink, minimized): (&str, Color32, bool),
     mouse: Option<bool>,
-) -> (Chrome, Rect) {
+) -> Chrome {
     let wm = cx.m;
     let h = bar.height();
     let mut chrome = Chrome::default();
@@ -447,56 +462,39 @@ fn title_bar(
     if crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (ink, 0.4), 0.6).clicked() {
         chrome.close = true;
     }
-    let maxi = Rect::from_min_size(pos2(bar.right() - h, bar.top()), vec2(h, h));
-    let mini = maxi.translate(vec2(-h, 0.0));
+    // One button at the bar's right end (0.0.29): `–` minimizes the window, and minimized it is `□`, which brings it
+    // back.
+    let toggle = Rect::from_min_size(pos2(bar.right() - h, bar.top()), vec2(h, h));
     let text = cx.theme.colors.text.to_color32();
-    let buttons = [
-        (mini, "minimize", !minimized),
-        (maxi, "maximize", minimized),
-    ];
-    for (k, &(r, name, enabled)) in buttons.iter().enumerate() {
-        let sense = if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
-        let response = ui.interact(r, id.with(name), sense);
-        if enabled && response.hovered() {
-            let lit = Color32::from_white_alpha(40);
-            ui.painter().circle_filled(r.center(), h * 0.4, lit);
+    let response = ui.interact(toggle, id.with("minimize"), Sense::click());
+    if response.hovered() {
+        let lit = Color32::from_white_alpha(40);
+        ui.painter().circle_filled(toggle.center(), h * 0.4, lit);
+    }
+    let stroke = Stroke::new(wm.u(0.08).max(1.0), text);
+    let (s, c) = (h * 0.22, toggle.center());
+    match minimized {
+        false => {
+            let y = c.y + s * 0.6;
+            ui.painter()
+                .line_segment([pos2(c.x - s, y), pos2(c.x + s, y)], stroke);
         }
-        let ink = if enabled {
-            text
-        } else {
-            text.gamma_multiply(0.35)
-        };
-        let stroke = Stroke::new(wm.u(0.08).max(1.0), ink);
-        let s = h * 0.22;
-        match k {
-            0 => {
-                let y = r.center().y + s * 0.6;
-                ui.painter().line_segment(
-                    [pos2(r.center().x - s, y), pos2(r.center().x + s, y)],
-                    stroke,
-                );
-            }
-            _ => {
-                let square = Rect::from_center_size(r.center(), Vec2::splat(s * 2.0));
-                ui.painter()
-                    .rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
-            }
+        true => {
+            let square = Rect::from_center_size(c, Vec2::splat(s * 2.0));
+            ui.painter()
+                .rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
         }
-        if enabled && response.clicked() {
-            match k {
-                0 => chrome.minimize = true,
-                _ => chrome.restore = true,
-            }
+    }
+    if response.clicked() {
+        match minimized {
+            false => chrome.minimize = true,
+            true => chrome.restore = true,
         }
     }
     // The virtual mouse's switch: lit (a `text` disc, the icon in the bar's colour) while it is on.
-    let mut name_end = mini.left();
+    let mut name_end = toggle.left();
     if let Some(on) = mouse {
-        let r = mini.translate(vec2(-h, 0.0));
+        let r = toggle.translate(vec2(-h, 0.0));
         name_end = r.left();
         let response = ui.interact(r, id.with("mouse"), Sense::click());
         let disc = r.shrink(h * 0.12);
@@ -527,7 +525,7 @@ fn title_bar(
         font,
         text,
     );
-    (chrome, name)
+    chrome
 }
 
 #[cfg(test)]
