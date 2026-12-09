@@ -1089,20 +1089,22 @@ impl Reader {
                         }
                     }
                 }
-                // Honeydew's own Modulator targets (`flm::write`); a Modulator's repeated target is ignored.
+                // Honeydew's own Modulator targets (`flm::write`), several a Modulator (0.0.25); a repeated one is
+                // ignored.
                 b"HDMd" => {
                     let mut reader = child.reader();
                     while let (Ok(modulator), Ok(id), Ok(instance_id), Ok(param)) =
                         (reader.i32(), reader.i32(), reader.i32(), reader.i32())
                     {
                         let modulations = &mut channel.file.modulations;
-                        if !modulations.iter().any(|m| m.modulator == modulator) {
+                        let read = Modulation {
+                            modulator,
+                            channel: id,
+                            target: AutomationTarget { instance_id, param },
+                        };
+                        if !modulations.contains(&read) {
                             self.charge(size_of::<Modulation>(), &child.path)?;
-                            modulations.push(Modulation {
-                                modulator,
-                                channel: id,
-                                target: AutomationTarget { instance_id, param },
-                            });
+                            modulations.push(read);
                         }
                     }
                 }

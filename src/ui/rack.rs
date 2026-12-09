@@ -32,8 +32,8 @@
 //! Vocoder's too) has `Sidechain` in its ≡ menu, which picks the channel whose output keys its detector, or `Off`
 //! ([`RackPanel::key_menu`]); a drum channel there opens a dropdown of its pads, each keying it alone. Its header shows
 //! the source's name. A Modulator's ≡ menu adds `Modulate recent
-//! control` and `Clear target`, which set the param it drives ([`retarget`], a final song edit and so an undo step); its
-//! header shows the target's name.
+//! control`, which adds a param it drives ([`add_target`], a final song edit and so an undo step), and a `Clear` for
+//! each ([`clear_target`]): all at its one Amount (0.0.25). Its header shows the targets' names.
 
 use std::collections::HashMap;
 
@@ -512,10 +512,10 @@ pub enum CardAction {
     SetFullRange,
     /// `Sidechain`: a module that takes a key; opens its source menu ([`RackPanel::key_menu`]).
     Sidechain,
-    /// A Modulator's `Modulate recent control` (a controller's `Link recent control`) and `Clear target`
-    /// ([`modulator_menu`]).
+    /// A Modulator's `Modulate recent control` (a controller's `Link recent control`), which adds a target, and the
+    /// `Clear` of its `k`th target ([`modulator_menu`]).
     Modulate,
-    ClearTarget,
+    ClearTarget(usize),
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
 }
@@ -590,7 +590,7 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         CardAction::SetRange
         | CardAction::Sidechain
         | CardAction::Modulate
-        | CardAction::ClearTarget
+        | CardAction::ClearTarget(_)
         | CardAction::NewFromSamples => Outcome::Nothing,
         // The engine reads the key range at build.
         CardAction::SetFullRange => {
@@ -911,11 +911,12 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
 }
 
 /// A Modulator's ≡ menu items after [`card_menu`]'s, under `Sidechain`: `Modulate recent control`, enabled while there
-/// is a recent control, and `Clear target`, while it has one. A `controller` plugin's (0.4.9: its output
-/// drives the param, `audio_engine::modulation`), which has no `Sidechain`, are `Link recent control` and `Clear
-/// target` there.
-fn modulator_menu(recent: bool, target: bool, controller: bool) -> [PopupItem<CardAction>; 2] {
-    let item = |action, row, label, enabled: bool| PopupItem {
+/// is a recent control, which adds it to the targets (0.0.25: several, all at the one Amount), then a `Clear` for each
+/// of its `targets` ([`modulation_names`]), or a dimmed `Clear target` while it has none. A `controller` plugin's
+/// (0.4.9: its output drives the param, `audio_engine::modulation`), which has no `Sidechain`, are `Link recent
+/// control` and the `Clear`s there.
+fn modulator_menu(recent: bool, targets: &[String], controller: bool) -> Vec<PopupItem<CardAction>> {
+    let item = |action, row, label: String, enabled: bool| PopupItem {
         disabled: !enabled,
         ..PopupItem::new(action, 0, row, label)
     };
@@ -923,10 +924,18 @@ fn modulator_menu(recent: bool, target: bool, controller: bool) -> [PopupItem<Ca
         true => (4, "Link recent control"),
         false => (5, "Modulate recent control"),
     };
-    [
-        item(CardAction::Modulate, row, link, recent),
-        item(CardAction::ClearTarget, row + 1, "Clear target", target),
-    ]
+    let mut items = vec![item(CardAction::Modulate, row, link.to_owned(), recent)];
+    if targets.is_empty() {
+        items.push(item(CardAction::ClearTarget(0), row + 1, "Clear target".to_owned(), false));
+    }
+    for (k, name) in targets.iter().enumerate() {
+        let label = match name.strip_prefix("» ") {
+            Some(name) => format!("Clear {name}"),
+            None => "Clear target".to_owned(),
+        };
+        items.push(item(CardAction::ClearTarget(k), row + 1 + k, label, true));
+    }
+    items
 }
 
 /// A DW Sampler's ≡ menu item after [`card_menu`]'s, under `Set Range` (and `Set Full Range` while it shows):
@@ -938,40 +947,48 @@ fn builder_item(full: bool) -> Option<PopupItem<CardAction>> {
     desktop.then(|| PopupItem::new(CardAction::NewFromSamples, 0, row, label))
 }
 
-/// The Modulator `modulator` of a channel whose targets are `modulations` drives `to` (a channel id and a param), or
-/// nothing; whether that changed them.
-pub fn retarget(
+/// The Modulator `modulator` of a channel whose targets are `modulations` drives `to` (a channel id and a param) too,
+/// besides its other targets (0.0.25); whether that changed them (not when it drives it already).
+pub fn add_target(
     modulations: &mut Vec<Modulation>,
     modulator: i32,
-    to: Option<(i32, AutomationTarget)>,
+    (channel, target): (i32, AutomationTarget),
 ) -> bool {
-    let before = modulations.clone();
-    modulations.retain(|m| m.modulator != modulator);
-    if let Some((channel, target)) = to {
-        modulations.push(Modulation {
-            modulator,
-            channel,
-            target,
-        });
+    let added = Modulation {
+        modulator,
+        channel,
+        target,
+    };
+    let new = !modulations.contains(&added);
+    if new {
+        modulations.push(added);
     }
-    *modulations != before
+    new
 }
 
-/// The names of the targets of channel `channel`'s Modulators, by their instance id: `» <channel> · <param>`, for
-/// those whose target is still there.
+/// The Modulator `modulator` of a channel whose targets are `modulations` stops driving its `k`th target, in their
+/// order; whether there was one.
+pub fn clear_target(modulations: &mut Vec<Modulation>, modulator: i32, k: usize) -> bool {
+    let at = (modulations.iter().enumerate())
+        .filter(|(_, m)| m.modulator == modulator)
+        .nth(k)
+        .map(|(at, _)| at);
+    at.map(|at| modulations.remove(at)).is_some()
+}
+
+/// The names of the targets of channel `channel`'s Modulators, by their instance id, every one in order:
+/// `» <channel> · <param>`, empty for one whose target is gone.
 pub fn modulation_names(song: &Song, channel: usize) -> Vec<(i32, String)> {
     let Some(ch) = song.channels.get(channel) else {
         return Vec::new();
     };
+    let name = |m: &Modulation| {
+        let index = song.channels.iter().position(|c| c.id == m.channel)?;
+        let label = song.automation_label(index, m.target)?;
+        Some(format!("» {} · {label}", song.channels[index].name))
+    };
     (ch.file.modulations.iter())
-        .filter_map(|m| {
-            let index = song.channels.iter().position(|c| c.id == m.channel)?;
-            let label = song.automation_label(index, m.target)?;
-            Some((
-                m.modulator,
-                format!("» {} · {label}", song.channels[index].name),
-            ))
-        })
+        .map(|m| (m.modulator, name(m).unwrap_or_default()))
         .collect()
 }
 
@@ -2893,8 +2910,13 @@ impl RackPanel {
             }
         };
         let source = source.or_else(|| module.pad_key().and_then(pad_name));
-        let target = self.modulations.iter().find(|(k, _)| *k == id);
-        let tags = [source, target.map(|(_, t)| t.clone())];
+        // Every target it drives (0.0.25), those still there.
+        let targets: Vec<&str> = (self.modulations.iter())
+            .filter(|(k, name)| *k == id && !name.is_empty())
+            .map(|(_, name)| name.as_str())
+            .collect();
+        let target = (!targets.is_empty()).then(|| targets.join("   "));
+        let tags = [source, target.clone()];
         let tag = tags.into_iter().flatten().collect::<Vec<_>>().join("   ");
         let name = match (!tag.is_empty()).then_some(tag) {
             Some(tag) => {
@@ -3251,8 +3273,11 @@ impl RackPanel {
             let plugin = module.file.plugin.as_deref();
             let controller = plugin.is_some_and(crate::plugins::builtin::controller);
             if module.type_id == honeydew_audio::modulator::MODULATOR || controller {
-                let target = self.modulations.iter().any(|(m, _)| *m == id);
-                items.extend(modulator_menu(self.recent.is_some(), target, controller));
+                let targets: Vec<String> = (self.modulations.iter())
+                    .filter(|(m, _)| *m == id)
+                    .map(|(_, name)| name.clone())
+                    .collect();
+                items.extend(modulator_menu(self.recent.is_some(), &targets, controller));
             }
             if instrument(module.type_id) == Some(SynthKind::DwSampler) {
                 items.extend(builder_item(full_range(module)));
@@ -3281,14 +3306,12 @@ impl RackPanel {
             if selected == Some(CardAction::NewFromSamples) {
                 actions.builder = Some(id);
             }
-            let to = match selected {
-                Some(CardAction::Modulate) => Some(self.recent),
-                Some(CardAction::ClearTarget) => Some(None),
-                _ => None,
+            let modulations = &mut channel.file.modulations;
+            actions.replace_song |= match selected {
+                Some(CardAction::Modulate) => self.recent.is_some_and(|to| add_target(modulations, id, to)),
+                Some(CardAction::ClearTarget(k)) => clear_target(modulations, id, k),
+                _ => false,
             };
-            if let Some(to) = to {
-                actions.replace_song |= retarget(&mut channel.file.modulations, id, to);
-            }
             if selected == Some(CardAction::SetRange) {
                 // One key-learn at a time: another card's ends.
                 if let Some((other, _)) = self.learning.replace((id, None)) {

@@ -132,7 +132,7 @@ const KEYS: &[&str] = &[
 
 #[test]
 fn tab_strips_follow_the_pages_column() {
-    let expected: [(u16, &[&str]); 15] = [
+    let expected: [(u16, &[&str]); 16] = [
         (3, &["BAND 1", "BAND 2", "BAND 3", "BAND 4"]),
         (
             4,

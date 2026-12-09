@@ -300,6 +300,38 @@ fn drag_step(order: &mut [usize], rows: &[f32], dragged: usize, raw: f32) -> f32
     }
 }
 
+/// How long the rows a dragged header passes take to slide most of the way to their new places, in seconds.
+const SLIDE_SECS: f32 = 0.06;
+
+/// The rows `placed` (index, top in full rows) as they show while a header drags: those it `follows` at once, the
+/// others sliding from where `shown` had them toward their places, `dt` seconds on (a row new to `shown` starts at its
+/// place). Updates `shown`; whether a row is still on its way.
+fn slid(
+    shown: &mut Vec<(usize, f32)>,
+    placed: &[(usize, f32)],
+    follows: impl Fn(usize) -> bool,
+    dt: f32,
+) -> (Vec<(usize, f32)>, bool) {
+    let k = 1.0 - (-dt.max(0.0) / SLIDE_SECS).exp();
+    let mut moving = false;
+    let out: Vec<(usize, f32)> = (placed.iter())
+        .map(|&(i, to)| {
+            if follows(i) {
+                return (i, to);
+            }
+            let from = shown.iter().find(|s| s.0 == i).map_or(to, |s| s.1);
+            let mut at = from + (to - from) * k;
+            if (to - at).abs() < 0.01 {
+                at = to;
+            }
+            moving |= at != to;
+            (i, at)
+        })
+        .collect();
+    *shown = out.clone();
+    (out, moving)
+}
+
 /// A sub-track header's icon: automation takes the master's (whose primary is its Level automation track).
 fn lane_icon(kind: LaneKind) -> IconId {
     match kind {
@@ -618,6 +650,9 @@ pub struct MainScreen {
     header_busy: bool,
     /// The hold on a header, until its release.
     hold: Option<HeaderHold>,
+    /// While a header drags, where each other row shows as it slides to its new place (0.0.25): its index in the
+    /// tracks and its top in full rows ([`slid`]).
+    slide: Vec<(usize, f32)>,
     /// The ruler's Snap button: what the playhead knob's drop and the ruler's taps and range snap to.
     pub(crate) snap: Snap,
     /// The snap-mode list is open.
@@ -740,6 +775,26 @@ impl MainScreen {
             self.hold = None;
         }
         let placed = self.placed(tracks);
+        // While a header drags, the rows it passes slide aside; the dragged block follows the finger (0.0.25).
+        let dragged = (self.hold.as_ref())
+            .filter(|h| h.dragging && h.live.is_some())
+            .and_then(|h| tracks.get(h.row))
+            .map(|t| (drag_key(t, t.folder_row.is_some()), t.folder_row.is_some()));
+        let placed = match dragged {
+            Some((key, whole)) => {
+                let follows = |i: usize| drag_key(&tracks[i], whole) == key;
+                let step = ui.input(|i| i.stable_dt);
+                let (placed, moving) = slid(&mut self.slide, &placed, follows, step);
+                if moving {
+                    ui.ctx().request_repaint();
+                }
+                placed
+            }
+            None => {
+                self.slide.clear();
+                placed
+            }
+        };
         let visible = |at: f32| at + 1.0 > rows.start as f32 && at < rows.end as f32;
         let top_of = |at: f32| track_area.top() - scroll + at * row_h;
         let shown: Vec<(TrackRow, f32)> = (placed.iter())
@@ -829,13 +884,18 @@ impl MainScreen {
         // The rows' scrollbar, over the clips on the track area's right edge.
         let mut axes = self.axes(track_area, content, m);
         let was = axes;
-        // A clip drag or a marquee scrolls the playlist at the grid's edges (0.0.25).
-        if self.clips.edge_dragging()
+        // A clip drag or a marquee scrolls the playlist at the grid's edges, a header's drag its rows at the top and
+        // bottom edges (0.0.25).
+        let reordering = self.hold.as_ref().is_some_and(|h| h.dragging);
+        if (self.clips.edge_dragging() || reordering)
             && let Some(p) = ui.input(|i| i.pointer.interact_pos())
         {
             let dt = ui.input(|i| i.stable_dt);
             let view = Rect::from_x_y_ranges(grid.x_range(), track_area.y_range());
-            let want = gesture::edge_scroll(view, p, m.u(1.0), dt);
+            let mut want = gesture::edge_scroll(view, p, m.u(1.0), dt);
+            if reordering {
+                want.x = 0.0;
+            }
             if want != Vec2::ZERO {
                 ui.ctx().request_repaint();
                 let mut shift = Vec2::ZERO;
@@ -846,7 +906,9 @@ impl MainScreen {
                     shift[a] = ((to - ax.pos) / ax.zoom) as f32;
                     ax.pos = to;
                 }
-                self.clips.scrolled(shift);
+                if !reordering {
+                    self.clips.scrolled(shift);
+                }
             }
         }
         let bar = track_area.with_min_x(track_area.right() - m.u(BAR_W));

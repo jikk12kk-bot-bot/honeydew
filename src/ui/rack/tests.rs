@@ -4649,3 +4649,46 @@ fn a_moved_rack_tab_keeps_to_its_bounds() {
         assert!(near(tab.bottom(), 100.0 - 0.25 * u), "{place}: {tab:?}");
     }
 }
+
+/// A Modulator drives several targets (0.0.25): `Modulate recent control` adds one (not one it drives already), and
+/// each target's `Clear` removes that one alone; the menu has a `Clear` for each, or a dimmed `Clear target`.
+#[test]
+fn a_modulator_adds_targets_and_clears_each_alone() {
+    let mut modulations = Vec::new();
+    let (a, b) = ((7, target(2, 1)), (8, target(0, 1)));
+    assert!(add_target(&mut modulations, 5, a));
+    assert!(add_target(&mut modulations, 5, b));
+    assert!(!add_target(&mut modulations, 5, a), "a target it drives already");
+    assert!(add_target(&mut modulations, 6, a), "another Modulator's");
+    let of = |m: &[Modulation], id: i32| -> Vec<(i32, AutomationTarget)> {
+        (m.iter().filter(|m| m.modulator == id))
+            .map(|m| (m.channel, m.target))
+            .collect()
+    };
+    assert_eq!(of(&modulations, 5), [a, b]);
+    assert!(clear_target(&mut modulations, 5, 1));
+    assert_eq!(of(&modulations, 5), [a]);
+    assert!(!clear_target(&mut modulations, 5, 1));
+    assert_eq!(of(&modulations, 6), [a]);
+    let labels = |targets: &[String]| -> Vec<(String, bool)> {
+        (modulator_menu(true, targets, false).iter())
+            .map(|i| (i.label.to_string(), i.disabled))
+            .collect()
+    };
+    assert_eq!(
+        labels(&[]),
+        [
+            ("Modulate recent control".to_owned(), false),
+            ("Clear target".to_owned(), true)
+        ]
+    );
+    let two = ["» Bass · Pan".to_owned(), "» Lead · Level".to_owned()];
+    assert_eq!(
+        labels(&two),
+        [
+            ("Modulate recent control".to_owned(), false),
+            ("Clear Bass · Pan".to_owned(), false),
+            ("Clear Lead · Level".to_owned(), false)
+        ]
+    );
+}
