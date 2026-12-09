@@ -773,6 +773,7 @@ fn the_card_menu_has_two_columns_with_every_item_enabled() {
             cell(1, 2, "Insert below", false),
             cell(1, 3, "Replace", false),
             cell(1, 4, "Delete", false),
+            cell(1, 5, "Float", false),
         ]
     );
     assert_eq!(cells(true)[0], cell(0, 0, "Maximize", false));
