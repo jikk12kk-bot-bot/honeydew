@@ -1,24 +1,15 @@
-# Honeydew 0.0.27: see-through Background mode, Displayer panel, floating Lemon plugins and smoother reordering
+# Honeydew 0.0.28: the keyboard no longer cuts the screen, full cards in the group view
 
 ## Displayer
-- **Background mode is see-through everywhere**: the beat ruler, the grid lanes, the header columns, the gaps beside the side panels, the keyboard's top bar and a selected clip (short clips too) now let the picture show through, whatever the size of the screen, the keyboard or the panels. Buttons stay solid.
-- **The views under the keyboard and the side rack stay hidden** behind them, so the picture there is not mixed with tracks underneath.
-- **The Displayer panel works like the Humanize and Generator panels**: it floats over the whole screen, the keyboard included, is never cut off, scrolls when it doesn't fit and can be dragged by its background.
-- **Opening a browser no longer hides the Displayer panel.**
-- **The Displayer sliders use the current channel's colour**, like the corner rack button.
+- **The keyboard and its top bar are whole again in Background mode**: with the side rack open they stopped at the rack's left edge and the picture showed in the rest. Only what really lies under the keyboard is hidden now, and the side rack is never cut.
+- **The track headers are see-through in Background mode** when the header column is collapsed, and the track lanes too, like the rest of the playlist.
 
 ## Floating windows
-- **Floating windows stay behind the keyboard's top bar too**, not only behind the keys.
-- **Lemon Studio plugins are live in both places**: the rack card and the floating window both show the plugin and both take taps and drags. The "In a floating window" block is gone.
-- **The virtual mouse in floating Lemon windows**: the mouse button in the title bar turns the window into a touchpad with an arrow cursor and floating Left and Right buttons, as in full screen. Drag their grip to move them.
-- **Large Lemon plugins (Lemon Trio) open at a normal size**: a window opens no taller than most of the room above the keyboard, so its bottom edge is always there to resize it.
-- **Float on a module that already has a window** brings that window to the front and opens it if it was minimized.
+- **Floating windows go under the keyboard and its top bar**: you can move a window down under them and the keyboard covers it, instead of the window stopping above the keyboard.
+- **The main menu's file browser and the dialogs cover floating windows** instead of being drawn under them.
 
-## Rack
-- **Module cards have an outline** in the theme's outline grey, expanded or minimized, in the side rack, the floating windows and the group view.
-
-## Multi-select
-- **Open an added effect in the group view**: tap its line to show its full card under it, and tap again to close it. Every change goes to that effect on every selected track or pad, one undo step each.
-- **The "n selected" pill matches the corner rack button**: dark fill, grey outline, and text and ✕ in the current channel's colour.
-- **Reordering pads moves their steps too**: the dragged pad's step row follows your finger with its name, and the other rows, steps included, slide aside.
-- **Smoother group moves**: when you drag a selected track or pad, the other selected rows slide over to join it, and every row slides into its new place when you let go.
+## Multi-select group view
+- **The "n selected" header is a pill** like the corner rack button: dark fill, grey outline and the channel's colour for the text.
+- **Added modules are full cards**, always open like in the rack. Every change goes to that module on every selected track or pad, one undo step each. Note effects such as Transpose can be edited too.
+- **Long-press a card's name and drag to reorder it**, like in the rack. The line for the tracks' own modules can be dragged the same way.
+- **"Effects (n)" is now "Modules (n)"** and counts the note effects too. Its ≡ menu is still there.

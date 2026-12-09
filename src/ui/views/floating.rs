@@ -7,8 +7,10 @@
 //! draws the song's module each frame, so an edit from anywhere (the rack, automation, MCP) shows at once. Windows are
 //! the app's, not the song's: a song that opens starts with none.
 //!
-//! They draw in the views' layer, after the views and the side rack (0.0.26): behind the keyboard and its transport bar
-//! (they end at the bar's top, 0.0.27), and behind every browser, picker, dialog and popup, which are layers above it.
+//! They draw in the views' layer, after the views, the side rack and the corner buttons, before every other overlay
+//! (0.0.28): behind the main menu's file browser and the dialogs drawn there, and behind every browser, picker and
+//! popup, which are layers above it. Behind the keyboard panel too: nothing of a window shows or takes a touch over the
+//! transport bar and the keys, which span the screen's width, though a window may be moved down under them.
 //! A press on one brings it in front of the others. A window opens no taller than most of the room above the keyboard,
 //! so its bottom edge is always there to resize it (0.0.27: a tall Lemon editor filled the screen).
 //!
@@ -191,8 +193,9 @@ pub fn show(
     let mut rects = Vec::new();
     let mut close = None;
     let screen = ctx.content_rect();
-    // Behind the keyboard and its transport bar (0.0.27): nothing of a window shows or takes a touch there.
-    let room = screen.with_max_y(app.regions.transport.top().max(screen.top() + m.u(4.0)));
+    // Behind the keyboard panel (the transport bar and the keys, across the screen): nothing of a window shows or takes
+    // a touch there, as if the panel lay over it.
+    let room = screen.with_max_y(app.regions.transport.top().max(screen.top()));
     let covered = std::mem::replace(&mut app.covered, false);
     let theme = app.cx.theme;
     for w in &mut state.windows {
@@ -211,7 +214,7 @@ pub fn show(
         let hue = app.song.channels[channel].hue;
         let (title_h, foot_h) = (wm.u(TITLE), wm.u(FOOT));
         // Until a bottom edge sets it, the card's own height, at most most of the room (0.0.27).
-        let opening = natural.min((room.height() * OPEN_SHARE).max(wm.u(LEAST)));
+        let opening = natural.min((room.height().max(m.u(4.0)) * OPEN_SHARE).max(wm.u(LEAST)));
         let shown_h = match w.minimized {
             true => 0.0,
             false => w.body.unwrap_or(opening).max(wm.u(LEAST)),
@@ -219,9 +222,9 @@ pub fn show(
         let shown_h = (shown_h * ppp).round() / ppp;
         let foot_h = if w.minimized { 0.0 } else { foot_h };
         let size = vec2(width, title_h + shown_h + foot_h);
-        // The title bar stays on screen.
+        // The title bar stays on screen; it may go under the keyboard panel (0.0.28).
         let min = pos2(screen.left() - width + m.u(3.0), screen.top());
-        let max = pos2(screen.right() - m.u(3.0), room.bottom() - title_h);
+        let max = pos2(screen.right() - m.u(3.0), screen.bottom() - title_h);
         w.at = w.at.clamp(min, max.max(min));
         let at = (w.at.to_vec2() * ppp).round().to_pos2() / ppp;
         let rect = Rect::from_min_size(at, size);

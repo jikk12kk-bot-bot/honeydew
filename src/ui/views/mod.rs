@@ -716,14 +716,23 @@ impl Slots {
         }
         let mut corner = Some(corner);
         let mut navs = Vec::new();
-        for i in 0..overlays.len() {
-            app.covered = covered(&overlays[i + 1..], &app.regions, ui);
-            let overlay = &mut overlays[i];
-            if i == above
-                && let Some(corner) = corner.take()
-            {
-                corner(ui);
+        let n = overlays.len();
+        // The corner buttons, then the floating module windows (0.0.28): in front of the views, the racks and the
+        // corner buttons, behind every other overlay (the main menu's file browser, a dialog), drawn after them in the
+        // same layer, as behind the browsers and pickers, which are layers above. The overlays they open go on top.
+        for i in 0..n {
+            if i == above {
+                if let Some(corner) = corner.take() {
+                    corner(ui);
+                }
+                navs.extend(self.windows(&overlays[i..], n, ui, app));
             }
+            // What lies over the floating windows is not covered by them.
+            app.covered = match i < above {
+                true => covered(&overlays[i + 1..], &app.regions, ui),
+                false => covered_above(&overlays[i + 1..], &app.regions, ui),
+            };
+            let overlay = &mut overlays[i];
             if i == top && escape {
                 crate::ui::hand_close(ui.ctx());
             }
@@ -731,17 +740,24 @@ impl Slots {
         }
         if let Some(corner) = corner {
             corner(ui);
+            navs.extend(self.windows(&[], n, ui, app));
         }
-        // The floating module windows, in front of the views and the racks; the overlays they open go on top.
-        let floating = floating::show(
-            &mut self.floating,
-            &mut self.rack,
-            ui,
-            app,
-            &mut self.clipboard,
-        );
-        navs.extend(floating.into_iter().map(|nav| (overlays.len(), nav)));
         navs
+    }
+
+    /// The floating module windows under `over`, the overlays drawn after them; their requests go with the index past
+    /// the top overlay's.
+    fn windows(
+        &mut self,
+        over: &[Overlay],
+        n: usize,
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+    ) -> Vec<(usize, Nav)> {
+        app.covered = covered_above(over, &app.regions, ui);
+        let (state, rack, clipboard) = (&mut self.floating, &mut self.rack, &mut self.clipboard);
+        let navs = floating::show(state, rack, ui, app, clipboard);
+        navs.into_iter().map(|nav| (n, nav)).collect()
     }
 
     /// `top`: `overlay` is the topmost one.
@@ -1043,6 +1059,16 @@ fn learn_cc(ui: &egui::Ui, app: &AppCtx) -> Option<Nav> {
 /// (the strip under the transport bar), and the rest the screen (the main menu, the popups and the tempo dialog, which
 /// is modal over the whole screen though its band is 3 U).
 pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
+    covered_by(overlays, regions, ui, true)
+}
+
+/// [`covered`] for what lies over the floating module windows (0.0.28): they cover none of it.
+fn covered_above(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
+    covered_by(overlays, regions, ui, false)
+}
+
+/// [`covered`], counting the floating module windows (`windows`) or not.
+fn covered_by(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui, windows: bool) -> bool {
     let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
         return false;
     };
@@ -1055,7 +1081,7 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
         return false;
     }
     // A floating module window covers what is under it.
-    if floating::covered(ui.ctx(), at) {
+    if windows && floating::covered(ui.ctx(), at) {
         return true;
     }
     overlays.iter().any(|o| match o {

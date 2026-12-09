@@ -227,7 +227,10 @@ pub fn show(
             RowKind::Sub => c.control_fill,
             _ => c.module_fill,
         };
-        painter.rect_filled(rect, 0.0, fill.to_color32());
+        // See-through over the Displayer's background whatever the column's width (0.0.28): collapsed, a row is
+        // narrower than a backdrop the Displayer finds by its size.
+        let under = crate::ui::views::displayer::backdrop_alpha(ui.ctx());
+        painter.rect_filled(rect, 0.0, fill.to_color32().gamma_multiply(under));
         // A track folder's bar down its members' rows.
         if let Some(place) = row.folder {
             let w = m.round_px(m.u(FOLDER_BAR_W));
@@ -412,7 +415,8 @@ fn folder_row(
     };
     let painter = ui.painter().clone();
     let ink = channel_color(f.hue, cx.theme).to_color32();
-    painter.rect_filled(rect, 0.0, c.module_fill.to_color32());
+    let under = crate::ui::views::displayer::backdrop_alpha(ui.ctx());
+    painter.rect_filled(rect, 0.0, c.module_fill.to_color32().gamma_multiply(under));
     let w = m.round_px(m.u(CLOSED_FOLDER_BAR_W)).max(1.0 / m.ppp());
     painter.rect_filled(rect.with_max_x(rect.left() + w), 0.0, ink);
     let cell = rect

@@ -160,7 +160,8 @@ impl Group {
             .collect()
     }
 
-    /// How many existing effects the line stands for, over every member.
+    /// How many existing modules the line stands for, over every member: its effects and note effects (0.0.28), not its
+    /// instruments.
     pub fn existing(&self, song: &Song) -> usize {
         let added = self.added_ids();
         let mut n = 0;
@@ -170,7 +171,7 @@ impl Group {
             };
             n += (ch.rack.modules.iter())
                 .filter(|m| m.pad == pad && !added.contains(&(channel_id, m.instance_id)))
-                .filter(|m| !is_note(m) && !crate::ui::rack::is_instrument_type(m.type_id))
+                .filter(|m| !crate::ui::rack::is_instrument_type(m.type_id))
                 .count();
         }
         n
