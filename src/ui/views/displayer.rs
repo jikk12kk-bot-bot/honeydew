@@ -195,7 +195,7 @@ pub fn over_views(
         Display::Background => {
             if let (Some((layer, at)), Some(picture)) = (slot, state.media.picture()) {
                 let opacity = s.background_opacity.clamp(0.05, 1.0);
-                let views_end = ui.ctx().graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+                let views_end = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0);
                 state.pending = Some(Pending {
                     layer,
                     at,

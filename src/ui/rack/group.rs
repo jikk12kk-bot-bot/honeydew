@@ -174,20 +174,22 @@ impl RackPanel {
             if grab.drag_started() {
                 dragging = Some((k, 0.0));
             }
-            if let Some((d, dy)) = dragging.as_mut().filter(|(d, _)| *d == k) {
-                if grab.dragged() {
-                    *dy += grab.drag_delta().y;
-                    ui.ctx().request_repaint();
+            let Some((d, mut dy)) = dragging.filter(|&(d, _)| d == k) else {
+                continue;
+            };
+            if grab.dragged() {
+                dy += grab.drag_delta().y;
+                ui.ctx().request_repaint();
+            }
+            dragging = Some((d, dy));
+            if grab.drag_stopped() {
+                let steps = (dy / pitch).round() as isize;
+                let last = shown.lines.len().saturating_sub(1) as isize;
+                let to = (d as isize + steps).clamp(first_body as isize, last) as usize;
+                if to != d {
+                    actions.group = Some(GroupAction::Move(line.item, shown.lines[to].item));
                 }
-                if grab.drag_stopped() {
-                    let steps = (*dy / pitch).round() as isize;
-                    let last = shown.lines.len().saturating_sub(1) as isize;
-                    let to = (*d as isize + steps).clamp(first_body as isize, last) as usize;
-                    if to != *d {
-                        actions.group = Some(GroupAction::Move(line.item, shown.lines[to].item));
-                    }
-                    dragging = None;
-                }
+                dragging = None;
             }
         }
         if dragging.is_some() && !ui.input(|i| i.pointer.any_down()) {
