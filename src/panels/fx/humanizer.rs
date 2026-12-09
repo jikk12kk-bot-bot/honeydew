@@ -125,7 +125,7 @@ pub const REFERENCE: Reference = Reference {
                     17,
                     Widget::Button { round: false },
                     "New seed",
-                    [7.0, 2.0, 7.0, 1.25],
+                    [7.0, 1.99, 7.0, 1.25],
                 )
                 .p(17)
                 .momentary()

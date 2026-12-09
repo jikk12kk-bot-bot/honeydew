@@ -511,7 +511,8 @@ fn humanize(module: &NoteEffectModule, note: Note, at: (u64, u64), output: &mut 
         + amount(PAN_LENGTH) * (2.0 * pan - 1.0);
     let mut factor = 4f64.powf(2.0 * p(BASE_LENGTH) - 1.0) * bent.exp2();
     // Random.
-    let range = (24.0 * p(1)).round() as i16;
+    // In f32, as FL Studio Mobile rounds it: round(f32(24v)).
+    let range = (24.0 * module.params.get(1).copied().unwrap_or(0.0)).round() as i16;
     let pitch = note.pitch + random.integer(-range, range);
     let velocity = (velocity * (1.0 + random.signed() * p(2)))
         .round()
