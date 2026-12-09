@@ -208,7 +208,7 @@ impl Group {
                 let rack = &ch.rack.modules;
                 let end = (0..rack.len())
                     .filter(|&i| rack[i].pad == pad)
-                    .last()
+                    .next_back()
                     .map_or(rack.len(), |i| i + 1);
                 let id = ch.rack.insert(end, m.type_id);
                 if let Some(k) = ch.rack.index_of(id) {
