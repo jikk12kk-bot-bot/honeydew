@@ -3065,7 +3065,9 @@ impl RackPanel {
             // Its floating window drives the editor (0.0.26): two cards at two sizes would open it again each frame.
             if !self.floating && self.floated.contains(&(self.channel_id, id)) {
                 lemon_card::paint(ui, content, state);
-                let painter = ui.painter().with_clip_rect(content.intersect(ui.clip_rect()));
+                let painter = ui
+                    .painter()
+                    .with_clip_rect(content.intersect(ui.clip_rect()));
                 painter.rect_filled(content, 0.0, Color32::from_black_alpha(140));
                 painter.text(
                     content.center(),

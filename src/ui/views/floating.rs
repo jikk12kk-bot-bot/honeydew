@@ -198,7 +198,11 @@ pub fn show(
         let clip = rect.intersect(room);
         rects.push((w.key, clip));
         let id = Id::new(("floating module", w.key));
-        let mut wui = ui.new_child(UiBuilder::new().id(("floating module", w.key)).max_rect(rect));
+        let mut wui = ui.new_child(
+            UiBuilder::new()
+                .id(("floating module", w.key))
+                .max_rect(rect),
+        );
         wui.set_clip_rect(clip);
         let ui = &mut wui;
         let colors = &theme.colors;
@@ -245,7 +249,15 @@ pub fn show(
             };
             let mut card_ui = ui.new_child(UiBuilder::new().max_rect(view));
             card_ui.set_clip_rect(view.intersect(clip));
-            nav = rack::show_in(&mut w.rack, &mut card_ui, app, channel, clipboard, None, place);
+            nav = rack::show_in(
+                &mut w.rack,
+                &mut card_ui,
+                app,
+                channel,
+                clipboard,
+                None,
+                place,
+            );
             if over > 0.0 {
                 let track = Rect::from_min_max(pos2(view.right() - scroll_w, view.top()), view.max);
                 let r = ui.interact(track, id.with("scroll"), Sense::drag());
@@ -262,8 +274,15 @@ pub fn show(
             // The bottom bar: its corners resize both ways, the rest the height.
             let foot = Rect::from_min_size(pos2(rect.left(), view.bottom()), vec2(width, foot_h));
             let edge = colors.text.to_color32().gamma_multiply(0.5);
-            for corner in [foot.max - vec2(2.0, 2.0), foot.left_bottom() + vec2(2.0, -2.0)] {
-                let dx = if corner.x > foot.center().x { -1.0 } else { 1.0 };
+            for corner in [
+                foot.max - vec2(2.0, 2.0),
+                foot.left_bottom() + vec2(2.0, -2.0),
+            ] {
+                let dx = if corner.x > foot.center().x {
+                    -1.0
+                } else {
+                    1.0
+                };
                 for i in 1..=3 {
                     let d = foot_h * i as f32 / 4.0;
                     painter.line_segment(
@@ -365,26 +384,40 @@ fn title_bar(
     let maxi = Rect::from_min_size(pos2(bar.right() - h, bar.top()), vec2(h, h));
     let mini = maxi.translate(vec2(-h, 0.0));
     let text = cx.theme.colors.text.to_color32();
-    let buttons = [(mini, "minimize", !minimized), (maxi, "maximize", minimized)];
+    let buttons = [
+        (mini, "minimize", !minimized),
+        (maxi, "maximize", minimized),
+    ];
     for (k, &(r, name, enabled)) in buttons.iter().enumerate() {
-        let sense = if enabled { Sense::click() } else { Sense::hover() };
+        let sense = if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
         let response = ui.interact(r, id.with(name), sense);
         if enabled && response.hovered() {
             let lit = Color32::from_white_alpha(40);
             ui.painter().circle_filled(r.center(), h * 0.4, lit);
         }
-        let ink = if enabled { text } else { text.gamma_multiply(0.35) };
+        let ink = if enabled {
+            text
+        } else {
+            text.gamma_multiply(0.35)
+        };
         let stroke = Stroke::new(wm.u(0.08).max(1.0), ink);
         let s = h * 0.22;
         match k {
             0 => {
                 let y = r.center().y + s * 0.6;
-                ui.painter()
-                    .line_segment([pos2(r.center().x - s, y), pos2(r.center().x + s, y)], stroke);
+                ui.painter().line_segment(
+                    [pos2(r.center().x - s, y), pos2(r.center().x + s, y)],
+                    stroke,
+                );
             }
             _ => {
                 let square = Rect::from_center_size(r.center(), Vec2::splat(s * 2.0));
-                ui.painter().rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
+                ui.painter()
+                    .rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
             }
         }
         if enabled && response.clicked() {

@@ -816,7 +816,8 @@ impl MainScreen {
         // The current track's row is lit, once there are two channels.
         // 0.0.26: none while channels are selected together, which the rack's group view shows instead.
         let selecting = !self.multi.is_empty();
-        let current = (app.song.channels.len() >= 2 && !selecting).then(|| self.clips.current_track(app));
+        let current =
+            (app.song.channels.len() >= 2 && !selecting).then(|| self.clips.current_track(app));
         paint_track_rows(
             &track_painter,
             track_area,
@@ -1392,7 +1393,10 @@ impl MainScreen {
             return Vec::new();
         }
         let mut keys = Vec::new();
-        for t in tracks.iter().filter(|t| t.folder_row.is_none() && selected(t.channel)) {
+        for t in tracks
+            .iter()
+            .filter(|t| t.folder_row.is_none() && selected(t.channel))
+        {
             if !keys.contains(&t.channel) {
                 keys.push(t.channel);
             }

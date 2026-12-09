@@ -120,7 +120,8 @@ impl Group {
     /// The group of `members`: a new one (the line alone) once they changed; added lines whose copies are all gone
     /// (deleted elsewhere, an undo) go.
     pub fn sync(&mut self, members: &[Member], song: &Song) {
-        let same = members.len() == self.members.len() && members.iter().all(|m| self.members.contains(m));
+        let same =
+            members.len() == self.members.len() && members.iter().all(|m| self.members.contains(m));
         if !same || self.items.is_empty() {
             *self = Group {
                 members: members.to_vec(),
@@ -307,17 +308,28 @@ impl Group {
             let by_id = |id: i32| chain.iter().find(|m| m.instance_id == id);
             let mut order: Vec<&ModuleInstance> = Vec::new();
             order.extend(existing.iter().copied().filter(|m| is_note(m)));
-            for item in self.items.iter().filter(|i| matches!(i, GroupItem::Added { note: true, .. })) {
+            for item in self
+                .items
+                .iter()
+                .filter(|i| matches!(i, GroupItem::Added { note: true, .. }))
+            {
                 order.extend(mine(item).and_then(by_id));
             }
             let instrument = |m: &ModuleInstance| crate::ui::rack::is_instrument_type(m.type_id);
-            order.extend(existing.iter().copied().filter(|m| !is_note(m) && instrument(m)));
+            order.extend(
+                existing
+                    .iter()
+                    .copied()
+                    .filter(|m| !is_note(m) && instrument(m)),
+            );
             for item in &self.items {
                 match item {
                     GroupItem::Line => order.extend(
                         (existing.iter().copied()).filter(|m| !is_note(m) && !instrument(m)),
                     ),
-                    GroupItem::Added { note: false, .. } => order.extend(mine(item).and_then(by_id)),
+                    GroupItem::Added { note: false, .. } => {
+                        order.extend(mine(item).and_then(by_id))
+                    }
                     GroupItem::Added { note: true, .. } => {}
                 }
             }
@@ -356,14 +368,14 @@ pub fn pill(ui: &egui::Ui, id: Id, area: Rect, count: usize, cx: &UiCtx) -> bool
             let (fill, ink) = (c.menu_fill.to_color32(), c.text.to_color32());
             ui.painter().rect_filled(rect, h / 2.0, fill);
             let edge = egui::Stroke::new(1.0, ink.gamma_multiply(0.3));
-            ui.painter().rect_stroke(rect, h / 2.0, edge, egui::StrokeKind::Inside);
+            ui.painter()
+                .rect_stroke(rect, h / 2.0, edge, egui::StrokeKind::Inside);
             let text = format!("{count} selected");
             let font = m.font_id(FontSize::Pt8);
             let at = pos2(rect.left() + m.u(0.5), rect.center().y);
             ui.painter().text(at, Align2::LEFT_CENTER, text, font, ink);
             let x = Rect::from_min_size(pos2(rect.right() - h, rect.top()), vec2(h, h));
-            let close =
-                crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (fill, 0.45), 0.6);
+            let close = crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (fill, 0.45), 0.6);
             closed = close.clicked();
         });
     closed
@@ -434,7 +446,11 @@ mod tests {
         assert_eq!(types(&song, 2), [fx]);
         group.add(&mut song, &[ModuleInstance::new(note, 9)], GroupPlace::End);
         assert_eq!(types(&song, 1), [note, old, fx], "a note effect on top");
-        group.add(&mut song, &[ModuleInstance::new(fx2, 9)], GroupPlace::Before);
+        group.add(
+            &mut song,
+            &[ModuleInstance::new(fx2, 9)],
+            GroupPlace::Before,
+        );
         assert_eq!(types(&song, 1), [note, fx2, old, fx]);
         assert_eq!(types(&song, 2), [note, fx2, fx]);
         // The line past the effect under it: on every channel.

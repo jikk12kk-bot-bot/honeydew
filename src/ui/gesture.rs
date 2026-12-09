@@ -457,17 +457,37 @@ mod two_tap_tests {
         let held = two.feed(&[], 0.65, 5.0);
         assert_eq!(held, Some((pos2(10.0, 10.0), pos2(10.0, 90.0))));
         assert_eq!(two.feed(&[], 0.8, 5.0), None, "once");
-        two.feed(&[touch(1, End, 10.0, 10.0), touch(2, End, 10.0, 90.0)], 0.9, 5.0);
+        two.feed(
+            &[touch(1, End, 10.0, 10.0), touch(2, End, 10.0, 90.0)],
+            0.9,
+            5.0,
+        );
         assert!(!two.active());
         // A quick tap is no hold.
-        two.feed(&[touch(3, Start, 0.0, 0.0), touch(4, Start, 0.0, 50.0)], 1.0, 5.0);
-        two.feed(&[touch(3, End, 0.0, 0.0), touch(4, End, 0.0, 50.0)], 1.1, 5.0);
+        two.feed(
+            &[touch(3, Start, 0.0, 0.0), touch(4, Start, 0.0, 50.0)],
+            1.0,
+            5.0,
+        );
+        two.feed(
+            &[touch(3, End, 0.0, 0.0), touch(4, End, 0.0, 50.0)],
+            1.1,
+            5.0,
+        );
         assert_eq!(two.feed(&[], 2.0, 5.0), None);
         // A finger that moves makes it no hold.
-        two.feed(&[touch(5, Start, 0.0, 0.0), touch(6, Start, 0.0, 50.0)], 3.0, 5.0);
+        two.feed(
+            &[touch(5, Start, 0.0, 0.0), touch(6, Start, 0.0, 50.0)],
+            3.0,
+            5.0,
+        );
         two.feed(&[touch(6, Move, 0.0, 70.0)], 3.05, 5.0);
         assert_eq!(two.feed(&[], 4.0, 5.0), None);
-        two.feed(&[touch(5, End, 0.0, 0.0), touch(6, End, 0.0, 70.0)], 4.1, 5.0);
+        two.feed(
+            &[touch(5, End, 0.0, 0.0), touch(6, End, 0.0, 70.0)],
+            4.1,
+            5.0,
+        );
         // Nor does a lone finger, or two far apart in time.
         two.feed(&[touch(7, Start, 0.0, 0.0)], 5.0, 5.0);
         assert_eq!(two.feed(&[], 6.0, 5.0), None);

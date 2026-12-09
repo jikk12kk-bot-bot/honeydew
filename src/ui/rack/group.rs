@@ -147,10 +147,7 @@ impl RackPanel {
                 let edge = Stroke::new(1.0, text.gamma_multiply(0.3));
                 painter.rect_stroke(r, m.u(0.2), edge, StrokeKind::Inside);
             }
-            let menu = Rect::from_min_size(
-                pos2(r.right() - line_h, r.top()),
-                vec2(line_h, line_h),
-            );
+            let menu = Rect::from_min_size(pos2(r.right() - line_h, r.top()), vec2(line_h, line_h));
             let name = Rect::from_x_y_ranges(r.left() + m.u(0.6)..=menu.left(), r.y_range());
             painter.with_clip_rect(name.intersect(ui.clip_rect())).text(
                 name.left_center(),
@@ -160,7 +157,10 @@ impl RackPanel {
                 text,
             );
             draw_icon(&painter, menu, IconId::Menu, text, 0.6, m);
-            if ui.interact(menu, id.with(("menu", line.item)), Sense::click()).clicked() {
+            if ui
+                .interact(menu, id.with(("menu", line.item)), Sense::click())
+                .clicked()
+            {
                 menu_at = Some((line.item, menu.center()));
             }
             if line.note {

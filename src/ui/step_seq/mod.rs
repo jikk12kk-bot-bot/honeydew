@@ -926,7 +926,14 @@ pub(crate) fn row_headers(
             ));
         }
     }
-    slide.keep(ui, l, pads.count(), multi, out.group.or(out.moved), out.group.is_some());
+    slide.keep(
+        ui,
+        l,
+        pads.count(),
+        multi,
+        out.group.or(out.moved),
+        out.group.is_some(),
+    );
     out
 }
 
@@ -949,8 +956,12 @@ impl RowSlide {
         let id = id.with("row slide");
         let mut offsets: Vec<f32> = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         offsets.resize(pads, 0.0);
-        let hold = ui.data(|d| d.get_temp::<Option<RowHold>>(hold_id)).flatten();
-        let drag = hold.and_then(|h| Some((h, h.to?))).filter(|(h, _)| h.row < pads);
+        let hold = ui
+            .data(|d| d.get_temp::<Option<RowHold>>(hold_id))
+            .flatten();
+        let drag = hold
+            .and_then(|h| Some((h, h.to?)))
+            .filter(|(h, _)| h.row < pads);
         let k = 1.0 - (-ui.input(|i| i.stable_dt).max(0.0) / ROW_SLIDE_S).exp();
         let mut followers = Vec::new();
         let mut target = vec![0.0; pads];
@@ -1023,7 +1034,12 @@ impl RowSlide {
 
 /// The rows' order once row `from` drops at `to` among `rows`: `order[i]` is the row that goes to place `i`; with
 /// `group`, the `selected` rows gather about it ([`crate::ui::multi_select::gather_moves`]).
-fn new_order(rows: usize, selected: &[usize], (from, to): (usize, usize), group: bool) -> Vec<usize> {
+fn new_order(
+    rows: usize,
+    selected: &[usize],
+    (from, to): (usize, usize),
+    group: bool,
+) -> Vec<usize> {
     let moves = match group {
         true => crate::ui::multi_select::gather_moves(rows, selected, from, to),
         false if from != to => vec![(from, to)],

@@ -105,7 +105,8 @@ pub fn next_shape(ui: &egui::Ui) -> ShapeIdx {
 
 /// The Mini window's rect as last drawn: the views under it take none of its touches ([`super::covered`]).
 pub fn window_rect(ctx: &egui::Context) -> Option<Rect> {
-    ctx.data(|d| d.get_temp::<Option<Rect>>(Id::new(WINDOW_RECT))).flatten()
+    ctx.data(|d| d.get_temp::<Option<Rect>>(Id::new(WINDOW_RECT)))
+        .flatten()
 }
 
 /// Before the views: keeps the background picture's place under what they draw, filled by [`over_views`].
@@ -185,7 +186,8 @@ pub fn over_views(
     let slot = state.slot.take();
     state.pending = None;
     state.window_shown = false;
-    ui.ctx().data_mut(|d| d.insert_temp::<Option<Rect>>(Id::new(WINDOW_RECT), None));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp::<Option<Rect>>(Id::new(WINDOW_RECT), None));
     if s.file().is_none() {
         return;
     }
@@ -344,7 +346,10 @@ fn behind(ctx: &egui::Context, cx: &UiCtx, p: &Pending, rack: Option<RackShapes>
     ];
     let screen = ctx.content_rect();
     let ((texture, texture_size), at) = (p.picture, p.at);
-    let size = (screen.width() * BACKDROP_WIDE, screen.height() * BACKDROP_TALL);
+    let size = (
+        screen.width() * BACKDROP_WIDE,
+        screen.height() * BACKDROP_TALL,
+    );
     let tint = Color32::from_white_alpha((p.opacity * 255.0).round() as u8);
     let to = placed((texture_size.x, texture_size.y), screen, p.fit);
     let picture = Shape::image(texture, to, uv(), tint);
