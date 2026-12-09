@@ -915,7 +915,11 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
 /// of its `targets` ([`modulation_names`]), or a dimmed `Clear target` while it has none. A `controller` plugin's
 /// (0.4.9: its output drives the param, `audio_engine::modulation`), which has no `Sidechain`, are `Link recent
 /// control` and the `Clear`s there.
-fn modulator_menu(recent: bool, targets: &[String], controller: bool) -> Vec<PopupItem<CardAction>> {
+fn modulator_menu(
+    recent: bool,
+    targets: &[String],
+    controller: bool,
+) -> Vec<PopupItem<CardAction>> {
     let item = |action, row, label: String, enabled: bool| PopupItem {
         disabled: !enabled,
         ..PopupItem::new(action, 0, row, label)
@@ -926,7 +930,12 @@ fn modulator_menu(recent: bool, targets: &[String], controller: bool) -> Vec<Pop
     };
     let mut items = vec![item(CardAction::Modulate, row, link.to_owned(), recent)];
     if targets.is_empty() {
-        items.push(item(CardAction::ClearTarget(0), row + 1, "Clear target".to_owned(), false));
+        items.push(item(
+            CardAction::ClearTarget(0),
+            row + 1,
+            "Clear target".to_owned(),
+            false,
+        ));
     }
     for (k, name) in targets.iter().enumerate() {
         let label = match name.strip_prefix("» ") {
@@ -3308,7 +3317,9 @@ impl RackPanel {
             }
             let modulations = &mut channel.file.modulations;
             actions.replace_song |= match selected {
-                Some(CardAction::Modulate) => self.recent.is_some_and(|to| add_target(modulations, id, to)),
+                Some(CardAction::Modulate) => self
+                    .recent
+                    .is_some_and(|to| add_target(modulations, id, to)),
                 Some(CardAction::ClearTarget(k)) => clear_target(modulations, id, k),
                 _ => false,
             };

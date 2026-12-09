@@ -4658,7 +4658,10 @@ fn a_modulator_adds_targets_and_clears_each_alone() {
     let (a, b) = ((7, target(2, 1)), (8, target(0, 1)));
     assert!(add_target(&mut modulations, 5, a));
     assert!(add_target(&mut modulations, 5, b));
-    assert!(!add_target(&mut modulations, 5, a), "a target it drives already");
+    assert!(
+        !add_target(&mut modulations, 5, a),
+        "a target it drives already"
+    );
     assert!(add_target(&mut modulations, 6, a), "another Modulator's");
     let of = |m: &[Modulation], id: i32| -> Vec<(i32, AutomationTarget)> {
         (m.iter().filter(|m| m.modulator == id))
