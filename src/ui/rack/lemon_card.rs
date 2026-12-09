@@ -116,6 +116,8 @@ pub(crate) struct LemonCard {
     pad: Pad,
     /// The share of the screen's pixels it paints at ([`set_resolution`]); 0 (unset) is all of them.
     resolution: f32,
+    /// The card is a floating window's (0.0.26): its editor's widget id is its own, apart from the side rack's.
+    pub(crate) floating: bool,
 }
 
 impl std::fmt::Debug for LemonCard {
@@ -186,6 +188,7 @@ pub(crate) fn show(
         *card = LemonCard {
             editor,
             resolution: card.resolution,
+            floating: card.floating,
             ..LemonCard::default()
         };
         card.pad = Pad {
@@ -203,7 +206,11 @@ pub(crate) fn show(
         vec2(content.width(), body_height(size, content.width())),
     );
     // Global (an editor shows in one card at a time): tests and render harnesses find the card by its editor.
-    let id = Id::new(("lemon editor", editor));
+    // A floating window's own (0.0.26): an id the side rack's card also takes would leave the window's no hit test.
+    let id = match card.floating {
+        false => Id::new(("lemon editor", editor)),
+        true => Id::new(("lemon editor", editor, "floating")),
+    };
     let mut response = ui.interact(rect, id, Sense::click_and_drag());
     // Editor pixels per point.
     let k = card.size.0 as f32 / rect.width();

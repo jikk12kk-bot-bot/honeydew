@@ -68,8 +68,11 @@ use crate::ui::scroller::{self, Axis, Scroller, Y, Zones};
 use crate::ui::widgets::{self, Button, Control, ParamMenu};
 use crate::ui::{UiCtx, focus_lost};
 
+pub(crate) mod group;
 pub(crate) mod lemon_card;
 mod plugin_card;
+
+pub use group::{GroupAction, GroupShown};
 #[cfg(test)]
 mod tests;
 
@@ -1371,8 +1374,8 @@ impl SettingChange {
 pub struct RackActions {
     /// A card's `Float`: its module (instance id) opens in a floating window (0.0.25).
     pub float: Option<i32>,
-    /// The multi-select's `Top` (true) or `Bottom` (false): the Modules browser's pick goes to every selected rack.
-    pub multi_add: Option<bool>,
+    /// The group view's request (0.0.26, [`GroupAction`]).
+    pub group: Option<GroupAction>,
     /// Param edits of this pass, in order.
     pub params: Vec<ParamChange>,
     /// MIDI CC moves of this pass (channel params 7 + n, instance 0): a SoundFont Player's SFZ controls. The song keeps
@@ -1550,9 +1553,11 @@ pub struct RackPanel {
     redetect: Vec<i32>,
     /// The pointer is over an overlay: the wheel is not the rack's. The host sets it each frame.
     pub covered: bool,
-    /// How many channels or pads are selected together (0.0.25, [`crate::ui::multi_select`]): with any, the `Add
-    /// Module` row is `Top` and `Bottom`, adding to them all. The host sets it each frame.
+    /// How many channels or pads are selected together (0.0.25, [`crate::ui::multi_select`]): with any, the host shows
+    /// the group view ([`Self::show_group`], 0.0.26). The host sets it each frame.
     pub multi: usize,
+    /// The group view's open ≡ menu: its line's item index and where it opens.
+    group_menu: Option<(usize, Pos2)>,
     /// This frame's module meters, the output snapshot's, or `None` without a running stream: each card posts its
     /// module's meter and analysis for the panel's draws ([`panels::post_feed`]). The host sets it each frame.
     pub meters: Option<Vec<ModuleMeter>>,
@@ -1610,6 +1615,12 @@ pub struct RackPanel {
     /// Issue #68: the Lemon card (channel index, instance id) whose editor shows full screen, which drives it: the card
     /// shows its last frame meanwhile.
     pub lemon_full: Option<(usize, i32)>,
+    /// The modules with a floating window, as (channel id, instance id) (0.0.26): their `Float` is dimmed, and a Lemon
+    /// card among them leaves its editor to the window, which drives it, showing its last frame meanwhile.
+    pub floated: Vec<(i32, i32)>,
+    /// This rack is a floating window's ([`Self::show_floating`]): its Lemon cards drive the editor under ids of their
+    /// own.
+    floating: bool,
     /// The rack tab's centre height in points ([`crate::ui::main_screen::rack_tab_pill`]): a side rack's collapse tab
     /// sits there. The host sets it each frame.
     pub tab_y: f32,
@@ -1771,6 +1782,7 @@ impl RackPanel {
                 targets: std::mem::take(&mut self.targets),
                 covered: self.covered,
                 multi: self.multi,
+                floated: std::mem::take(&mut self.floated),
                 multitrack: self.multitrack,
                 input_peaks: self.input_peaks,
                 middle_c_is_c4: self.middle_c_is_c4,
@@ -1932,29 +1944,13 @@ impl RackPanel {
             self.input(ui, cx, &row, channel, &mut actions);
         }
         let add = f.add_module / ppp;
-        if self.multi > 0 {
-            // A multi-select's two halves: the pick goes on top of every selected rack's effects, or at their end.
-            let (top, bottom) = add.split_left_right_at_x(add.center().x);
-            let n = self.multi;
-            for (half, label, at_top) in [
-                (top, format!("Top ({n})"), true),
-                (bottom, format!("Bottom ({n})"), false),
-            ] {
-                add_row(ui, cx, half, &label, ink, Some(contrast));
-                let id = ui.id().with(("add to selected", at_top));
-                if ui.interact(half, id, Sense::click()).clicked() {
-                    actions.multi_add = Some(at_top);
-                    actions.open_browser = Some(InsertAt::End);
-                }
-            }
-        } else {
-            add_row(ui, cx, add, "Add Module", ink, Some(contrast));
-            if ui
-                .interact(add, ui.id().with("add module"), Sense::click())
-                .clicked()
-            {
-                actions.open_browser = Some(InsertAt::End);
-            }
+        // While channels or pads are selected together the group view shows instead (0.0.26, [`Self::show_group`]).
+        add_row(ui, cx, add, "Add Module", ink, Some(contrast));
+        if ui
+            .interact(add, ui.id().with("add module"), Sense::click())
+            .clicked()
+        {
+            actions.open_browser = Some(InsertAt::End);
         }
         if let Some(sends) = &f.sends {
             match self.shown_pad() {
@@ -2045,6 +2041,7 @@ impl RackPanel {
         let ink = channel_color(channel.hue, cx.theme).to_color32();
         let mut actions = RackActions::default();
         (self.channel, self.channel_id) = (index, channel.id);
+        self.floating = true;
         self.column = ((rect.width() * cx.m.ppp()).floor(), cx.m.u_px());
         self.own_pads = match channel.rack.modules.iter().any(|m| m.pad_key().is_some()) {
             true => key_pads(channel),
@@ -3065,6 +3062,23 @@ impl RackPanel {
                 lemon_card::paint(ui, content, state);
                 return edits;
             }
+            // Its floating window drives the editor (0.0.26): two cards at two sizes would open it again each frame.
+            if !self.floating && self.floated.contains(&(self.channel_id, id)) {
+                lemon_card::paint(ui, content, state);
+                let painter = ui
+                    .painter()
+                    .with_clip_rect(content.intersect(ui.clip_rect()));
+                painter.rect_filled(content, 0.0, Color32::from_black_alpha(140));
+                painter.text(
+                    content.center(),
+                    Align2::CENTER_CENTER,
+                    "In a floating window",
+                    m.font_id(FontSize::Pt8),
+                    cx.theme.colors.text.to_color32(),
+                );
+                return edits;
+            }
+            state.floating = self.floating;
             let running = lemon_card::show(ui, content, self.channel_id, id, plugin, state, m);
             self.lemon_wheel |= lemon_card::over(state);
             if running {
@@ -3354,6 +3368,12 @@ impl RackPanel {
             };
             let keyed = module.takes_key();
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
+            // A module floats once (0.0.26): its `Float` is dimmed while its window is open.
+            if self.floating || self.floated.contains(&(self.channel_id, id)) {
+                for item in (items.iter_mut()).filter(|i| i.id == Some(CardAction::Float)) {
+                    item.disabled = true;
+                }
+            }
             let plugin = module.file.plugin.as_deref();
             let controller = plugin.is_some_and(crate::plugins::builtin::controller);
             if module.type_id == honeydew_audio::modulator::MODULATOR || controller {

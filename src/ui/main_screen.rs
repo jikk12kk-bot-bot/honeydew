@@ -654,11 +654,11 @@ pub struct MainScreen {
     /// tracks and its top in full rows ([`slid`]).
     slide: Vec<(usize, f32)>,
     /// 0.0.25 item 13: the channels selected together, by id (empty: no multi-select). The track menu's `Select` or a
-    /// two-finger tap on the headers starts it; a header tap adds or takes out its channel; a held header's drag moves
-    /// them all; a tap on empty track space, Back, Escape or the pill's ✕ ends it ([`crate::ui::multi_select`]).
+    /// two-finger long press on the headers starts it; a header tap adds or takes out its channel; a held header's drag
+    /// moves them all; a tap on empty track space, Back, Escape or the pill's ✕ ends it ([`crate::ui::multi_select`]).
     pub multi: Vec<i32>,
-    /// The two-finger tap over the headers.
-    two: gesture::TwoFingerTap,
+    /// The two-finger long press over the headers (0.0.26).
+    two: gesture::TwoFingerHold,
     /// The ruler's Snap button: what the playhead knob's drop and the ruler's taps and range snap to.
     pub(crate) snap: Snap,
     /// The snap-mode list is open.
@@ -780,15 +780,20 @@ impl MainScreen {
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
             self.hold = None;
         }
-        let placed = self.placed(tracks);
-        // While a header drags, the rows it passes slide aside; the dragged block follows the finger (0.0.25).
+        let group = self.group_keys(app.song, tracks);
+        let placed = self.placed(tracks, &group);
+        // While a header drags, the rows it passes slide aside; the dragged block follows the finger (0.0.25), with
+        // the channels selected with it (0.0.26).
         let dragged = (self.hold.as_ref())
             .filter(|h| h.dragging && h.live.is_some())
             .and_then(|h| tracks.get(h.row))
             .map(|t| (drag_key(t, t.folder_row.is_some()), t.folder_row.is_some()));
         let placed = match dragged {
             Some((key, whole)) => {
-                let follows = |i: usize| drag_key(&tracks[i], whole) == key;
+                let follows = |i: usize| {
+                    let k = drag_key(&tracks[i], whole);
+                    k == key || !whole && tracks[i].folder_row.is_none() && group.contains(&k)
+                };
                 let step = ui.input(|i| i.stable_dt);
                 let (placed, moving) = slid(&mut self.slide, &placed, follows, step);
                 if moving {
@@ -809,7 +814,10 @@ impl MainScreen {
             .collect();
         let track_painter = ui.painter_at(track_area);
         // The current track's row is lit, once there are two channels.
-        let current = (app.song.channels.len() >= 2).then(|| self.clips.current_track(app));
+        // 0.0.26: none while channels are selected together, which the rack's group view shows instead.
+        let selecting = !self.multi.is_empty();
+        let current =
+            (app.song.channels.len() >= 2 && !selecting).then(|| self.clips.current_track(app));
         paint_track_rows(
             &track_painter,
             track_area,
@@ -823,11 +831,18 @@ impl MainScreen {
         crate::ui::sections::tint(ui, grid, &shown, row_h, axis, &app.song.sections, &cx);
         // Headers sense clicks only, so a drag starting on one still scrolls once it leaves the calm zone. A header keeps
         // its track row's id wherever it shows, so a hold follows its track; the held one is sensed off screen too.
-        // 0.0.25 item 13: gone channels leave the multi-select; a two-finger tap on the headers selects their range.
+        // 0.0.25 item 13: gone channels leave the multi-select; a two-finger long press on the headers (0.0.26: a hold,
+        // not a tap) selects their range, the rows between too. Two fingers down hold back a one-finger hold's drag
+        // and menu.
         self.multi
             .retain(|id| app.song.channels.iter().any(|c| c.id == *id));
         let (events, now) = ui.input(|i| (i.events.clone(), i.time));
-        if let Some((a, b)) = self.two.feed(&events, now, m.u(gesture::CALM_U))
+        let two = self.two.feed(&events, now, m.u(gesture::CALM_U));
+        if self.two.active() {
+            self.hold = None;
+            ui.ctx().request_repaint();
+        }
+        if let Some((a, b)) = two
             && column.contains(a)
             && column.contains(b)
             && !app.covered
@@ -985,7 +1000,10 @@ impl MainScreen {
             left: column.left(),
             width: column.width(),
             expanded,
-            current: self.clips.current_track(app),
+            current: match selecting {
+                true => (usize::MAX, usize::MAX),
+                false => self.clips.current_track(app),
+            },
             press: self.cell_press(ui, row_h * m.ppp() - 1.0),
             multitrack: settings.multitrack_recording,
             meters: audio
@@ -993,13 +1011,15 @@ impl MainScreen {
                 .map(|s| &s.module_meters[..]),
         };
         let out = mini_mixer::show(ui, &cx, app.song, &shown, row_h, &col, column);
-        // The channels selected together: their headers outlined in the accent colour.
+        // The channels selected together: each header outlined in its own channel's colour (0.0.26).
         if !self.multi.is_empty() {
             let width = m.round_px(m.u(0.12)).max(2.0 / m.ppp());
-            let stroke = egui::Stroke::new(width, c.accent.to_color32());
             for &(i, at) in placed.iter().filter(|p| visible(p.1)) {
                 let t = &tracks[i];
-                let id = app.song.channels.get(t.channel).map(|ch| ch.id);
+                let ch = app.song.channels.get(t.channel);
+                let id = ch.map(|ch| ch.id);
+                let hue = ch.map_or(0.0, |ch| ch.hue);
+                let stroke = egui::Stroke::new(width, channel_color(hue, cx.theme).to_color32());
                 if t.folder_row.is_none() && id.is_some_and(|id| self.multi.contains(&id)) {
                     let top = top_of(at);
                     let r = Rect::from_x_y_ranges(column.x_range(), top..=top + row_h);
@@ -1271,7 +1291,7 @@ impl MainScreen {
                 self.make_current(app, channel, lane, actions);
             }
         }
-        if p.long {
+        if p.long && !self.two.active() {
             if !whole {
                 self.make_current(app, channel, lane, actions);
             }
@@ -1359,6 +1379,31 @@ impl MainScreen {
         }
     }
 
+    /// While a selected channel's header drags (not a folder row's), the selected channels (0.0.26): they move with it.
+    fn group_keys(&self, song: &Song, tracks: &[TrackRow]) -> Vec<usize> {
+        let Some(t) = (self.hold.as_ref())
+            .filter(|h| h.dragging)
+            .and_then(|h| tracks.get(h.row))
+        else {
+            return Vec::new();
+        };
+        let id = |c: usize| song.channels.get(c).map(|c| c.id);
+        let selected = |c: usize| id(c).is_some_and(|id| self.multi.contains(&id));
+        if t.folder_row.is_some() || self.multi.len() < 2 || !selected(t.channel) {
+            return Vec::new();
+        }
+        let mut keys = Vec::new();
+        for t in tracks
+            .iter()
+            .filter(|t| t.folder_row.is_none() && selected(t.channel))
+        {
+            if !keys.contains(&t.channel) {
+                keys.push(t.channel);
+            }
+        }
+        keys
+    }
+
     /// A header tap while channels are selected together: it adds or takes out its channel (not the master's, not a
     /// folder row's). Whether it did.
     fn multi_tap(&mut self, song: &Song, channel: usize, folder: bool) -> bool {
@@ -1375,7 +1420,10 @@ impl MainScreen {
     /// Where each track row shows: its index in `tracks` and its top in full rows from the first row's, in drawing
     /// order. While a header drags, in the order the drag
     /// left, the dragged channel's rows last, at the finger.
-    fn placed(&self, tracks: &[TrackRow]) -> Vec<(usize, f32)> {
+    ///
+    /// `group`: the channels selected with the dragged one (0.0.26, [`Self::group_keys`]); they gather about it, as
+    /// they will on the drop ([`crate::ui::multi_select::gather`]), and follow the finger with it.
+    fn placed(&self, tracks: &[TrackRow], group: &[usize]) -> Vec<(usize, f32)> {
         let held = (self.hold.as_ref()).and_then(|h| Some((tracks.get(h.row)?, h.live.as_ref()?)));
         let whole = held.is_some_and(|(t, _)| t.folder_row.is_some());
         let blocks = shown_blocks(tracks, whole);
@@ -1391,13 +1439,27 @@ impl MainScreen {
         let Some((dragged, (order, at))) = live else {
             return stack(&mut (0..tracks.len()));
         };
+        let grouped = !whole && group.len() > 1 && group.contains(&dragged);
+        let order = match grouped {
+            true => crate::ui::multi_select::gather(order, group, dragged, &blocks),
+            false => order.clone(),
+        };
+        let follows = |i: usize| {
+            let k = drag_key(&tracks[i], whole);
+            k == dragged || grouped && tracks[i].folder_row.is_none() && group.contains(&k)
+        };
         let stacked =
             stack(&mut (order.iter()).flat_map(|&c| {
                 (0..tracks.len()).filter(move |&i| drag_key(&tracks[i], whole) == c)
             }));
-        let (mut placed, mut floating, mut y) = (Vec::new(), Vec::new(), *at);
+        // The rows of the group above the dragged block's: the group's top is that far above the finger's row.
+        let above = (stacked.iter())
+            .take_while(|&&(i, _)| drag_key(&tracks[i], whole) != dragged)
+            .filter(|&&(i, _)| follows(i))
+            .count() as f32;
+        let (mut placed, mut floating, mut y) = (Vec::new(), Vec::new(), *at - above);
         for &(i, top) in &stacked {
-            match drag_key(&tracks[i], whole) == dragged {
+            match follows(i) {
                 true => {
                     floating.push((i, y));
                     y += 1.0;
