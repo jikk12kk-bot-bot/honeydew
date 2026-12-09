@@ -116,8 +116,112 @@ pub(crate) struct LemonCard {
     pad: Pad,
     /// The share of the screen's pixels it paints at ([`set_resolution`]); 0 (unset) is all of them.
     resolution: f32,
-    /// The card is a floating window's (0.0.26): its editor's widget id is its own, apart from the side rack's.
+    /// The card is a floating window's (0.0.26): its editor's widget id is its own, apart from the side rack's. It drives
+    /// the editor and shares its picture with the side rack's card ([`mirror`], 0.0.27).
     pub(crate) floating: bool,
+    /// The texture is a floating window's, shown by [`mirror`]: driving the editor itself again, the card starts over.
+    mirrored: bool,
+}
+
+/// What a floating window's card shares of the editor it drives with the side rack's card (0.0.27, [`mirror`]): the
+/// pass it drew in, the editor, its frame's size in pixels and its texture.
+#[derive(Clone)]
+struct Shared {
+    pass: u64,
+    editor: embed::Parent,
+    size: (u32, u32),
+    texture: TextureHandle,
+}
+
+/// Where module `instance_id`'s (on the channel with id `channel_id`) [`Shared`] is kept.
+fn shared_id(channel_id: i32, instance_id: i32) -> Id {
+    Id::new(("lemon shared", channel_id, instance_id))
+}
+
+/// The side rack's card of a module that a floating window shows (0.0.27): the window's card drives the editor (two at
+/// two sizes would open it again each frame), and this one shows the same picture and passes its own touches on, so
+/// the plugin works in both. `false` while the window drew none in the last pass (it is collapsed): the caller drives
+/// the editor itself.
+pub(crate) fn mirror(
+    ui: &mut Ui,
+    content: Rect,
+    (channel_id, instance_id): (i32, i32),
+    card: &mut LemonCard,
+    m: &Metrics,
+) -> bool {
+    let ctx = ui.ctx().clone();
+    let pass = ctx.cumulative_pass_nr();
+    let Some(shared) = ctx
+        .data(|d| d.get_temp::<Shared>(shared_id(channel_id, instance_id)))
+        .filter(|s| s.pass + 1 >= pass)
+    else {
+        return false;
+    };
+    let editor = shared.editor;
+    if card.editor != editor {
+        *card = LemonCard {
+            editor,
+            resolution: card.resolution,
+            ..LemonCard::default()
+        };
+    }
+    (card.size, card.texture, card.mirrored) = (shared.size, Some(shared.texture), true);
+    let rect = Rect::from_min_size(
+        content.min,
+        vec2(content.width(), body_height(card.size, content.width())),
+    );
+    let mut response = ui.interact(
+        rect,
+        Id::new(("lemon editor", editor, "mirror")),
+        Sense::click_and_drag(),
+    );
+    let k = card.size.0 as f32 / rect.width();
+    if embed::modal(editor).is_none() && card.size.0 > 0 {
+        other_finger(ui, card, &response, rect, k);
+        let left = card.pressed == Some(Button::Left) && card.finger.is_none();
+        forward(ui, card, rect, k, response.hovered());
+        long_press_right_click(ui, card, &mut response, (rect, k), m, left);
+    } else {
+        (card.pressed, card.finger) = (None, None);
+    }
+    embed::pump(editor);
+    paint_view(ui, rect, view(card, rect), card);
+    ctx.request_repaint_after(if over(card) { TICK } else { REST });
+    true
+}
+
+/// PR #87: a long press on the editor let go where it went down is a right click there (a phone has no secondary
+/// button), as a knob's or slider's of Honeydew's own opens its menu: held, the press drags the knob at once. The left
+/// press (`left`: the editor held it) has had its release; a right click that opens no menu has its own.
+fn long_press_right_click(
+    ui: &Ui,
+    card: &LemonCard,
+    response: &mut Response,
+    (rect, k): (Rect, f32),
+    m: &Metrics,
+    left: bool,
+) {
+    let Some(origin) = gesture::control_menu(ui, response, m).filter(|_| left) else {
+        return;
+    };
+    let editor = card.editor;
+    let (x, y) = ((origin.x - rect.left()) * k, (origin.y - rect.top()) * k);
+    let held = mods(ui.input(|i| i.modifiers));
+    let btn = Button::Right;
+    embed::input(
+        editor,
+        Input::Down {
+            x,
+            y,
+            btn,
+            dbl: false,
+        },
+        held,
+    );
+    embed::pump(editor);
+    if embed::modal(editor).is_none() {
+        embed::input(editor, Input::Up { btn }, held);
+    }
 }
 
 impl std::fmt::Debug for LemonCard {
@@ -182,6 +286,10 @@ pub(crate) fn show(
     else {
         return false;
     };
+    // A card that showed a floating window's picture ([`mirror`]) takes the whole frame into a texture of its own.
+    if std::mem::take(&mut card.mirrored) {
+        (card.texture, card.version) = (None, 0);
+    }
     if card.editor != editor {
         // A reopened editor keeps the virtual mouse: where its cursor was, its pad, its zoom.
         let pad = std::mem::take(&mut card.pad);
@@ -244,28 +352,7 @@ pub(crate) fn show(
         // The pointer's left press the editor holds, before this frame's release lets go of it.
         let left = card.pressed == Some(Button::Left) && card.finger.is_none();
         forward(ui, card, rect, k, response.hovered());
-        // PR #87: a long press on the editor let go where it went down is a right click there (a phone has no secondary
-        // button), as a knob's or slider's of Honeydew's own opens its menu: held, the press drags the knob at once. The
-        // left press has had its release; a right click that opens no menu has its own.
-        if let Some(origin) = gesture::control_menu(ui, &mut response, m).filter(|_| left) {
-            let (x, y) = ((origin.x - rect.left()) * k, (origin.y - rect.top()) * k);
-            let held = mods(ui.input(|i| i.modifiers));
-            let btn = Button::Right;
-            embed::input(
-                editor,
-                Input::Down {
-                    x,
-                    y,
-                    btn,
-                    dbl: false,
-                },
-                held,
-            );
-            embed::pump(editor);
-            if embed::modal(editor).is_none() {
-                embed::input(editor, Input::Up { btn }, held);
-            }
-        }
+        long_press_right_click(ui, card, &mut response, (rect, k), m, left);
     } else {
         // The press that asked is the modal's (its answer delivers it again, with its release): the next press is new.
         (card.pressed, card.finger) = (None, None);
@@ -298,6 +385,16 @@ pub(crate) fn show(
                 ))
             }
         }
+    }
+    // A floating window's picture goes to the side rack's card too ([`mirror`], 0.0.27).
+    if let (true, Some(texture)) = (card.floating, &card.texture) {
+        let shared = Shared {
+            pass: ctx.cumulative_pass_nr(),
+            editor,
+            size: card.size,
+            texture: texture.clone(),
+        };
+        ctx.data_mut(|d| d.insert_temp(shared_id(channel_id, instance_id), shared));
     }
     // Zoomed, the part of the editor about the cursor fills the rect; it stays zoomed while a menu or type-in box shows,
     // which shows through the same zoom.

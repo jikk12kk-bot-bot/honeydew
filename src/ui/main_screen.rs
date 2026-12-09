@@ -303,32 +303,40 @@ fn drag_step(order: &mut [usize], rows: &[f32], dragged: usize, raw: f32) -> f32
 /// How long the rows a dragged header passes take to slide most of the way to their new places, in seconds.
 const SLIDE_SECS: f32 = 0.06;
 
-/// The rows `placed` (index, top in full rows) as they show while a header drags: those it `follows` at once, the
-/// others sliding from where `shown` had them toward their places, `dt` seconds on (a row new to `shown` starts at its
-/// place). Updates `shown`; whether a row is still on its way.
+/// A row's key in [`slid`]'s `shown` that a reorder keeps (0.0.27): its channel's id (a folder row's: below every id),
+/// and its lane.
+type SlideKey = (i64, usize);
+
+/// The rows `placed` (index, top in full rows) as they show while a header drags and as they settle after its drop:
+/// those it `follows` at once, the others sliding from where `shown` had them (by `key`, which the drop's reorder keeps)
+/// toward their places, `dt` seconds on (a row new to `shown` starts at its place). Updates `shown`; whether a row is
+/// still on its way.
 fn slid(
-    shown: &mut Vec<(usize, f32)>,
+    shown: &mut Vec<(SlideKey, f32)>,
     placed: &[(usize, f32)],
-    follows: impl Fn(usize) -> bool,
+    (follows, key): (impl Fn(usize) -> bool, impl Fn(usize) -> SlideKey),
     dt: f32,
 ) -> (Vec<(usize, f32)>, bool) {
     let k = 1.0 - (-dt.max(0.0) / SLIDE_SECS).exp();
     let mut moving = false;
+    let mut kept = Vec::with_capacity(placed.len());
     let out: Vec<(usize, f32)> = (placed.iter())
         .map(|&(i, to)| {
             if follows(i) {
+                kept.push((key(i), to));
                 return (i, to);
             }
-            let from = shown.iter().find(|s| s.0 == i).map_or(to, |s| s.1);
+            let from = shown.iter().find(|s| s.0 == key(i)).map_or(to, |s| s.1);
             let mut at = from + (to - from) * k;
             if (to - at).abs() < 0.01 {
                 at = to;
             }
             moving |= at != to;
+            kept.push((key(i), at));
             (i, at)
         })
         .collect();
-    *shown = out.clone();
+    *shown = kept;
     (out, moving)
 }
 
@@ -650,9 +658,9 @@ pub struct MainScreen {
     header_busy: bool,
     /// The hold on a header, until its release.
     hold: Option<HeaderHold>,
-    /// While a header drags, where each other row shows as it slides to its new place (0.0.25): its index in the
-    /// tracks and its top in full rows ([`slid`]).
-    slide: Vec<(usize, f32)>,
+    /// While a header drags and as the rows settle after its drop, where each row shows as it slides to its place
+    /// (0.0.25; 0.0.27: by a key a reorder keeps, the drop's settle too): its key and its top in full rows ([`slid`]).
+    slide: Vec<(SlideKey, f32)>,
     /// 0.0.25 item 13: the channels selected together, by id (empty: no multi-select). The track menu's `Select` or a
     /// two-finger long press on the headers starts it; a header tap adds or takes out its channel; a held header's drag
     /// moves them all; a tap on empty track space, Back, Escape or the pill's ✕ ends it ([`crate::ui::multi_select`]).
@@ -788,23 +796,45 @@ impl MainScreen {
             .filter(|h| h.dragging && h.live.is_some())
             .and_then(|h| tracks.get(h.row))
             .map(|t| (drag_key(t, t.folder_row.is_some()), t.folder_row.is_some()));
+        // 0.0.27: only the dragged block is at the finger; the channels selected with it slide to join it, and on the
+        // drop every row slides from where it showed into its new place.
+        let slide_key = |i: usize| -> SlideKey {
+            let t = &tracks[i];
+            let id = match t.folder_row {
+                Some(f) => i64::from(i32::MIN) - 1 - f as i64,
+                None => app
+                    .song
+                    .channels
+                    .get(t.channel)
+                    .map_or(-1, |c| i64::from(c.id)),
+            };
+            (id, t.lane)
+        };
+        let step = ui.input(|i| i.stable_dt);
         let placed = match dragged {
             Some((key, whole)) => {
-                let follows = |i: usize| {
-                    let k = drag_key(&tracks[i], whole);
-                    k == key || !whole && tracks[i].folder_row.is_none() && group.contains(&k)
-                };
-                let step = ui.input(|i| i.stable_dt);
-                let (placed, moving) = slid(&mut self.slide, &placed, follows, step);
+                let follows = |i: usize| drag_key(&tracks[i], whole) == key;
+                let (placed, moving) = slid(&mut self.slide, &placed, (follows, slide_key), step);
                 if moving {
                     ui.ctx().request_repaint();
                 }
                 placed
             }
-            None => {
-                self.slide.clear();
+            None if !self.slide.is_empty() => {
+                let (placed, moving) = slid(
+                    &mut self.slide,
+                    &placed,
+                    (|_: usize| false, slide_key),
+                    step,
+                );
+                if moving {
+                    ui.ctx().request_repaint();
+                } else {
+                    self.slide.clear();
+                }
                 placed
             }
+            None => placed,
         };
         let visible = |at: f32| at + 1.0 > rows.start as f32 && at < rows.end as f32;
         let top_of = |at: f32| track_area.top() - scroll + at * row_h;
@@ -1071,12 +1101,16 @@ impl MainScreen {
         }
         self.touch = out.touch.or(self.touch);
         self.ruler_corner(ui, app, ruler_area, column, expanded);
+        let ink = (app.song.channels.get(*app.selected))
+            .map_or(cx.theme.colors.text, |c| channel_color(c.hue, cx.theme))
+            .to_color32();
         if !self.multi.is_empty()
             && crate::ui::multi_select::pill(
                 ui,
                 Id::new("playlist multi"),
                 ruler_area,
                 self.multi.len(),
+                ink,
                 &cx,
             )
         {

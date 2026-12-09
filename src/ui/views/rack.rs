@@ -109,6 +109,15 @@ impl State {
         self.panel.key_played(channel, key);
     }
 
+    /// Module `id`'s Lemon card state on the song's channel `channel` (0.0.27: a floating window's virtual mouse).
+    pub(crate) fn lemon_card(
+        &mut self,
+        channel: usize,
+        id: i32,
+    ) -> &mut crate::ui::rack::lemon_card::LemonCard {
+        self.panel.lemon_card_mut(channel, id)
+    }
+
     /// Module `module`'s card height in U at the card column the panel last drew ([`RackPanel::card_units`]).
     pub(crate) fn card_units(&self, module: &ModuleInstance) -> f32 {
         self.panel.card_units(module)
@@ -289,6 +298,14 @@ pub fn show_in(
             lines: crate::ui::rack::group::lines(&state.group, app.song),
         }
     });
+    // The group view's open line (0.0.27): its copies as (channel index, channel id, instance id), the first's card
+    // shown (a clone, edited there), its edits then given to every copy. Found before a pad's own rack splits off.
+    let copies = match (&group, state.panel.group_open) {
+        (Some(_), Some(item)) => group_copies(&state.group, item, app.song),
+        _ => Vec::new(),
+    };
+    let mut open_module =
+        (copies.first()).and_then(|&(c, _, id)| app.song.channels[c].rack.get(id).cloned());
     // A floating window finds its module in the whole channel rack, a pad's own included.
     let split = match place.solo {
         Some(_) => None,
@@ -301,12 +318,19 @@ pub fn show_in(
         theme: app.cx.theme,
         m: &m,
     };
-    let actions = match (place.solo, &group) {
+    let mut actions = match (place.solo, &group) {
         (Some(id), _) => (state.panel).show_floating(&mut ui, &cx, rect, channel, ch, id),
-        (None, Some(shown)) => state.panel.show_group(&mut ui, &cx, rect, shown),
+        (None, Some(shown)) => {
+            let open =
+                (copies.first().zip(open_module.as_mut())).map(|(&(c, id, _), m)| ((c, id), m));
+            state.panel.show_group(&mut ui, &cx, rect, shown, open)
+        }
         (None, None) => state.panel.show(&mut ui, &cx, rect, channel, ch),
     };
     app.song.join_rack(split);
+    if let Some(module) = &open_module {
+        fan_out(app.song, &copies, module, &mut actions);
+    }
     // The group view's moves and deletes, each an undo step; its adds wait for the Modules browser's pick.
     use crate::ui::rack::GroupAction;
     match actions.group {
@@ -443,4 +467,74 @@ pub fn show_closing(
     // Without the disabled look.
     ui.set_opacity(opacity);
     show(state, &mut ui, app, channel, clipboard, None);
+}
+
+/// The copies of the group's added line `item` still in `song`, as (channel index, channel id, instance id), its first
+/// member's first (0.0.27).
+fn group_copies(
+    group: &crate::ui::multi_select::Group,
+    item: usize,
+    song: &crate::song::Song,
+) -> Vec<(usize, i32, i32)> {
+    let Some(crate::ui::multi_select::GroupItem::Added { ids, .. }) = group.items.get(item) else {
+        return Vec::new();
+    };
+    (ids.iter())
+        .filter_map(|&((channel_id, _), id)| {
+            let c = song.channels.iter().position(|c| c.id == channel_id)?;
+            song.channels[c].rack.get(id).map(|_| (c, channel_id, id))
+        })
+        .collect()
+}
+
+/// The group view's open card edited `module`, the first of `copies` (0.0.27): every copy takes its params, its common
+/// params and its settings, and the engine each copy's edits, in the same undo step.
+fn fan_out(
+    song: &mut crate::song::Song,
+    copies: &[(usize, i32, i32)],
+    module: &ModuleInstance,
+    actions: &mut crate::ui::rack::RackActions,
+) {
+    let Some(&(first, _, first_id)) = copies.first() else {
+        return;
+    };
+    let edited =
+        !actions.params.is_empty() || !actions.setting_changes.is_empty() || actions.settings;
+    if !edited && !actions.replace_song {
+        return;
+    }
+    for &(c, _, id) in copies {
+        if let Some(m) = song.channels.get_mut(c).and_then(|ch| ch.rack.get_mut(id)) {
+            m.params.clone_from(&module.params);
+            m.common = module.common;
+            m.file.custom_data.clone_from(&module.file.custom_data);
+        }
+    }
+    let ours = |c: usize, id: i32| (c, id) == (first, first_id);
+    let params: Vec<_> = (actions.params.iter())
+        .filter(|p| ours(p.channel, p.instance_id))
+        .copied()
+        .collect();
+    let settings: Vec<_> = (actions.setting_changes.iter())
+        .filter(|s| ours(s.channel, s.instance_id))
+        .copied()
+        .collect();
+    for &(c, _, id) in &copies[1..] {
+        for p in &params {
+            let change = crate::ui::rack::ParamChange {
+                channel: c,
+                instance_id: id,
+                ..*p
+            };
+            actions.params.push(change);
+        }
+        for s in &settings {
+            let change = crate::ui::rack::SettingChange {
+                channel: c,
+                instance_id: id,
+                ..*s
+            };
+            actions.setting_changes.push(change);
+        }
+    }
 }

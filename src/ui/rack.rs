@@ -1558,6 +1558,8 @@ pub struct RackPanel {
     pub multi: usize,
     /// The group view's open ≡ menu: its line's item index and where it opens.
     group_menu: Option<(usize, Pos2)>,
+    /// The group view's added line shown open, its card under it (0.0.27): the item's index among the group's items.
+    pub(crate) group_open: Option<usize>,
     /// This frame's module meters, the output snapshot's, or `None` without a running stream: each card posts its
     /// module's meter and analysis for the panel's draws ([`panels::post_feed`]). The host sets it each frame.
     pub meters: Option<Vec<ModuleMeter>>,
@@ -1701,6 +1703,11 @@ impl RackPanel {
             })
             .collect();
         self.panels.extend(copies);
+    }
+
+    /// Module `id`'s Lemon card state on the song's channel `channel`, for a floating window's virtual mouse (0.0.27).
+    pub(crate) fn lemon_card_mut(&mut self, channel: usize, id: i32) -> &mut lemon_card::LemonCard {
+        self.lemon_cards.entry((channel, id)).or_default()
     }
 
     /// [`Self::card_height`], for a floating window's size.
@@ -1946,6 +1953,9 @@ impl RackPanel {
         let add = f.add_module / ppp;
         // While channels or pads are selected together the group view shows instead (0.0.26, [`Self::show_group`]).
         add_row(ui, cx, add, "Add Module", ink, Some(contrast));
+        // Outlined as the cards are (0.0.27).
+        ui.painter()
+            .rect_stroke(add, m.u(CARD_CORNER), card_outline(cx), StrokeKind::Inside);
         if ui
             .interact(add, ui.id().with("add module"), Sense::click())
             .clicked()
@@ -2865,10 +2875,33 @@ impl RackPanel {
     }
 
     /// One card in `card` (points): background, header row and, unless minimized (or `minimized`, every card while one
-    /// is held), the module panel. `channel_kind` is the panel's flag of that name: 1 on an audio-input channel, 2 on
-    /// any other.
+    /// is held), the module panel, and over it all its outline (0.0.27): a t-wide rim inside its edge, the floating
+    /// buttons' (`background` mixed 30 % toward `text`), so that each module's end shows. `channel_kind` is the panel's
+    /// flag of that name: 1 on an audio-input channel, 2 on any other.
     #[allow(clippy::too_many_arguments)]
     fn card(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        card: Rect,
+        module: &mut ModuleInstance,
+        minimized: bool,
+        ink: Color32,
+        channel_kind: usize,
+    ) -> CardEdits {
+        let edits = self.card_inner(ui, cx, card, module, minimized, ink, channel_kind);
+        ui.painter().rect_stroke(
+            card,
+            cx.m.u(CARD_CORNER),
+            card_outline(cx),
+            StrokeKind::Inside,
+        );
+        edits
+    }
+
+    /// [`Self::card`] without its outline.
+    #[allow(clippy::too_many_arguments)]
+    fn card_inner(
         &mut self,
         ui: &mut Ui,
         cx: &UiCtx,
@@ -3062,20 +3095,14 @@ impl RackPanel {
                 lemon_card::paint(ui, content, state);
                 return edits;
             }
-            // Its floating window drives the editor (0.0.26): two cards at two sizes would open it again each frame.
-            if !self.floating && self.floated.contains(&(self.channel_id, id)) {
-                lemon_card::paint(ui, content, state);
-                let painter = ui
-                    .painter()
-                    .with_clip_rect(content.intersect(ui.clip_rect()));
-                painter.rect_filled(content, 0.0, Color32::from_black_alpha(140));
-                painter.text(
-                    content.center(),
-                    Align2::CENTER_CENTER,
-                    "In a floating window",
-                    m.font_id(FontSize::Pt8),
-                    cx.theme.colors.text.to_color32(),
-                );
+            // Its floating window drives the editor (two cards at two sizes would open it again each frame); this card
+            // shows the same picture and takes touches too (0.0.27), as every other module works in both.
+            let pair = (self.channel_id, id);
+            if !self.floating
+                && self.floated.contains(&pair)
+                && lemon_card::mirror(ui, content, pair, state, m)
+            {
+                self.lemon_wheel |= lemon_card::over(state);
                 return edits;
             }
             state.floating = self.floating;
@@ -3368,8 +3395,9 @@ impl RackPanel {
             };
             let keyed = module.takes_key();
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
-            // A module floats once (0.0.26): its `Float` is dimmed while its window is open.
-            if self.floating || self.floated.contains(&(self.channel_id, id)) {
+            // A module floats once (0.0.26): its window's own `Float` is dimmed; the side rack's brings the open window in
+            // front (0.0.27).
+            if self.floating {
                 for item in (items.iter_mut()).filter(|i| i.id == Some(CardAction::Float)) {
                     item.disabled = true;
                 }
@@ -3777,6 +3805,15 @@ fn input_row(ui: &mut Ui, cx: &UiCtx, r: &InputRow) -> InputClicks {
 /// Draws an `Add Module` / `Add Send` row, whose whole rect is the button: a centred group of a circle
 /// (radius 0.4 × the row height), a 0.5 U gap and the text (10 pt) in the channel colour `ink`. With `hole`, the
 /// circle is filled and the plus cut out of it in that colour; without, it is a 2 px ring with a plus in `ink`.
+/// A module card's outline (0.0.27): t wide, in the floating buttons' rim colour (`background` mixed 30 % toward
+/// `text`).
+pub(crate) fn card_outline(cx: &UiCtx) -> Stroke {
+    let (bg, text) = (cx.theme.colors.background, cx.theme.colors.text);
+    let mix = |a: f32, b: f32| 0.7 * a + 0.3 * b;
+    let rim = crate::theme::Rgba::rgb(mix(bg.r, text.r), mix(bg.g, text.g), mix(bg.b, text.b));
+    Stroke::new(cx.m.t(), rim.to_color32())
+}
+
 fn add_row(ui: &Ui, cx: &UiCtx, row: Rect, text: &str, ink: Color32, hole: Option<Color32>) {
     let m = cx.m;
     let painter = ui.painter();

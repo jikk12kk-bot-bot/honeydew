@@ -2734,6 +2734,10 @@ impl HoneydewApp {
                 // A tap on an editor's playhead knob plays (`AppCtx::play`): before the transport's buttons, which may
                 // stop it this frame.
                 self.main_screen.playing |= app.playing;
+                // The views under the keyboard panel stay hidden behind it over the Displayer's background (0.0.27).
+                let panel = (!self.main_screen.panel_hidden)
+                    .then(|| regions.transport.union(regions.keyboard));
+                views::displayer::chrome_starts(&mut self.slots.displayer, ui, panel);
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
                 views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);

@@ -4,12 +4,16 @@
 //! above` and `Insert below`, no `Delete`; a drag moves it), then a line for each effect the view added to every member
 //! (a note effect's on top), and one `Add Module` row, whose pick goes to the bottom of every member's chain. The
 //! host applies what was asked ([`GroupAction`]), each an undo step; the sends are never touched.
+//!
+//! A tap on an added line opens its full card under it, and another closes it (0.0.27): the card shows the first
+//! member's copy, and the host gives its edits to every copy ([`RackPanel::group_open`]), one undo step each.
 
-use eframe::egui::{Align2, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align2, Id, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 
 use super::{RackActions, RackPanel, add_row};
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
+use crate::song::ModuleInstance;
 use crate::theme::channel_color;
 use crate::ui::UiCtx;
 use crate::ui::modules_browser::InsertAt;
@@ -82,13 +86,16 @@ fn line_menu(line: &GroupLine) -> Vec<PopupItem<LineMenu>> {
 
 impl RackPanel {
     /// Draws the group view in `rect` (the side rack's place) and returns what it asked, in [`RackActions::group`]; an
-    /// add also opens the Modules browser ([`RackActions::open_browser`]).
+    /// add also opens the Modules browser ([`RackActions::open_browser`]). `open`: the open line's module (a copy, on
+    /// the song's channel of that index and id), whose card shows under it and edits it, its edits in the actions as a
+    /// card's are.
     pub fn show_group(
         &mut self,
         ui: &mut Ui,
         cx: &UiCtx,
         rect: Rect,
         shown: &GroupShown,
+        mut open: Option<((usize, i32), &mut ModuleInstance)>,
     ) -> RackActions {
         let (m, colors) = (cx.m, &cx.theme.colors);
         let mut actions = RackActions::default();
@@ -116,9 +123,26 @@ impl RackPanel {
             contrast,
         );
         let top = header.bottom() + m.u(GAP * 2.0);
+        // The open line's card: its height in points, the lines below it moved down by it and a gap.
+        let ppp = m.ppp();
+        self.column = ((inner.width() * ppp).floor(), m.u_px());
+        let open_k = (self.group_open)
+            .and_then(|item| shown.lines.iter().position(|l| l.item == item && !l.line))
+            .filter(|_| open.is_some());
+        if open_k.is_none() {
+            self.group_open = None;
+        }
+        let card_h = match (&open, open_k) {
+            (Some((_, module)), Some(_)) => self.card_height(module) * m.u_px() / ppp + m.u(GAP),
+            _ => 0.0,
+        };
         let slot = |k: usize| {
+            let below = open_k.is_some_and(|o| k > o);
             Rect::from_min_size(
-                pos2(inner.left(), top + k as f32 * pitch),
+                pos2(
+                    inner.left(),
+                    top + k as f32 * pitch + if below { card_h } else { 0.0 },
+                ),
                 vec2(inner.width(), line_h),
             )
         };
@@ -144,9 +168,9 @@ impl RackPanel {
                 // The line for every existing effect: the channel colour's bar down its left, stacked cards' look.
                 let bar = r.with_max_x(r.left() + m.u(0.3));
                 painter.rect_filled(bar, m.u(0.1), ink);
-                let edge = Stroke::new(1.0, text.gamma_multiply(0.3));
-                painter.rect_stroke(r, m.u(0.2), edge, StrokeKind::Inside);
             }
+            // Outlined as the rack's cards are (0.0.27).
+            painter.rect_stroke(r, m.u(0.2), super::card_outline(cx), StrokeKind::Inside);
             let menu = Rect::from_min_size(pos2(r.right() - line_h, r.top()), vec2(line_h, line_h));
             let name = Rect::from_x_y_ranges(r.left() + m.u(0.6)..=menu.left(), r.y_range());
             painter.with_clip_rect(name.intersect(ui.clip_rect())).text(
@@ -166,11 +190,22 @@ impl RackPanel {
             if line.note {
                 continue;
             }
+            // An added line's tap opens its card, or closes it.
+            let sense = match line.line {
+                true => Sense::drag(),
+                false => Sense::click_and_drag(),
+            };
             let grab = ui.interact(
                 slot(k).with_max_x(menu.left()),
                 id.with(("line", line.item)),
-                Sense::drag(),
+                sense,
             );
+            if grab.clicked() && !line.line {
+                self.group_open = match self.group_open == Some(line.item) {
+                    true => None,
+                    false => Some(line.item),
+                };
+            }
             if grab.drag_started() {
                 dragging = Some((k, 0.0));
             }
@@ -196,9 +231,29 @@ impl RackPanel {
             dragging = None;
         }
         ui.data_mut(|d| d.insert_temp(drag_id, dragging));
+        // The open line's card, under it, as the rack shows it; its edits are the first copy's, which the host gives to
+        // every copy.
+        if let (Some(((index, channel_id), module)), Some(k)) = (open.as_mut(), open_k) {
+            let line = slot(k);
+            let height = self.card_height(module) * m.u_px() / ppp;
+            let card = Rect::from_min_size(
+                pos2(inner.left(), line.bottom() + m.u(GAP)),
+                vec2(inner.width(), height),
+            );
+            let kept = (self.channel, self.channel_id);
+            (self.channel, self.channel_id) = (*index, *channel_id);
+            let edits = self.card(ui, cx, card, module, false, ink, 2);
+            self.absorb(&mut actions, *index, module, edits);
+            (self.channel, self.channel_id) = kept;
+        }
         // One `Add Module` row: its pick goes to the bottom of every member's chain.
         let add = slot(shown.lines.len()).translate(vec2(0.0, m.u(GAP)));
+        let add = match open_k {
+            Some(k) if k + 1 == shown.lines.len() => add.translate(vec2(0.0, card_h)),
+            _ => add,
+        };
         add_row(ui, cx, add, "Add Module", ink, Some(contrast));
+        painter.rect_stroke(add, m.u(0.2), super::card_outline(cx), StrokeKind::Inside);
         if ui.interact(add, id.with("add"), Sense::click()).clicked() {
             actions.group = Some(GroupAction::Add(GroupPlace::End));
         }

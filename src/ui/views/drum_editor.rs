@@ -376,7 +376,12 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         let id = egui::Id::new(("drum multi", channel));
         let escape = !app.covered
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if crate::ui::multi_select::pill(&ui, id, bar, state.multi.len(), &app.cx) || escape {
+        let ink = (app.song.channels.get(channel))
+            .map_or(app.cx.theme.colors.text, |ch| {
+                channel_color(ch.hue, app.cx.theme)
+            })
+            .to_color32();
+        if crate::ui::multi_select::pill(&ui, id, bar, state.multi.len(), ink, &app.cx) || escape {
             state.multi.clear();
         }
     }

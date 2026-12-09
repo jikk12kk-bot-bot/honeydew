@@ -913,8 +913,9 @@ impl Slots {
             Overlay::MidiPicker(channel) => {
                 midi_picker::show(&mut self.midi_picker, ui, app, *channel)
             }
-            // Modal like the Save dialog: hidden while a message shows over it.
-            Overlay::Displayer => top.then(|| displayer::show(&mut self.displayer, ui, app))?,
+            // As the Humanize panel (0.0.27): it stays up while a browser or picker opens over it, and a tap brings it to
+            // the front again.
+            Overlay::Displayer => displayer::show(&mut self.displayer, ui, app, top),
         }
     }
 }
