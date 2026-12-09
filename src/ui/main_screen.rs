@@ -654,8 +654,8 @@ pub struct MainScreen {
     /// tracks and its top in full rows ([`slid`]).
     slide: Vec<(usize, f32)>,
     /// 0.0.25 item 13: the channels selected together, by id (empty: no multi-select). The track menu's `Select` or a
-    /// two-finger tap on the headers starts it; a header tap adds or takes out its channel; a held header's drag moves
-    /// them all; a tap on empty track space, Back, Escape or the pill's ✕ ends it ([`crate::ui::multi_select`]).
+    /// two-finger long press on the headers starts it; a header tap adds or takes out its channel; a held header's drag
+    /// moves them all; a tap on empty track space, Back, Escape or the pill's ✕ ends it ([`crate::ui::multi_select`]).
     pub multi: Vec<i32>,
     /// The two-finger long press over the headers (0.0.26).
     two: gesture::TwoFingerHold,
