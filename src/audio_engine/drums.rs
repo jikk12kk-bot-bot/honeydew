@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use honeydew_audio::ProcessContext;
 use honeydew_audio::drums::{DEFAULTS, Pad, PadSampler, hit_pitch};
 use honeydew_audio::mixer::{OwnedStereoBuffer, level_gain, send_param};
-use honeydew_audio::note_effects::{NoteEffectModule, NoteEffectTrace};
+use honeydew_audio::note_effects::{NoteEffectModule, NoteEffectTrace, humanizer};
 use honeydew_audio::playback::PlaybackChannel;
 use honeydew_audio::sequencer::{InputNoteEvent, NoteKind, sort_note_events};
 
@@ -540,6 +540,76 @@ pub(super) fn pad_notes(song: &Song, end_beat: f64) -> Vec<Vec<InputNoteEvent>> 
     notes
 }
 
+/// `hits` as note events for note effects, each note tagged with its hit's place + 1 ([`InputNoteEvent::tag`]): a hit
+/// lasts to its note-off on a notes lane, else a sixteenth.
+fn tagged_input(hits: &[Strike], tick: f64) -> Vec<InputNoteEvent> {
+    let mut input = Vec::with_capacity(2 * hits.len());
+    for (s, tag) in hits.iter().zip(1..) {
+        let off = s.beat + input_length(s, tick);
+        let pan = f32::from(s.pan) / 255.0;
+        let on = InputNoteEvent::on(s.beat, i16::from(s.key), s.velocity).with_pan(pan);
+        input.push(on.with_tag(tag));
+        input.push(InputNoteEvent::off(off, i16::from(s.key)).with_tag(tag));
+    }
+    sort_note_events(&mut input);
+    input
+}
+
+/// How long hit `s` lasts as a note through note effects: to its note-off on a notes lane, else a sixteenth; a tick at
+/// least.
+fn input_length(s: &Strike, tick: f64) -> f64 {
+    (s.off.unwrap_or(s.beat + 0.25) - s.beat).max(tick)
+}
+
+/// Whether a Humanizer of `effects` may change a note's length (0.0.25): then a step hit's hold follows its note's
+/// length ([`stretches`]).
+fn stretches_holds(effects: &[NoteEffectModule]) -> bool {
+    let length = humanizer::LENGTH..=humanizer::BASE_LENGTH;
+    effects.iter().any(|m| {
+        m.type_id == 49
+            && (humanizer::changes_length(&m.params)
+                || m.changes.iter().any(|c| length.contains(&c.1)))
+    })
+}
+
+/// Per event of `output`, for a note-on, how many times its hit's length (`input_length`) its note came out at (its
+/// note-off found as [`close`] finds it), from the hit its tag names; 1 for anything else.
+fn stretches(output: &[InputNoteEvent], hits: &[Strike], tick: f64) -> Vec<f64> {
+    let mut open: Vec<VecDeque<(u32, usize)>> = vec![VecDeque::new(); 128];
+    let mut factors = vec![1.0; output.len()];
+    for (i, event) in output.iter().enumerate() {
+        let Some(key) = usize::try_from(event.pitch).ok().filter(|&k| k < 128) else {
+            continue;
+        };
+        if event.kind == NoteKind::Off {
+            let Some((tag, at)) = close(&mut open[key], event.tag) else {
+                continue;
+            };
+            if let Some(hit) = tagged_from(hits, tag) {
+                factors[at] = (event.beat - output[at].beat) / input_length(&hit, tick);
+            }
+        } else {
+            open[key].push_back((event.tag, i));
+        }
+    }
+    factors
+}
+
+/// The note a note-off tagged `tag` ends, of those open on its key (`open`, oldest first, with their tags): the
+/// oldest with its tag, else (untagged, or none with its tag) the oldest. A hit the Randomizer moved past the next one
+/// on its key still ends with its own note-off.
+fn close<T>(open: &mut VecDeque<(u32, T)>, tag: u32) -> Option<(u32, T)> {
+    let tagged = open.iter().position(|(t, _)| tag != 0 && *t == tag);
+    let at = tagged.unwrap_or(0);
+    open.remove(at)
+}
+
+/// The hit of [`tagged_input`]'s `hits` that a note tagged `tag` was made of; `None` for an untagged note.
+fn tagged_from(hits: &[Strike], tag: u32) -> Option<Strike> {
+    let index = usize::try_from(tag).ok()?.checked_sub(1)?;
+    hits.get(index).copied()
+}
+
 /// The hits of each pad with note effects in its own rack (`racks`, per pad) through them, as [`through`] passes hits
 /// through the channel's: each pad's alone, as notes of its key, a hit lasting to its note-off on a notes lane, else a
 /// sixteenth. What comes out are the hits the channel's note effects then take, of the same pad: each at its note's
@@ -565,15 +635,11 @@ fn own_racks(
             continue;
         };
         hits.retain(|strike| strike.beat <= end_beat);
-        let mut input = Vec::with_capacity(2 * hits.len());
-        for s in &hits {
-            let off = s.off.unwrap_or(s.beat + 0.25).max(s.beat + tick);
-            let pan = f32::from(s.pan) / 255.0;
-            input.push(InputNoteEvent::on(s.beat, i16::from(s.key), s.velocity).with_pan(pan));
-            input.push(InputNoteEvent::off(off, i16::from(s.key)));
-        }
-        sort_note_events(&mut input);
+        // Each hit's notes carry its place here + 1 through the note effects (`InputNoteEvent::tag`).
+        let tagged = hits.clone();
+        let input = tagged_input(&tagged, tick);
         let mut traced = Vec::new();
+        let stretch = stretches_holds(&effects);
         let output = (note_rack(song, effects, sample_rate)?)
             .process_events_traced(
                 0.0,
@@ -584,33 +650,44 @@ fn own_racks(
             )
             .map_err(EngineError::Notes)?;
         add_traces(traces, channel, traced);
+        let factors = match stretch {
+            true => stretches(&output, &tagged, tick),
+            false => vec![1.0; output.len()],
+        };
         hits.sort_by(|a, b| a.key.cmp(&b.key).then(a.beat.total_cmp(&b.beat)));
         // Per key, the hits made whose note is still open, oldest first.
         let mut open = vec![VecDeque::new(); 128];
         let mut used = vec![false; hits.len()];
-        for event in output {
+        for (event, factor) in output.into_iter().zip(factors) {
             let Some(key) = u8::try_from(event.pitch).ok().filter(|&k| k < 128) else {
                 continue;
             };
             if event.kind == NoteKind::Off {
-                if let Some(at) = open[usize::from(key)].pop_front() {
+                if let Some((_, at)) = close(&mut open[usize::from(key)], event.tag) {
                     let made: &mut Strike = &mut out[at];
                     made.off = made.off.map(|_| event.beat);
                 }
                 continue;
             }
             // Every hit here is on the pad's own key: a note a note effect moved off it (Transpose, Chord, Arp,
-            // the Randomizer's Pitch) still comes from the hit it passed as, and plays its pad, pitched.
-            let (at, latest) = (
-                hits.partition_point(|s| (s.key, s.beat) < (own_key, event.beat)),
-                hits.partition_point(|s| (s.key, s.beat) <= (own_key, event.beat)),
-            );
-            let turn = (at..latest).find(|&i| !used[i]);
-            let from = turn.or(latest.checked_sub(1)).map(|i| hits[i]);
-            if let Some(i) = turn {
-                used[i] = true;
-            }
-            open[usize::from(key)].push_back(out.len());
+            // the Randomizer's Pitch) still comes from the hit it passed as, and plays its pad, pitched. Its tag
+            // names that hit, wherever a note effect moved it; an untagged note (the Arpeggiator's) is the hit's
+            // on its beat, in turn, else the latest before it.
+            let from = match tagged_from(&tagged, event.tag) {
+                Some(hit) => Some(hit),
+                None => {
+                    let (at, latest) = (
+                        hits.partition_point(|s| (s.key, s.beat) < (own_key, event.beat)),
+                        hits.partition_point(|s| (s.key, s.beat) <= (own_key, event.beat)),
+                    );
+                    let turn = (at..latest).find(|&i| !used[i]);
+                    if let Some(i) = turn {
+                        used[i] = true;
+                    }
+                    turn.or(latest.checked_sub(1)).map(|i| hits[i])
+                }
+            };
+            open[usize::from(key)].push_back((event.tag, out.len()));
             out.push(Strike {
                 beat: event.beat,
                 key,
@@ -618,7 +695,7 @@ fn own_racks(
                 pan: (event.pan * 255.0).round().clamp(0.0, 255.0) as u8,
                 value: from.map_or(Event::DEFAULT_PITCH, |s| s.value),
                 off: from.and_then(|s| s.off),
-                hold: from.map_or(0.0, |s| s.hold),
+                hold: from.map_or(0.0, |s| s.hold) * factor,
                 base: Some(own_key),
                 pad,
             });
@@ -645,15 +722,10 @@ fn through(
     let tick = 1.0 / f64::from(PPQ);
     // What is past the end is dropped anyway; the rest, note-offs included, ends before end + 1.
     struck.retain(|strike| strike.beat <= end_beat);
-    let mut input = Vec::with_capacity(2 * struck.len());
-    for s in &struck {
-        let off = s.off.unwrap_or(s.beat + 0.25).max(s.beat + tick);
-        let pan = f32::from(s.pan) / 255.0;
-        input.push(InputNoteEvent::on(s.beat, i16::from(s.key), s.velocity).with_pan(pan));
-        input.push(InputNoteEvent::off(off, i16::from(s.key)));
-    }
-    sort_note_events(&mut input);
+    let tagged = struck.clone();
+    let input = tagged_input(&tagged, tick);
     let mut traced = Vec::new();
+    let stretch = stretches_holds(&effects);
     let output = (note_rack(song, effects, sample_rate)?)
         .process_events_traced(
             0.0,
@@ -664,6 +736,10 @@ fn through(
         )
         .map_err(EngineError::Notes)?;
     add_traces(traces, channel, traced);
+    let factors = match stretch {
+        true => stretches(&output, &tagged, tick),
+        false => vec![1.0; output.len()],
+    };
     struck.sort_by(|a, b| a.key.cmp(&b.key).then(a.beat.total_cmp(&b.beat)));
     let pads = |key| (0..kit.slots.len()).filter(move |&pad| kit.pad_note(pad) == Some(key));
     // The pads a note on `key` plays: a pad's own-rack note ([`Strike::base`]) its own pad alone, else every pad on
@@ -676,13 +752,13 @@ fn through(
     };
     // Per key, the pads each note sounding there plays when its note-off releases them (none: it rings), oldest
     // first.
-    let mut open: Vec<VecDeque<Vec<usize>>> = vec![VecDeque::new(); 128];
+    let mut open: Vec<VecDeque<(u32, Vec<usize>)>> = vec![VecDeque::new(); 128];
     let mut used = vec![false; struck.len()];
     let mut played = Vec::new();
-    for event in output {
+    for (event, factor) in output.into_iter().zip(factors) {
         let key = event.pitch as u8;
         if event.kind == NoteKind::Off {
-            if let Some(released) = open[usize::from(key)].pop_front() {
+            if let Some((_, released)) = close(&mut open[usize::from(key)], event.tag) {
                 played.extend(
                     released
                         .into_iter()
@@ -691,27 +767,39 @@ fn through(
             }
             continue;
         }
-        // The hit it passed as, in turn among those on its key and beat, else the latest one before it there.
-        let (at, latest) = (
-            struck.partition_point(|s| (s.key, s.beat) < (key, event.beat)),
-            struck.partition_point(|s| (s.key, s.beat) <= (key, event.beat)),
-        );
-        let turn = (at..latest).find(|&i| !used[i]);
-        let from = turn.or(latest.checked_sub(1)).map(|i| struck[i]);
-        let from = from.filter(|s| s.key == key);
-        if let Some(i) = turn {
-            used[i] = true;
-        }
+        // The hit it passed as: the one its tag names, wherever a note effect moved it (the Randomizer's Time, a hair
+        // early, found none before it and played the first hit with no step: ringing its whole sample). An untagged
+        // note (the Arpeggiator's) is the hit's on its key and beat, in turn, else the latest before it there.
+        let from = match tagged_from(&tagged, event.tag) {
+            Some(hit) => Some(hit),
+            None => {
+                let (at, latest) = (
+                    struck.partition_point(|s| (s.key, s.beat) < (key, event.beat)),
+                    struck.partition_point(|s| (s.key, s.beat) <= (key, event.beat)),
+                );
+                let turn = (at..latest).find(|&i| !used[i]);
+                if let Some(i) = turn {
+                    used[i] = true;
+                }
+                let from = turn.or(latest.checked_sub(1)).map(|i| struck[i]);
+                from.filter(|s| s.key == key)
+            }
+        };
         let held = from.is_some_and(|s| s.off.is_some());
         let to = targets(key, from);
-        open[usize::from(key)].push_back(if held { to.clone() } else { Vec::new() });
+        let releases = if held { to.clone() } else { Vec::new() };
+        open[usize::from(key)].push_back((event.tag, releases));
         let mut pitch = hit_pitch(from.map_or(Event::DEFAULT_PITCH, |s| s.value));
         // A pad's own-rack note: its semitones from the pad's key, as far as the sampler goes (±4 octaves).
         if let Some(base) = from.and_then(|s| s.base) {
             let semitones = (f32::from(key) - f32::from(base)).clamp(-48.0, 48.0);
             pitch *= (semitones / 12.0).exp2();
         }
-        let hold = hold_frames(from.map_or(0.0, |s| s.hold), sample_rate, tempo_bpm);
+        let hold = hold_frames(
+            from.map_or(0.0, |s| s.hold) * factor,
+            sample_rate,
+            tempo_bpm,
+        );
         let hit = |pad| Action::Hit {
             pad,
             velocity: f32::from(event.velocity) / 255.0,

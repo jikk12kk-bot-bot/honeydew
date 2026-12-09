@@ -1032,8 +1032,8 @@ pub(super) fn slicer_pick(
     Some(PickFor::Slicer(sensitivity(&module)))
 }
 
-/// A fresh picker for module type `type_id`'s sample: `My Files`, then its factory folders, ours first, then the imported
-/// content's when it is there: the 3x Osc's shapes, the Slicer's loops (another type has none); with `Import` into `My
+/// A fresh picker for module type `type_id`'s sample: `My Files`, then its factory folders, ours, then the imported
+/// content's when it is there, each in its section (0.0.25): the 3x Osc's shapes, the Slicer's loops (another type has none); with `Import` into `My
 /// Samples` where `files` takes one, as [`picker`].
 pub fn module_picker(files: &ProjectFiles, type_id: u16) -> PresetPicker {
     let folders = match type_id {
@@ -1269,7 +1269,7 @@ mod tests {
     fn the_root_lists_the_original_drum_samples_after_my_files() {
         use crate::project_files::CONTENT_FOLDER;
         use crate::project_files::content::tests::{Temp, fake_tree};
-        use crate::ui::preset_picker::MY_FILES;
+        use crate::ui::preset_picker::{HONEYDEW_SECTION, MY_FILES, ORIGINAL_SECTION};
         let tmp = Temp::new("sample-picker");
         let names = |files: &ProjectFiles, path: &[&str]| {
             picker(files).names_in(&*files.sample_library(), path)
@@ -1278,7 +1278,12 @@ mod tests {
         let kits = ["Dust Kit", "Foundry Kit", "Pocket Kit", "Relay Kit"];
         assert_eq!(names(&files, &[]), [&[MY_FILES][..], &kits].concat());
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
-        let all = [&[MY_FILES][..], &kits, &["Kick", "Snare"]].concat();
+        // Ours, then the content's, each under its section's header (0.0.25).
+        let (ours, theirs) = (
+            &[HONEYDEW_SECTION][..],
+            &[ORIGINAL_SECTION, "Kick", "Snare"][..],
+        );
+        let all = [&[MY_FILES][..], ours, &kits, theirs].concat();
         assert_eq!(names(&files, &[]), all);
         assert_eq!(names(&files, &["Kick"]), ["Gen Kick"]);
         // `My Files` is the whole user folder: any folder of it, beside the samples' own folders.
@@ -1370,14 +1375,20 @@ mod tests {
     fn the_original_3xosc_shapes_are_listed_with_ours() {
         use crate::project_files::CONTENT_FOLDER;
         use crate::project_files::content::tests::{Temp, fake_tree};
-        use crate::ui::preset_picker::MY_FILES;
+        use crate::ui::preset_picker::{HONEYDEW_SECTION, MY_FILES, ORIGINAL_SECTION};
         let tmp = Temp::new("module-sample-picker");
         let files = ProjectFiles::on_disk(&tmp.0);
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
-        // The root's folders first (every factory folder before every file), then our shapes.
+        // Our shapes under HONEYDEW, then the content's folder under ORIGINAL CONTENT (0.0.25).
         let rows = shape_rows(&files, &[]);
-        assert_eq!(rows[..2], [MY_FILES, "HQ"]);
-        assert_eq!((rows.len(), rows.last()), (2 + 6, Some(&"Vowel O".into())));
+        let shapes = ["Glass", "Grit", "Reed", "Thin Pulse", "Vowel A", "Vowel O"];
+        let all = [
+            &[MY_FILES, HONEYDEW_SECTION][..],
+            &shapes,
+            &[ORIGINAL_SECTION, "HQ"],
+        ]
+        .concat();
+        assert_eq!(rows, all);
         assert_eq!(shape_rows(&files, &["HQ"]), ["Gen Shape"]);
         let mut picked = module_picker(&files, three_osc::TYPE_ID);
         picked.names_in(&*files.sample_library(), &["HQ"]);
@@ -1459,13 +1470,18 @@ mod tests {
     fn the_original_loop_samples_are_listed_with_ours() {
         use crate::project_files::CONTENT_FOLDER;
         use crate::project_files::content::tests::{Temp, fake_tree};
-        use crate::ui::preset_picker::MY_FILES;
+        use crate::ui::preset_picker::{HONEYDEW_SECTION, MY_FILES, ORIGINAL_SECTION};
         let tmp = Temp::new("module-loop-picker");
         let files = ProjectFiles::on_disk(&tmp.0);
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
-        // The root's folders first (every factory folder before every file), then our loops.
+        // Our loops under HONEYDEW, then the content's folder under ORIGINAL CONTENT (0.0.25).
         let rows = loop_rows(&files, &[]);
-        assert_eq!(rows, [&[MY_FILES, "Sliced Drums"][..], &LOOPS].concat());
+        let all = [
+            &[MY_FILES, HONEYDEW_SECTION][..],
+            &LOOPS,
+            &[ORIGINAL_SECTION, "Sliced Drums"],
+        ];
+        assert_eq!(rows, all.concat());
         assert_eq!(loop_rows(&files, &["Sliced Drums"]), ["Gen Loop"]);
         let mut picked = module_picker(&files, slicer::TYPE_ID);
         picked.names_in(&*files.sample_library(), &["Sliced Drums"]);

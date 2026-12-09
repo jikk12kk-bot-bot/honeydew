@@ -93,6 +93,9 @@ pub struct InputNoteEvent {
     /// The note's velocity byte: an instrument gets velocity / 255.
     pub velocity: u8,
     pub pan: f32,
+    /// Whose note this is, for a caller that follows its notes through note effects (0: nobody's): a note-on's tag
+    /// stays on every note a note effect makes of it, and on their note-offs ([`crate::note_effects`]).
+    pub tag: u32,
 }
 
 impl InputNoteEvent {
@@ -103,6 +106,7 @@ impl InputNoteEvent {
             pitch,
             velocity,
             pan: 0.5,
+            tag: 0,
         }
     }
     pub fn off(beat: f64, pitch: i16) -> Self {
@@ -112,11 +116,17 @@ impl InputNoteEvent {
             pitch,
             velocity: 0,
             pan: 0.5,
+            tag: 0,
         }
     }
 
     pub fn with_pan(mut self, pan: f32) -> Self {
         self.pan = pan;
+        self
+    }
+
+    pub fn with_tag(mut self, tag: u32) -> Self {
+        self.tag = tag;
         self
     }
 }

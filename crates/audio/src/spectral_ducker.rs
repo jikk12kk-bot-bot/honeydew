@@ -7,7 +7,7 @@
 //! [`HIGH`]. Post Gain, Mix and Wet Pan are the rack's (`CommonModule`). The laws from `v`:
 //! - Amount `60v` dB, the most a band comes down: where the key reads [`FULL_DB`] or more in a band, that band comes
 //!   down by all of it; under [`QUIET_DB`] not at all; in between in proportion (dB for dB).
-//! - Attack `100^v` ms (1–100), Release `10·100^v` ms (10–1000), each band's cut's ballistics.
+//! - Attack `100^v` ms (1–100), 0 ms (at once) at the knob's bottom ([`attack_ms`]), Release `10·100^v` ms (10–1000), each band's cut's ballistics.
 //! - Low and High `20·1000^v` Hz, the range it works in (by default the whole range); outside it nothing is touched.
 //!
 //! **No sidechain, no change.** Without a key ([`SpectralDuckerState::process_frame`] with `None`) the audio passes
@@ -209,7 +209,7 @@ impl SpectralDuckerState {
         self.amount = 60.0 * v(AMOUNT);
         let ms = |ms: f32| f64::from(ms) * 1e-3 * f64::from(sample_rate);
         let coefficient = |samples: f64| 1.0 - (-(TICK as f64) / samples.max(1.0)).exp();
-        self.attack = coefficient(ms(100f32.powf(v(ATTACK))));
+        self.attack = coefficient(ms(attack_ms(v(ATTACK))));
         self.release = coefficient(ms(10.0 * 100f32.powf(v(RELEASE))));
         self.low = 20.0 * 1000f32.powf(v(LOW));
         self.high = 20.0 * 1000f32.powf(v(HIGH));
@@ -377,6 +377,12 @@ impl SpectralDuckerState {
             band.target = GIVE_BACK.mul_add(-shared, self.asked[k]).max(0.0);
         }
     }
+}
+
+/// Attack in ms from its normalized value: `100^v` (1 to 100 ms), and 0 ms, at once, at the knob's bottom (v = 0).
+/// Spectral Ceiling's too.
+pub fn attack_ms(v: f32) -> f32 {
+    if v <= 0.0 { 0.0 } else { 100f32.powf(v) }
 }
 
 #[cfg(test)]

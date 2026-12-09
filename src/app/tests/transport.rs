@@ -345,7 +345,7 @@ fn a_playhead_drag_seeks_to_the_beat_it_lets_go_on_within_the_song() {
         rig.release(to);
     };
     // Stopped: onto the beat grid, and the play-start point moves.
-    drag(&mut rig, knob(0), ruler(5.3));
+    drag(&mut rig, knob(0), ruler(5.1));
     assert!(!rig.playing());
     assert_eq!(rig.transport(), ["Seek 640"]);
     assert_eq!(rig.app.main_screen.play_start, 5 * BEAT);
@@ -419,7 +419,7 @@ fn a_dropped_knob_stays_where_it_was_dropped_until_the_transport_gets_there_or_a
         rig.frame(vec![]);
         rig.box_x()
     };
-    let t = drop(&mut rig, knob(0), ruler(5.3));
+    let t = drop(&mut rig, knob(0), ruler(5.1));
     let at = |p: Pos2| Some(r3(p.x));
     // Still at tick 0 in the output: the box stays on the dropped beat 5.
     assert_eq!(frame_at(&mut rig, t + 0.02), at(ruler(5.0)));
@@ -429,7 +429,7 @@ fn a_dropped_knob_stays_where_it_was_dropped_until_the_transport_gets_there_or_a
     rig.at(0);
     assert_eq!(frame_at(&mut rig, t + 0.06), at(knob(0)));
     // An output that never gets there: back to it after a quarter second.
-    let t = drop(&mut rig, knob(0), ruler(8.2));
+    let t = drop(&mut rig, knob(0), ruler(8.1));
     assert_eq!(frame_at(&mut rig, t + 0.1), at(ruler(8.0)));
     assert_eq!(frame_at(&mut rig, t + 0.2), at(ruler(8.0)));
     assert_eq!(frame_at(&mut rig, t + 0.3), at(knob(0)));

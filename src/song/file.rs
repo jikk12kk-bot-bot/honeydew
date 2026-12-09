@@ -312,8 +312,8 @@ pub struct ChannelFileState {
     pub midi_input: MidiInput,
     /// Honeydew's own `HDMs`: the channels the notes and MIDI CCs it plays also go to, in the order added.
     pub midi_sends: Vec<MidiSend>,
-    /// Honeydew's own `HDMd`: the targets of its rack's Modulators, one each. Kept here, outside the rack, so that each
-    /// target edit is an undo step (no undo step covers the rack).
+    /// Honeydew's own `HDMd`: the targets of its rack's Modulators, any number each (0.0.25). Kept here, outside the
+    /// rack, so that each target edit is an undo step (no undo step covers the rack).
     pub modulations: Vec<Modulation>,
 }
 

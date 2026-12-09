@@ -23,6 +23,7 @@ mod filter;
 mod flanger;
 mod gate;
 mod graphic_eq;
+mod humanizer;
 mod leveller;
 mod limiter;
 mod limiter_legacy;
@@ -32,7 +33,6 @@ mod note_echo;
 mod phaser;
 mod pitcher;
 mod pitcher_2;
-mod randomizer;
 mod reverb;
 mod reverb_2;
 mod reverb_legacy;
@@ -96,7 +96,7 @@ modules! {
     46 => tremolo,
     47 => note_echo,
     48 => transpose,
-    49 => randomizer,
+    49 => humanizer,
     50 => scale,
     51 => arpeggiator,
 }

@@ -298,6 +298,9 @@ fn write_module(writer: &mut ChunkWriter, module: &ModuleInstance) -> Result<(),
     Ok(())
 }
 
+/// The Humanizer's params FL Studio Mobile saves in `PRMS` (its Randomizer's).
+const HUMANIZER_SAVED: usize = honeydew_audio::note_effects::humanizer::SAVED;
+
 /// The module chunks: `HEAD DESC PRST ADD1 PRMS SMPR [CSTM]`, then the unknown ones kept.
 fn write_module_body(writer: &mut ChunkWriter, module: &ModuleInstance) -> Result<(), FlmError> {
     if crate::params::module_spec(module.type_id).is_none() {
@@ -333,12 +336,36 @@ fn write_module_body(writer: &mut ChunkWriter, module: &ModuleInstance) -> Resul
         writer.u8(module.file.key_high as u8)?;
         writer.raw(&module.file.add1_extra)
     })?;
+    // Note Echo's Repetitions: 0 … 64 here (round(64v)), FL Studio Mobile's 0 … 32 in `PRMS` (round(32v)), and past 32
+    // Honeydew's own count in an `HDEr` (`flm::read`).
+    let echo = module.type_id == super::read::NOTE_ECHO;
+    let repetitions = module.params.get(1).copied().filter(|_| echo);
+    // The Humanizer's (0.0.25) params past FL Studio Mobile's seven go in an `HDHu` (`flm::read`).
+    let humanizer = module.type_id == 49;
+    let saved = match humanizer {
+        true => module.params.len().min(HUMANIZER_SAVED),
+        false => module.params.len(),
+    };
     writer.chunk(*b"PRMS", |writer| {
-        for value in &module.params {
-            writer.f32(*value)?;
+        for (i, value) in module.params[..saved].iter().enumerate() {
+            match repetitions.filter(|_| i == 1) {
+                Some(v) => writer.f32((2.0 * v).min(1.0))?,
+                None => writer.f32(*value)?,
+            }
         }
         Ok(())
     })?;
+    if let Some(v) = repetitions.filter(|v| 2.0 * v > 1.0) {
+        writer.chunk(*b"HDEr", |writer| writer.f32(v))?;
+    }
+    if humanizer && module.params.len() > saved {
+        writer.chunk(*b"HDHu", |writer| {
+            for value in &module.params[saved..] {
+                writer.f32(*value)?;
+            }
+            Ok(())
+        })?;
+    }
     writer.chunk(*b"SMPR", |writer| {
         for value in module.common.0 {
             writer.f32(value)?;
@@ -457,7 +484,18 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
     for lane in lanes {
         let tempo = channel.kind == ChannelKind::Master && lane.target == Some(TEMPO_TARGET);
         let id = if tempo { *b"HDTk" } else { *b"TRKH" };
-        writer.chunk(id, |writer| write_lane(writer, lane))?;
+        if super::read::echo_repetitions_target(channel, lane.target) {
+            let (lane, honeydew) = echo_file_lane(lane);
+            writer.chunk(id, |writer| {
+                write_lane(writer, &lane)?;
+                if honeydew {
+                    writer.chunk(*b"HDEh", |_| Ok(()))?;
+                }
+                Ok(())
+            })?;
+        } else {
+            writer.chunk(id, |writer| write_lane(writer, lane))?;
+        }
     }
     // Honeydew's own MIDI input, only when set (`flm::read` reads it back; FL Studio Mobile skips it): `vstr32` the
     // device ("" for All) and `u32` the MIDI channel 1…16 (0 for All).
@@ -505,6 +543,24 @@ fn write_send(writer: &mut ChunkWriter, send: &SendState) -> Result<(), FlmError
     writer.f32(send.level_init)?;
     writer.f32(send.level)?;
     writer.raw(&send.extra)
+}
+
+/// A Note Echo Repetitions automation lane as the file has it: FL Studio Mobile's values (round(32v), twice
+/// Honeydew's round(64v)) while every point is at most 32 repetitions; else Honeydew's as they are, and `true` for the
+/// `HDEh` that says so (`flm::read`, which halves the values of a lane without one).
+fn echo_file_lane(lane: &Lane) -> (Lane, bool) {
+    let points = || lane.clips.iter().flat_map(|clip| &clip.events);
+    let past =
+        points().any(|event| matches!(event, Event::Automation { value, .. } if *value > 0.5));
+    let mut lane = lane.clone();
+    if !past {
+        for event in lane.clips.iter_mut().flat_map(|clip| &mut clip.events) {
+            if let Event::Automation { value, .. } = event {
+                *value *= 2.0;
+            }
+        }
+    }
+    (lane, past)
 }
 
 /// The `DESc` target of a lane: (instance, file param) for automation, else −1 and −1 (audio: 0).

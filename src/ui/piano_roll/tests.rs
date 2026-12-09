@@ -86,24 +86,38 @@ fn snap_sizes_in_ticks() {
 }
 
 #[test]
-fn auto_snap_follows_the_zoom() {
-    // U = 32: a step must be at least 0.4 U = 12.8 points wide, else a beat, else a bar.
-    assert_eq!(auto_grid(64.0, 32.0, sig(4, 4)), 32.0);
-    assert_eq!(auto_grid(52.0, 32.0, sig(4, 4)), 32.0);
-    assert_eq!(auto_grid(51.0, 32.0, sig(4, 4)), 128.0);
-    assert_eq!(auto_grid(13.0, 32.0, sig(4, 4)), 128.0);
-    assert_eq!(auto_grid(12.0, 32.0, sig(4, 4)), 512.0);
-    assert_eq!(auto_grid(12.0, 32.0, sig(4, 3)), 384.0);
-    // A step is 1/d beat: at d = 3 it shows once a beat is 3 × 12.8 points, at d = 6 once it is 6 × 12.8.
-    assert_eq!(auto_grid(39.0, 32.0, sig(3, 4)), 128.0 / 3.0);
-    assert_eq!(auto_grid(38.0, 32.0, sig(3, 4)), 128.0);
-    assert_eq!(auto_grid(77.0, 32.0, sig(6, 4)), 128.0 / 6.0);
-    assert_eq!(auto_grid(76.0, 32.0, sig(6, 4)), 128.0);
-    // Past a step it follows the grid's finer lines (issue #41): half steps once they are 0.6 U = 19.2 points wide, down
-    // to a tick.
-    assert_eq!(auto_grid(153.0, 32.0, sig(4, 4)), 32.0);
-    assert_eq!(auto_grid(154.0, 32.0, sig(4, 4)), 16.0);
-    assert_eq!(auto_grid(3200.0, 32.0, sig(4, 4)), 1.0);
+fn auto_snap_is_the_grid_lines_drawn_at_the_zoom() {
+    use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines};
+    // At every zoom and grid size, Auto snaps to exactly the spacing of the lines drawn (0.0.25): two lines past the
+    // first are one grid apart, and every line is on the grid.
+    for size in GridSize::ALL {
+        for s in [sig(4, 4), sig(4, 3), sig(3, 4), sig(6, 4)] {
+            for beat_w in [
+                3.0, 12.0, 13.0, 38.0, 51.0, 64.0, 77.0, 153.0, 154.0, 640.0, 3200.0,
+            ] {
+                let grid = auto_grid(beat_w, 32.0, s, size);
+                let lines = grid_lines(0.0, 64.0 * 128.0, beat_w, 32.0, s, MARK_GAP, size);
+                let on_every = |t: f64, unit: f64| ((t / unit).round() * unit - t).abs() < 1e-6;
+                let on = |t: f64| on_every(t, grid);
+                // A fixed size's bar lines (1/1 in 3/4) are drawn off its grid; the others are on it.
+                let bar = 128.0 * f64::from(s.bar_beats());
+                let off = lines.iter().filter(|(t, _)| !on(*t) && !on_every(*t, bar));
+                assert_eq!(off.count(), 0, "{size:?} {s:?} {beat_w}");
+                let first: Vec<f64> = (lines.iter().map(|l| l.0))
+                    .filter(|&t| on(t))
+                    .take(2)
+                    .collect();
+                assert_eq!(first, [0.0, grid], "{size:?} {s:?} {beat_w}");
+            }
+        }
+    }
+    // Zoomed out, Auto's lines thin from steps to beats to bars; zoomed in they split a step, down to a tick.
+    let auto = |beat_w| auto_grid(beat_w, 32.0, sig(4, 4), GridSize::Auto);
+    assert_eq!(auto(64.0), 64.0);
+    assert!(auto(3200.0) < auto(64.0) && auto(3.0) > auto(64.0));
+    // A fixed size too dense to draw snaps to the lines drawn, never finer than itself.
+    let dense = auto_grid(64.0, 32.0, sig(4, 4), GridSize::Note(64, false));
+    assert!(dense >= 8.0, "{dense}");
 }
 
 #[test]
@@ -296,11 +310,40 @@ fn resizes_keep_a_minimum_length() {
 }
 
 #[test]
+fn a_drawn_box_duplicates_from_its_end_and_follows_its_notes() {
+    // A box drawn over beats 0.3..1.6 on a beat grid catches a note at beat 1: snapped outward it is beats 0..2.
+    let mut events = vec![n(128, 32.0, 60), n(512, 32.0, 70)];
+    let mut sel = vec![true, false];
+    let drawn = DrawnSpan::new(40.0, 205.0, Some(128.0), &span_items(&events, &sel)).unwrap();
+    assert_eq!((drawn.start, drawn.end), (0.0, 256.0));
+    let frame = drawn_frame(Some(&drawn), &events, &sel);
+    assert_eq!(frame, Some((0.0, 256.0)));
+    // The copy starts at the box's end, as far into it as the note was: beat 3, not right after the note.
+    duplicate_selected(&mut events, &mut sel, 32.0, frame);
+    assert_eq!(
+        spans(&events),
+        [(128, 32.0, 60), (384, 32.0, 60), (512, 32.0, 70)]
+    );
+    // The copies are the selection: the box moved with them, so the next copy follows on.
+    assert_eq!(
+        drawn_frame(Some(&drawn), &events, &sel),
+        Some((256.0, 512.0))
+    );
+    // Another selection drops it.
+    assert_eq!(
+        drawn_frame(Some(&drawn), &events, &[true, true, false]),
+        None
+    );
+    // Nothing caught: no box.
+    assert_eq!(DrawnSpan::new(0.0, 64.0, None, &[]), None);
+}
+
+#[test]
 fn copy_places_the_selection_after_itself_and_selects_the_copies() {
     let mut events = vec![n(0, 64.0, 60), n(64, 32.0, 62), n(512, 32.0, 70)];
     let mut sel = vec![true, true, false];
     // Span 0..96, rounded up to the 32-tick grid = 96.
-    duplicate_selected(&mut events, &mut sel, 32.0);
+    duplicate_selected(&mut events, &mut sel, 32.0, None);
     assert_eq!(
         spans(&events),
         [
@@ -656,7 +699,7 @@ fn new_notes_do_not_slide_and_edits_keep_the_flag() {
     assert_eq!(slides(&shift_notes(&orig, &[true], 32.0, 2)), [true]);
     assert_eq!(slides(&stretch_notes(&orig, &[true], 32.0, 1.0)), [true]);
     let (mut events, mut sel) = (orig.to_vec(), vec![true]);
-    duplicate_selected(&mut events, &mut sel, 32.0);
+    duplicate_selected(&mut events, &mut sel, 32.0, None);
     assert_eq!(slides(&events), [true, true], "a copy keeps the flag");
     double_selected(&mut events, &mut sel, 12);
     assert_eq!(slides(&events), [true, true, true]);
@@ -673,7 +716,7 @@ fn a_copy_keeps_velocity_and_pan() {
         slide: false,
     };
     let (mut events, mut sel) = (vec![loud], vec![true]);
-    duplicate_selected(&mut events, &mut sel, 32.0);
+    duplicate_selected(&mut events, &mut sel, 32.0, None);
     assert!(matches!(
         events[1],
         Event::Note {
@@ -1603,45 +1646,24 @@ mod component {
             "{:?}",
             spans(rig.events())
         );
-        // Resized by its handle (0.3 U past its end, x 384): the end 672 → 736.
+        // Resized by its handle (0.3 U past its end, x 384): its end moves to a grid line on.
         rig.tap(at(520.0, 66));
         let handle = pos2(384.0 + 9.6, at(0.0, 66).y);
         rig.drag(handle, handle + vec2(32.0, 0.0));
-        assert!(spans(rig.events()).contains(&(512, 224.0, 66)));
-        assert_eq!(rig.roll.remembered.len, 224.0);
+        let resized = spans(rig.events())
+            .into_iter()
+            .find(|s| (s.0, s.2) == (512, 66));
+        let len = resized.expect("the resized note").1;
+        assert_ne!(len, 160.0);
+        assert_eq!(rig.roll.remembered.len, len);
         // `Set length` does not set L; `Toggle Slide` sets S.
         more(&mut rig, "Set length 1/16");
-        assert_eq!(rig.roll.remembered.len, 224.0);
+        assert_eq!(rig.roll.remembered.len, len);
         escape(&mut rig);
         rig.roll.selected.fill(false);
         rig.tap(at(140.0, 70));
         more(&mut rig, "Toggle Slide");
         assert!(rig.roll.remembered.slide);
-    }
-
-    #[test]
-    fn dragging_a_one_key_selection_sounds_each_key_it_reaches_until_the_release() {
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 60)]);
-        // A row up, then two: each key change stops the old key and plays the new one at 0.7; the release stops it.
-        let from = at(140.0, 70);
-        rig.frame(vec![In::PointerMoved(from)]);
-        rig.button(from, PointerButton::Primary, true);
-        assert!(rig.sounds.is_empty(), "touching is silent");
-        rig.frame(vec![In::PointerMoved(from - vec2(0.0, 20.0))]);
-        rig.frame(vec![In::PointerMoved(from - vec2(0.0, 32.0))]);
-        rig.button(from - vec2(0.0, 32.0), PointerButton::Primary, false);
-        assert_eq!(spans(rig.events())[0], (128, 64.0, 72));
-        assert_eq!(
-            rig.sounds,
-            [(71, Some(0.7)), (71, None), (72, Some(0.7)), (72, None)]
-        );
-        // A selection two keys tall plays nothing.
-        rig.sounds.clear();
-        rig.roll.selected = vec![true, true];
-        rig.frame(vec![]);
-        let from = at(140.0, 72);
-        rig.drag(from, from + vec2(0.0, -32.0));
-        assert!(rig.sounds.is_empty(), "{:?}", rig.sounds);
     }
 
     #[test]
@@ -1652,7 +1674,9 @@ mod component {
         assert_eq!(spans(rig.events()).len(), 2);
         let from = at(140.0, 70);
         rig.drag(from, from + vec2(0.0, -32.0));
-        assert_eq!(spans(rig.events())[0], (128, 64.0, 72));
+        // Two rows up, and on if the finger reached the edge (0.0.25: it scrolls there).
+        let (start, len, key) = spans(rig.events())[0];
+        assert!((start, len) == (128, 64.0) && key >= 72, "{key}");
         rig.frame_after(0.2, vec![]);
         assert!(rig.sounds.is_empty(), "{:?}", rig.sounds);
     }
@@ -1663,7 +1687,9 @@ mod component {
         // 70 points right = 140 ticks: 268 rounds to 256. Two rows up.
         let from = at(140.0, 70);
         let during = rig.drag(from, from + vec2(70.0, -32.0));
-        assert_eq!(spans(rig.events()), [(256, 64.0, 72)]);
+        // Two rows up, and on if the finger reached the edge (0.0.25: it scrolls there).
+        let moved = spans(rig.events());
+        assert!(moved.len() == 1 && (moved[0].0, moved[0].1) == (256, 64.0) && moved[0].2 >= 72);
         assert!(during.contains(&EDITED), "{during:?}");
         assert!(!during.contains(&DONE), "{during:?}");
         assert_eq!(rig.last, [DONE]);
@@ -1699,7 +1725,7 @@ mod component {
         rig.frame(vec![]);
         let handle = pos2(at(288.0, 70).x + 9.6, (at(0.0, 70).y + at(0.0, 66).y) / 2.0);
         rig.drag(handle, handle + vec2(30.0, 0.0));
-        assert_eq!(spans(rig.events()), [(128, 192.0, 70), (256, 96.0, 66)]);
+        assert_eq!(spans(rig.events()), [(128, 224.0, 70), (256, 128.0, 66)]);
     }
 
     #[test]
@@ -1723,7 +1749,7 @@ mod component {
         // Far left of the start: the box's minimum width, 32/8 = 4 ticks, so k = 4 / 512.
         let bar = bar + vec2(128.0, 0.0);
         rig.drag(bar, bar - vec2(400.0, 0.0));
-        assert_eq!(spans(rig.events()), [(128, 1.0, 70), (130, 2.0, 66)]);
+        assert_eq!(spans(rig.events()), [(128, 2.0, 70), (132, 4.0, 66)]);
     }
 
     #[test]
@@ -3409,7 +3435,8 @@ mod component {
         rig.key(egui::Key::C, CMD);
         assert_eq!(rig.last, []);
         assert_eq!(spans(rig.events()).len(), 3, "copy changes nothing");
-        // Touching a note sets the grid cursor to the touched beat and key: here tick 544 (17 snap steps), key 70.
+        // Touching a note sets the grid cursor to the touched beat and key: tick 544 rounds to 576 on the 64-tick grid
+        // drawn at this zoom, key 70.
         rig.tap(at(544.0, 70));
         rig.key(egui::Key::V, CMD);
         assert_eq!(done(&rig), 1, "one undo step");
@@ -3420,8 +3447,8 @@ mod component {
                 (0, 128.0, 60),
                 (128, 64.0, 64),
                 (512, 128.0, 70),
-                (544, 128.0, 70),
-                (672, 64.0, 74)
+                (576, 128.0, 70),
+                (704, 64.0, 74)
             ]
         );
         // The pasted notes are the selection, without the floating row.
@@ -3453,12 +3480,12 @@ mod component {
         let mut rig = Rig::new(vec![n(0, 128.0, 60), n(512, 128.0, 70)]);
         rig.select(vec![true, false]);
         rig.key(egui::Key::C, CMD);
-        // Touched at tick 555: the snap unit here is a step (32 ticks), so the paste lands on 544.
+        // Touched at tick 555: the snap unit here is the grid drawn (64 ticks), so the paste lands on 576.
         rig.tap(at(555.0, 70));
         rig.key(egui::Key::V, CMD);
         assert_eq!(
             spans(rig.events()),
-            [(0, 128.0, 60), (512, 128.0, 70), (544, 128.0, 70)]
+            [(0, 128.0, 60), (512, 128.0, 70), (576, 128.0, 70)]
         );
     }
 

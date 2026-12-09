@@ -316,6 +316,183 @@ fn crosses(r: Rect, a: Pos2, b: Pos2) -> bool {
     t0 < t1
 }
 
+/// The edge band, in U, where a drag scrolls its view ([`edge_scroll`]).
+pub const EDGE_U: f32 = 1.5;
+/// The edge scroll's top speed, in U a second, reached at the view's edge and beyond.
+pub const EDGE_SPEED_U: f32 = 40.0;
+
+/// The auto-scroll of a drag at the finger `p` over the view `view` (0.0.25): points the content should scroll this
+/// frame per axis, `dt` seconds long, `u` points a U. Within [`EDGE_U`] of an edge it scrolls toward that edge,
+/// faster the deeper the finger is in the band, at [`EDGE_SPEED_U`] on the edge and past it; elsewhere it is zero.
+/// Positive scrolls right (down): the content the finger is over moves left (up).
+pub fn edge_scroll(view: Rect, p: Pos2, u: f32, dt: f32) -> Vec2 {
+    let band = EDGE_U * u;
+    let axis = |at: f32, lo: f32, hi: f32| {
+        // A view narrower than two bands splits it in half.
+        let band = band.min((hi - lo) / 2.0).max(f32::EPSILON);
+        let depth = if at < lo + band {
+            -(lo + band - at) / band
+        } else if at > hi - band {
+            (at - (hi - band)) / band
+        } else {
+            0.0
+        };
+        depth.clamp(-1.0, 1.0) * EDGE_SPEED_U * u * dt.clamp(0.0, 0.1)
+    };
+    Vec2::new(
+        axis(p.x, view.min.x, view.max.x),
+        axis(p.y, view.min.y, view.max.y),
+    )
+}
+
+/// Two fingers' touch-downs at most this far apart in time, and both lifted this soon after the first, make a two-finger
+/// tap (s).
+pub const TWO_TAP_S: f64 = 0.4;
+
+/// A two-finger tap (0.0.25: the multi-select's range): two touches down within [`TWO_TAP_S`] of each other, both lifted
+/// within [`TWO_TAP_S`] of the second's touch-down, neither leaving the calm zone, and no third finger. Feed it every
+/// frame's events ([`Self::feed`]); it hands out the two touch-down points on the frame the second finger lifts.
+#[derive(Clone, Debug, Default)]
+pub struct TwoFingerTap {
+    /// The touches since the first finger went down: id, touch-down point and time, moved, lifted.
+    touches: Vec<(eframe::egui::TouchId, Pos2, f64, bool, bool)>,
+}
+
+impl TwoFingerTap {
+    /// This frame's `events` at input time `now`, `calm` points the calm zone's radius: the two points on a tap.
+    pub fn feed(
+        &mut self,
+        events: &[eframe::egui::Event],
+        now: f64,
+        calm: f32,
+    ) -> Option<(Pos2, Pos2)> {
+        use eframe::egui::{Event as UiEvent, TouchPhase};
+        let mut tap = None;
+        for e in events {
+            let UiEvent::Touch { id, phase, pos, .. } = *e else {
+                continue;
+            };
+            let at = self.touches.iter().position(|t| t.0 == id);
+            match (phase, at) {
+                (TouchPhase::Start, _) => {
+                    // A new gesture once every finger of the last one is up.
+                    if self.touches.iter().all(|t| t.4) {
+                        self.touches.clear();
+                    }
+                    self.touches.push((id, pos, now, false, false));
+                }
+                (TouchPhase::Move, Some(k)) => {
+                    let t = &mut self.touches[k];
+                    t.3 |= t.1.distance(pos) > calm;
+                }
+                (TouchPhase::End, Some(k)) => {
+                    self.touches[k].4 = true;
+                    if let [a, b] = self.touches[..]
+                        && a.4
+                        && b.4
+                    {
+                        let together = (b.2 - a.2).abs() <= TWO_TAP_S;
+                        let quick = now - a.2.max(b.2) <= TWO_TAP_S;
+                        if together && quick && !a.3 && !b.3 {
+                            tap = Some((a.1, b.1));
+                        }
+                        self.touches.clear();
+                    }
+                }
+                (TouchPhase::Cancel, _) => self.touches.clear(),
+                _ => {}
+            }
+            if self.touches.len() > 2 {
+                // A third finger: no two-finger tap until they are all up.
+                for t in &mut self.touches {
+                    t.3 = true;
+                }
+            }
+        }
+        tap
+    }
+}
+
+#[cfg(test)]
+mod two_tap_tests {
+    use super::*;
+    use eframe::egui::{Event as UiEvent, TouchDeviceId, TouchId, TouchPhase, pos2};
+
+    fn touch(id: u64, phase: TouchPhase, x: f32, y: f32) -> UiEvent {
+        UiEvent::Touch {
+            device_id: TouchDeviceId(0),
+            id: TouchId(id),
+            phase,
+            pos: pos2(x, y),
+            force: None,
+        }
+    }
+
+    #[test]
+    fn two_fingers_tapping_together_hand_out_both_points() {
+        use TouchPhase::{End, Move, Start};
+        let mut two = TwoFingerTap::default();
+        assert_eq!(two.feed(&[touch(1, Start, 10.0, 10.0)], 0.0, 5.0), None);
+        assert_eq!(two.feed(&[touch(2, Start, 10.0, 90.0)], 0.1, 5.0), None);
+        assert_eq!(two.feed(&[touch(1, End, 10.0, 10.0)], 0.2, 5.0), None);
+        let tap = two.feed(&[touch(2, End, 10.0, 90.0)], 0.25, 5.0);
+        assert_eq!(tap, Some((pos2(10.0, 10.0), pos2(10.0, 90.0))));
+        // A finger that moves makes it no tap.
+        two.feed(
+            &[touch(3, Start, 0.0, 0.0), touch(4, Start, 0.0, 50.0)],
+            1.0,
+            5.0,
+        );
+        two.feed(&[touch(4, Move, 0.0, 70.0)], 1.05, 5.0);
+        let moved = two.feed(
+            &[touch(3, End, 0.0, 0.0), touch(4, End, 0.0, 70.0)],
+            1.1,
+            5.0,
+        );
+        assert_eq!(moved, None);
+        // Nor does one held too long, or a lone finger.
+        two.feed(
+            &[touch(5, Start, 0.0, 0.0), touch(6, Start, 0.0, 50.0)],
+            2.0,
+            5.0,
+        );
+        assert_eq!(
+            two.feed(
+                &[touch(5, End, 0.0, 0.0), touch(6, End, 0.0, 50.0)],
+                3.0,
+                5.0
+            ),
+            None
+        );
+        two.feed(&[touch(7, Start, 0.0, 0.0)], 4.0, 5.0);
+        assert_eq!(two.feed(&[touch(7, End, 0.0, 0.0)], 4.1, 5.0), None);
+    }
+}
+
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+    use eframe::egui::pos2;
+
+    #[test]
+    fn a_drag_scrolls_only_at_the_view_edges() {
+        let view = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0));
+        let (u, dt) = (10.0, 0.1);
+        assert_eq!(edge_scroll(view, pos2(200.0, 150.0), u, dt), Vec2::ZERO);
+        let full = EDGE_SPEED_U * u * dt;
+        assert_eq!(
+            edge_scroll(view, pos2(400.0, 150.0), u, dt),
+            Vec2::new(full, 0.0)
+        );
+        assert_eq!(
+            edge_scroll(view, pos2(-50.0, -9.0), u, dt),
+            Vec2::new(-full, -full)
+        );
+        let half = edge_scroll(view, pos2(392.5, 150.0), u, dt);
+        assert!((half.x - full / 2.0).abs() < 1e-3, "{half:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

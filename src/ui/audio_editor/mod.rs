@@ -640,9 +640,13 @@ impl AudioEditor {
         let report = (self.scroller).update(ui, id.with("scroll"), u, &zones, &mut axes, options);
         let view = geom::take(view, was, axes[X]);
         let axis = view.axis(f.grid.left());
-        let snap = self.snap.active(auto_grid(view.beat_w, u, sig), sig);
+        let snap = self
+            .snap
+            .active(auto_grid(view.beat_w, u, sig, self.snap.size), sig);
         // The floating `Duplicate`'s step, while Snap is off too.
-        let unit = self.snap.grid(auto_grid(view.beat_w, u, sig), sig);
+        let unit = self
+            .snap
+            .grid(auto_grid(view.beat_w, u, sig, self.snap.size), sig);
 
         // The gestures: the grid's first, then the widgets over it.
         let grid = ui.interact(f.grid, id.with("grid"), Sense::click_and_drag());

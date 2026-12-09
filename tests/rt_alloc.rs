@@ -1180,7 +1180,7 @@ fn live_keys_through_the_note_effects_do_not_allocate() {
     let arp = rack.insert(0, 51);
     rack.get_mut(arp).unwrap().params[1] = 0.0;
     let echo = rack.insert(1, 47);
-    rack.get_mut(echo).unwrap().params[1] = 8.0 / 32.0;
+    rack.get_mut(echo).unwrap().params[1] = 8.0 / 64.0;
     for type_id in [49, 50, 48] {
         rack.insert(2, type_id);
     }
@@ -2014,7 +2014,7 @@ fn a_tempo_drag_and_moved_note_effects_under_held_keys_do_not_allocate() {
     let rack = &mut song.channels[1].rack;
     rack.insert(0, 51);
     let echo = rack.insert(1, 47);
-    rack.get_mut(echo).unwrap().params[1] = 4.0 / 32.0;
+    rack.get_mut(echo).unwrap().params[1] = 4.0 / 64.0;
     let transpose = rack.insert(2, 48);
     let tape = rack.add(42);
     (rack.get_mut(tape).unwrap().params[3..8]).copy_from_slice(&[1.0, 1.0 / 3.0, 1.0, 0.0, 1.0]);

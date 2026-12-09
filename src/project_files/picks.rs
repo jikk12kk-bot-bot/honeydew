@@ -177,7 +177,7 @@ pub fn load_pick(
     }
     let preset = crate::flm::read_preset(bytes, Some(t)).map_err(|e| e.to_string())?;
     let same = |a: &PluginRef, b: &PluginRef| {
-        (a.format == b.format && a.id.eq_ignore_ascii_case(&b.id)) || a.name == b.name
+        (a.format == b.format && crate::plugins::same_id(&a.id, &b.id)) || a.name == b.name
     };
     let theirs = preset.file.plugin.as_deref();
     if let Some(mine) = module.file.plugin.as_deref().filter(|_| is_plugin(t))

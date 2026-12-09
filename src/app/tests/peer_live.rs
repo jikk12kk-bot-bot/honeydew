@@ -349,7 +349,8 @@ fn presence_is_in_song_terms_and_shows_the_others_through_this_view() {
     }
 
     // Mid-drag (held past a tap, then 2 U on, not let go), the presence still names the clip where it was and has it
-    // where the drag has it so far: two beats on (snapped; the clip is 16 beats long). Bob's ghost of it shows there.
+    // where the drag has it so far: on the grid drawn (snapped; the clip is 16 beats long). Bob's ghost of it shows
+    // there.
     rig.press(at);
     for _ in 0..3 {
         rig.frame(vec![]);
@@ -362,7 +363,10 @@ fn presence_is_in_song_terms_and_shows_the_others_through_this_view() {
     );
     rig.frame(vec![]);
     let (_, _, ghosts) = marks(&rig, bob);
-    let to = outlines[0].translate(vec2(outlines[0].width() / 8.0, 0.0));
+    let (moved, len) = (&mine["drag_clips"][0][2], &mine["drag_clips"][0][3]);
+    let (moved, len) = (moved.as_f64().unwrap_or(0.0), len.as_f64().unwrap_or(1.0));
+    assert!(moved > 0.0, "{mine}");
+    let to = outlines[0].translate(vec2(outlines[0].width() * (moved / len) as f32, 0.0));
     assert!(
         ghosts.len() == 1 && (ghosts[0].min - to.min).length() < 1.0,
         "{ghosts:?} {to:?} {mine}"

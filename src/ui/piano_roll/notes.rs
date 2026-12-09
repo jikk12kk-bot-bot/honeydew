@@ -17,8 +17,6 @@ use crate::ui::keyboard_settings::KEYS;
 const BEAT: f64 = PPQ as f64;
 /// The highest MIDI key.
 pub const TOP_KEY: u8 = 127;
-/// The smallest cell Auto snaps to, in U.
-const MIN_CELL: f32 = 0.4;
 /// How far, in rows, a touch-down above or below a note's row still binds it.
 const ROW_BAND: f32 = 0.2;
 
@@ -164,9 +162,10 @@ impl Default for Snap {
 }
 
 impl Snap {
-    /// The mode's grid in ticks; Auto's is the grid size, or `auto` (from [`auto_grid`]) at size Auto.
+    /// The mode's grid in ticks; Auto's is `auto`, the spacing of the grid lines drawn at the zoom for the grid size
+    /// ([`auto_grid`]).
     pub fn grid(self, auto: f64, sig: TimeSig) -> f64 {
-        (self.mode.ticks(sig)).or(self.size.ticks()).unwrap_or(auto)
+        self.mode.ticks(sig).unwrap_or(auto)
     }
 
     /// What positions snap to: the grid while on, nothing while off.
@@ -175,19 +174,12 @@ impl Snap {
     }
 }
 
-/// Auto's grid: the finest of step, beat and bar that is at least [`MIN_CELL`] wide at `beat_w` points a beat (`u`
-/// points a U). Past a step it follows the grid's own finer lines (issue #41: a step halved while the half is at least
-/// 0.6 U, down to a tick, [`edit::mark_spacing`]), so zoomed far in a drag lands on the lines it sees; at the editors'
-/// opening zooms (4 U a beat at most) a 4-step beat's half step is still too narrow.
-pub fn auto_grid(beat_w: f32, u: f32, sig: TimeSig) -> f64 {
-    let min = MIN_CELL * u;
-    if beat_w / sig.steps_per_beat() as f32 >= min {
-        (sig.step_ticks()).min(edit::mark_spacing(beat_w, u, sig, edit::MARK_GAP))
-    } else if beat_w >= min {
-        BEAT
-    } else {
-        BEAT * f64::from(sig.bar_beats())
-    }
+/// Auto's grid: exactly the grid lines the editors draw at `beat_w` points a beat (`u` points a U) for grid size
+/// `size` ([`edit::line_spacing`]): at size Auto their finest marks, which thin out as the zoom does (issue #41, and
+/// down to a tick zoomed far in); a fixed size's lines, doubled while too close to draw. A drag lands on the lines it
+/// sees (0.0.25).
+pub fn auto_grid(beat_w: f32, u: f32, sig: TimeSig, size: GridSize) -> f64 {
+    edit::line_spacing(beat_w, u, sig, edit::MARK_GAP, size)
 }
 
 /// The start of the `grid` cell holding `t` (whole ticks when `None`): a tap places a note in the cell it hits. The
@@ -456,21 +448,34 @@ fn span(orig: &[Event], which: &[bool]) -> Option<(f64, f64)> {
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
 
-/// The selection's end capsule dragged to tick `finger`: the box's end goes to [`box_end`], and every flagged note's
-/// length changes by as much as the box's width. Only the box has a minimum; a note is only kept at least a tick long.
-/// Not re-sorted.
-pub fn stretch_to(orig: &[Event], which: &[bool], finger: f64, grid: Option<f64>) -> Vec<Event> {
-    let Some((start, end)) = span(orig, which) else {
+/// The selection's end capsule dragged to tick `finger`, for the box `frame` (start, end) in ticks: a drawn box
+/// ([`DrawnSpan`]), or the notes' own. The box's end goes to [`box_end`], and every flagged note's length changes by as
+/// much as the box's width. Only the box has a minimum; a note is only kept at least a tick long. Not re-sorted.
+pub fn stretch_box(
+    orig: &[Event],
+    which: &[bool],
+    frame: Option<(f64, f64)>,
+    finger: f64,
+    grid: Option<f64>,
+) -> Vec<Event> {
+    let Some((start, end)) = frame.or_else(|| span(orig, which)) else {
         return orig.to_vec();
     };
     stretch_notes(orig, which, box_end(finger, start, grid) - end, 1.0)
 }
 
-/// The selection's ↔ bar dragged to tick `finger`: the box's end goes to [`box_end`] and the flagged notes scale in
-/// time about the box's start A by k = new width / width (1 for no width): start' = A + (start − A)·k (on whole
-/// ticks), length' = length·k. Not re-sorted.
-pub fn scale_notes(orig: &[Event], which: &[bool], finger: f64, grid: Option<f64>) -> Vec<Event> {
-    let Some((a, end)) = span(orig, which) else {
+/// The selection's ↔ bar dragged to tick `finger`, for the box `frame` (start, end) in ticks: a drawn box
+/// ([`DrawnSpan`]), or the notes' own. The box's end goes to [`box_end`] and the flagged notes scale in time about the
+/// box's start A by k = new width / width (1 for no width): start' = A + (start − A)·k (on whole ticks),
+/// length' = length·k. Not re-sorted.
+pub fn scale_box(
+    orig: &[Event],
+    which: &[bool],
+    frame: Option<(f64, f64)>,
+    finger: f64,
+    grid: Option<f64>,
+) -> Vec<Event> {
+    let Some((a, end)) = frame.or_else(|| span(orig, which)) else {
         return orig.to_vec();
     };
     let k = if end > a {
@@ -484,8 +489,14 @@ pub fn scale_notes(orig: &[Event], which: &[bool], finger: f64, grid: Option<f64
 }
 
 /// Copies the selected notes (velocity, pan and slide too) to just after the selection (its span rounded up to
-/// `grid`); the copies become the selection.
-pub fn duplicate_selected(events: &mut Vec<Event>, sel: &mut Vec<bool>, grid: f64) {
+/// `grid`); the copies become the selection. With a drawn box `frame` (start, end in ticks, [`DrawnSpan`]) the copies
+/// start at its end instead: they lie in the box's width again right after it (0.0.25).
+pub fn duplicate_selected(
+    events: &mut Vec<Event>,
+    sel: &mut Vec<bool>,
+    grid: f64,
+    frame: Option<(f64, f64)>,
+) {
     let (mut start, mut end) = (f64::MAX, f64::MIN);
     for (pos, len, _) in flagged(events, sel) {
         start = start.min(pos);
@@ -494,7 +505,10 @@ pub fn duplicate_selected(events: &mut Vec<Event>, sel: &mut Vec<bool>, grid: f6
     if start == f64::MAX {
         return;
     }
-    let interval = ((end - start) / grid).ceil().max(1.0) * grid;
+    let interval = match frame.map(|(a, b)| b - a).filter(|w| *w >= 1.0) {
+        Some(width) => width,
+        None => ((end - start) / grid).ceil().max(1.0) * grid,
+    };
     let copies: Vec<Event> = events
         .iter()
         .zip(sel.iter())
@@ -997,4 +1011,71 @@ pub fn ghost_notes(
         }
     }
     ghosts
+}
+
+/// A marquee's span as drawn (0.0.25): its start and end in ticks, snapped outward to the grid and covering what it
+/// caught, kept with the caught items (start tick, row) so that it follows them while they move together. The
+/// selection frame, the touch that moves the selection, its handles and `Duplicate` take it as the box.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DrawnSpan {
+    pub start: f64,
+    pub end: f64,
+    items: Vec<(f64, i32)>,
+}
+
+impl DrawnSpan {
+    /// The marquee from tick `a` to tick `b` (either order) over the caught `items` (start, end, row), snapped
+    /// outward to `grid` (none: as drawn); none when it caught nothing.
+    pub fn new(a: f64, b: f64, grid: Option<f64>, items: &[(f64, f64, i32)]) -> Option<Self> {
+        if items.is_empty() || !a.is_finite() || !b.is_finite() {
+            return None;
+        }
+        let lo = items.iter().map(|i| i.0).fold(a.min(b), f64::min).max(0.0);
+        let hi = items.iter().map(|i| i.1).fold(a.max(b), f64::max);
+        let (start, end) = match grid.filter(|g| *g > 0.0) {
+            // A hair inside, so that a span already on the grid stays as it is.
+            Some(g) => ((lo / g + 1e-9).floor() * g, (hi / g - 1e-9).ceil() * g),
+            None => (lo, hi),
+        };
+        let mut items: Vec<(f64, i32)> = items.iter().map(|i| (i.0, i.2)).collect();
+        items.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        Some(Self {
+            start,
+            end: end.max(start),
+            items,
+        })
+    }
+
+    /// The span now over the selected `items` (start, row): moved by as much as they moved while they are the caught
+    /// ones, all moved alike in time and in rows; none once the selection is anything else.
+    pub fn now(&self, items: &[(f64, i32)]) -> Option<(f64, f64)> {
+        let mut items = items.to_vec();
+        items.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let (first, was) = (items.first()?, self.items.first()?);
+        let (dt, dr) = (first.0 - was.0, first.1 - was.1);
+        let alike = items.len() == self.items.len()
+            && (items.iter().zip(&self.items))
+                .all(|(n, o)| (n.0 - o.0 - dt).abs() < 1e-6 && n.1 - o.1 == dr);
+        alike.then_some((self.start + dt, self.end + dt))
+    }
+}
+
+/// The flagged notes as a [`DrawnSpan`]'s items: (start, end, key).
+pub fn span_items(events: &[Event], which: &[bool]) -> Vec<(f64, f64, i32)> {
+    flagged(events, which)
+        .map(|(pos, len, key)| (pos, pos + len, i32::from(key)))
+        .collect()
+}
+
+/// The flagged notes' drawn box ([`DrawnSpan::now`]), if `drawn` still holds for them.
+pub fn drawn_frame(
+    drawn: Option<&DrawnSpan>,
+    events: &[Event],
+    which: &[bool],
+) -> Option<(f64, f64)> {
+    let items: Vec<(f64, i32)> = span_items(events, which)
+        .iter()
+        .map(|i| (i.0, i.2))
+        .collect();
+    drawn?.now(&items)
 }

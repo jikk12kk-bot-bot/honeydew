@@ -37,9 +37,9 @@ fn param(p: &[f32], i: usize) -> f32 {
     clamp01(p.get(i).copied().unwrap_or_else(default))
 }
 
-/// `Repetitions` (p1): N = 0 … 32, round(32v) with halves away from zero, as the engine counts them.
+/// `Repetitions` (p1): N = 0 … 64, round(64v) with halves away from zero, as the engine counts them.
 fn repetitions(p: &[f32]) -> usize {
-    (param(p, 1) * 32.0).round() as usize
+    (param(p, 1) * 64.0).round() as usize
 }
 
 /// The delay in beats: b = 1/32 + (8 − 1/32)·v², with v the snapped `Delay (sync)` (p3) while `Sync` (p4) is On and
@@ -596,11 +596,11 @@ mod tests {
         (panel().unwrap().hook.expect("a hook"))(m, s, edited)
     }
 
-    /// The train draws the engine's count, round(32v) with halves away from zero.
+    /// The train draws the engine's count, round(64v) with halves away from zero.
     #[test]
     fn repetitions_round_halves_up_as_the_engine_does() {
         let mut p = ModuleInstance::new(47, 2).params;
-        for (v, count) in [(0.5 / 32.0, 1), (2.5 / 32.0, 3), (1.0, 32)] {
+        for (v, count) in [(0.5 / 64.0, 1), (2.5 / 64.0, 3), (0.5, 32), (1.0, 64)] {
             p[1] = v;
             assert_eq!(repetitions(&p), count, "v {v}");
         }
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn the_marker_radius_is_capped_by_the_count_and_floored() {
         for ppp in [1.0, 2.0] {
-            let r = |n: f32| layout(display_rect(), &with(&[(1, n / 32.0)]), ppp).1.r;
+            let r = |n: f32| layout(display_rect(), &with(&[(1, n / 64.0)]), ppp).1.r;
             assert!(near(r(0.0), 0.35 * U));
             assert!(near(r(8.0), 8.38 * U / 27.0));
             // 8.38 U / 99 < 0.12 U.
@@ -831,12 +831,12 @@ mod tests {
         let (x, t) = lines(&with(&[(3, 0.1085)]));
         assert!(near(x[1] - x[0], t.beat / 4.0));
         // 32 echoes of 8 beats (Sync Off): 256 beats, every 32 beats (0.95 U), 9 lines.
-        let (x, t) = lines(&with(&[(1, 1.0), (4, 0.0), (2, 1.0)]));
+        let (x, t) = lines(&with(&[(1, 0.5), (4, 0.0), (2, 1.0)]));
         assert!(near(x[1] - x[0], 32.0 * t.beat));
         assert_eq!(x.len(), 9);
         for (x, t) in [
             lines(&defaults()),
-            lines(&with(&[(1, 1.0), (4, 0.0), (2, 1.0)])),
+            lines(&with(&[(1, 0.5), (4, 0.0), (2, 1.0)])),
         ] {
             let gap = (x[1] - x[0]) / U;
             assert!((0.6..=2.5).contains(&gap), "{gap}");
@@ -880,7 +880,7 @@ mod tests {
             "{drift:?}"
         );
         // 32 echoes rising 12 from +24: M = 408, every 128 semitones (0.63 U), but not ±384.
-        let high = with(&[(1, 1.0), (5, 1.0), (8, 1.0)]);
+        let high = with(&[(1, 0.5), (5, 1.0), (8, 1.0)]);
         let lines = [408.0, 256.0, 128.0, 0.0, -128.0, -256.0, -408.0];
         assert_eq!(values(display_rect(), &high), lines);
         // A display 3 U high: M = 12 over 1 U, s = 8; 2s = 16 ≥ M.
@@ -1057,7 +1057,7 @@ mod tests {
         // Pitch Offset +6, Pitch Drift +2 and a 9th echo: every marker moves more than a pixel.
         rig.module.params[5] = 0.625;
         rig.module.params[8] = 14.0 / 24.0;
-        rig.module.params[1] = 9.0 / 32.0;
+        rig.module.params[1] = 9.0 / 64.0;
         rig.frame(vec![]);
         let (after, now) = (targets(&rig), centres(&rig));
         assert_eq!(now.len(), 10);

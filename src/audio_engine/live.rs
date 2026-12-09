@@ -283,7 +283,7 @@ mod tests {
         let echo = song.channels[1].rack.insert(0, 47);
         let params = &mut song.channels[1].rack.get_mut(echo).unwrap().params;
         // One repeat; `Delay (sync)` at the item nearest b = 1 beat.
-        (params[0], params[1], params[4]) = (1.0, 1.0 / 32.0, 1.0);
+        (params[0], params[1], params[4]) = (1.0, 1.0 / 64.0, 1.0);
         params[3] = (0.96875_f32 / 7.96875).sqrt();
         let mut engine = SongAudioEngine::new(&song, 48_000.0).unwrap();
         let mut output = vec![0.0; 64 * 2];

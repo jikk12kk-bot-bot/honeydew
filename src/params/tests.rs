@@ -53,7 +53,7 @@ const OVERVIEW: [(u16, &str, &str, usize, bool, Role); 39] = [
     (46, "Tremolo", "Tremolo", 12, false, Role::Effect),
     (47, "Note Echo", "Note Echo", 16, false, Role::NoteEffect),
     (48, "Transpose", "Transpose", 3, false, Role::NoteEffect),
-    (49, "Randomizer", "Randomizer", 7, false, Role::NoteEffect),
+    (49, "Humanizer", "Randomizer", 18, false, Role::NoteEffect),
     (50, "Scale", "Scale", 16, false, Role::NoteEffect),
     (
         51,
@@ -132,7 +132,7 @@ const KEYS: &[&str] = &[
 
 #[test]
 fn tab_strips_follow_the_pages_column() {
-    let expected: [(u16, &[&str]); 15] = [
+    let expected: [(u16, &[&str]); 16] = [
         (3, &["BAND 1", "BAND 2", "BAND 3", "BAND 4"]),
         (
             4,
@@ -164,6 +164,7 @@ fn tab_strips_follow_the_pages_column() {
         (41, &["SHAPE", "AMP", "EQ", "LFO"]),
         (45, &["TUNING", "EXPRESSION", "OPTIONS"]),
         (47, &["TIME", "PITCH", "VELOCITY", "PAN"]),
+        (49, &["RANDOM", "MODULATORS", "BASE", "SEED"]),
         (51, &["GLOBAL", "ARP 1", "ARP 2"]),
     ];
     for (id, ..) in OVERVIEW {
@@ -1136,7 +1137,7 @@ fn note_effects_by_hand() {
             (10, 0.25)
         ]
         .map(|(p, v)| text(47, p, v)),
-        ["8", "+0", "+24", "-12", "-90%", "-45%", "-25%"]
+        ["16", "+0", "+24", "-12", "-90%", "-45%", "-25%"]
     );
     assert_eq!(
         [(12, 0.25), (13, 0.75), (9, 0.25), (3, 0.0)].map(|(p, v)| text(47, p, v)),

@@ -22,6 +22,13 @@ const CLIP_TEXT: Display = Display::Special {
     text: "Off",
 };
 
+/// Attack: `100^v` ms, and "0 ms" (at once) at the knob's bottom (`honeydew_audio::spectral_ducker::attack_ms`).
+const ATTACK_TEXT: Display = Display::Special {
+    inner: &Display::exp(1.0, 100.0, 1, " ms"),
+    at: At::Min,
+    text: "0 ms",
+};
+
 static PARAM_SPECS: [P; PARAMS] = {
     let mut p = [P::ENABLE; PARAMS];
     p[THRESHOLD] = P::cont(
@@ -45,11 +52,7 @@ static PARAM_SPECS: [P; PARAMS] = {
         DEFAULTS[DEPTH],
         Display::linear(0.0, 30.0, 1, " dB"),
     );
-    p[ATTACK] = P::cont(
-        "Attack",
-        DEFAULTS[ATTACK],
-        Display::exp(1.0, 100.0, 1, " ms"),
-    );
+    p[ATTACK] = P::cont("Attack", DEFAULTS[ATTACK], ATTACK_TEXT);
     p[RELEASE] = P::cont(
         "Release",
         DEFAULTS[RELEASE],

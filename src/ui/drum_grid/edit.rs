@@ -8,7 +8,7 @@ use super::Remembered;
 use crate::song::{Clip, Event, PPQ, TimeSig};
 use crate::ui::clips::TimeAxis;
 use crate::ui::graph_lane::Prop;
-use crate::ui::piano_roll::notes::{GridSize, box_end, snap_round, sort};
+use crate::ui::piano_roll::notes::{DrawnSpan, GridSize, box_end, snap_round, sort};
 use crate::ui::step_seq::edit as steps;
 use crate::ui::timeline::{self, Level};
 
@@ -77,18 +77,15 @@ pub fn grid_lines(
     gap: f32,
     size: GridSize,
 ) -> Vec<(f64, f32)> {
-    let Some(mut len) = size.ticks() else {
+    if size.ticks().is_none() {
         return marks(t0, t1, beat_w, u, sig, gap);
-    };
+    }
     // NaN too.
     if beat_w.is_nan() || beat_w <= 0.0 {
         return Vec::new();
     }
     let min = f64::from(SIZE_GAP * u / beat_w) * BEAT;
-    // A bound past any zoom stops the doubling (and NaN never starts it).
-    while len < min.min(1e9) {
-        len *= 2.0;
-    }
+    let len = line_spacing(beat_w, u, sig, gap, size);
     let bar = BEAT * f64::from(sig.bar_beats());
     let on = |t: f64, unit: f64| ((t / unit).round() * unit - t).abs() < 1e-6;
     let every = |unit: f64| {
@@ -111,6 +108,25 @@ pub fn grid_lines(
         }
     };
     ticks.into_iter().map(|t| (t, width(t))).collect()
+}
+
+/// The distance in ticks between the grid lines [`grid_lines`] draws at `beat_w` points a beat for grid size `size`:
+/// Auto's finest marks ([`mark_spacing`]), or the size doubled while its lines would be closer than [`SIZE_GAP`]. Auto
+/// snap snaps to it, so a drag lands on the lines it sees at any zoom (0.0.25).
+pub fn line_spacing(beat_w: f32, u: f32, sig: TimeSig, gap: f32, size: GridSize) -> f64 {
+    let Some(mut len) = size.ticks() else {
+        return mark_spacing(beat_w, u, sig, gap);
+    };
+    // NaN too: no doubling.
+    if beat_w.is_nan() || beat_w <= 0.0 {
+        return len;
+    }
+    let min = f64::from(SIZE_GAP * u / beat_w) * BEAT;
+    // A bound past any zoom stops the doubling (and NaN never starts it).
+    while len < min.min(1e9) {
+        len *= 2.0;
+    }
+    len
 }
 
 /// The distance in ticks between the visible grid lines ([`marks`]): Auto's unit below a step.
@@ -229,16 +245,31 @@ pub fn moved(
 /// goes to [`box_end`] (the nearest snap unit, at least [`min_len`] after the box's start), and every hit's length
 /// changes by as much as the box's width. Only the box has a minimum; a hit is only kept at least a tick long (or as
 /// long as it was, if shorter).
+#[cfg(test)]
 pub fn resized(orig: &[Event], which: &[bool], finger: f64, snap: Option<f64>) -> Vec<Event> {
+    resized_box(orig, which, None, finger, snap)
+}
+
+/// The selection's end capsule resize for the box `frame` (start, end) in ticks: a drawn box ([`DrawnSpan`]), or
+/// the hits' own.
+pub fn resized_box(
+    orig: &[Event],
+    which: &[bool],
+    frame: Option<(f64, f64)>,
+    finger: f64,
+    snap: Option<f64>,
+) -> Vec<Event> {
     let hits = || {
         (orig.iter().zip(which))
             .filter(|(_, w)| **w)
             .filter_map(|(e, _)| hit(e))
     };
-    let Some((start, end)) = hits()
-        .map(|(_, pos, len)| (pos, pos + len))
-        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
-    else {
+    let own = || {
+        hits()
+            .map(|(_, pos, len)| (pos, pos + len))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    };
+    let Some((start, end)) = frame.or_else(own) else {
         return orig.to_vec();
     };
     let dl = box_end(finger, start, snap) - end;
@@ -253,8 +284,14 @@ pub fn resized(orig: &[Event], which: &[bool], finger: f64, snap: Option<f64>) -
 }
 
 /// The floating `Copy` (the piano roll's): the selected hits again right after them, as many `grid` units on as
-/// their span rounds up to (at least one); the copies become the selection.
-pub fn copy_selected(events: &mut Vec<Event>, sel: &mut Vec<bool>, grid: f64) {
+/// their span rounds up to (at least one); the copies become the selection. With a drawn box `frame` (start, end in
+/// ticks, [`DrawnSpan`]) the copies start at its end instead, the box's width on (0.0.25).
+pub fn copy_selected(
+    events: &mut Vec<Event>,
+    sel: &mut Vec<bool>,
+    grid: f64,
+    frame: Option<(f64, f64)>,
+) {
     let chosen = || {
         (events.iter().zip(sel.iter()))
             .filter(|(_, s)| **s)
@@ -265,7 +302,10 @@ pub fn copy_selected(events: &mut Vec<Event>, sel: &mut Vec<bool>, grid: f64) {
     if start == f64::MAX {
         return;
     }
-    let interval = ((end - start) / grid).ceil().max(1.0) * grid;
+    let interval = match frame.map(|(a, b)| b - a).filter(|w| *w >= 1.0) {
+        Some(width) => width,
+        None => ((end - start) / grid).ceil().max(1.0) * grid,
+    };
     let copies: Vec<Event> = (events.iter().zip(sel.iter()))
         .filter(|(_, s)| **s)
         .filter_map(|(&e, _)| hit(&e).map(|h| with(e, (h.1 + interval).round() as u32, h.0, None)))
@@ -400,4 +440,26 @@ fn with(e: Event, to: u32, on: u8, len: Option<f64>) -> Event {
         },
         other => other,
     }
+}
+
+/// The flagged hits as a [`DrawnSpan`]'s items: (start, end, pad).
+pub fn span_items(events: &[Event], which: &[bool]) -> Vec<(f64, f64, i32)> {
+    (events.iter().zip(which))
+        .filter(|(_, w)| **w)
+        .filter_map(|(e, _)| hit(e))
+        .map(|(pad, pos, len)| (pos, pos + len, i32::from(pad)))
+        .collect()
+}
+
+/// The flagged hits' drawn box in ticks ([`DrawnSpan::now`]), if `drawn` still holds for them.
+pub fn drawn_frame(
+    drawn: Option<&DrawnSpan>,
+    events: &[Event],
+    which: &[bool],
+) -> Option<(f64, f64)> {
+    let items: Vec<(f64, i32)> = span_items(events, which)
+        .iter()
+        .map(|i| (i.0, i.2))
+        .collect();
+    drawn?.now(&items)
 }

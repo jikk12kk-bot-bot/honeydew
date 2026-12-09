@@ -99,8 +99,9 @@ pub const AUDIO_DRIVERS: [&str; 3] = ["AAudio", "OpenSL ES", "AudioTrack"];
 
 /// Buffer-size slider positions. Zero keeps the audio device's native/default buffer;
 /// positive values are targets that the backend clamps to the device's supported range.
-pub const BUFFER_SIZES: [u32; 15] = [
-    0, 64, 128, 256, 512, 1024, 2048, 4096, 6144, 8192, 10240, 12288, 16384, 24576, 32768,
+pub const BUFFER_SIZES: [u32; 17] = [
+    0, 64, 128, 256, 512, 1024, 2048, 4096, 6144, 8192, 10240, 12288, 16384, 24576, 32768, 49152,
+    65536,
 ];
 pub const MCP_DEFAULT_PORT: u16 = 57831;
 
@@ -710,6 +711,18 @@ impl Settings {
             .ui_scale
             .clamp(*UI_SCALE_RANGE.start(), *UI_SCALE_RANGE.end());
         s.low_latency = s.low_latency.min((BUFFER_SIZES.len() - 1) as u8);
+        // Pinned and recent plugins saved by a Lemon Studio plugin's id before its rename, by its id now.
+        for keys in [&mut s.pinned_modules, &mut s.recent_modules] {
+            let mut seen = std::collections::HashSet::new();
+            let renamed =
+                std::mem::take(keys)
+                    .into_iter()
+                    .map(|key| match key.strip_prefix("plugin:") {
+                        Some(uid) => format!("plugin:{}", crate::plugins::canonical_id(uid)),
+                        None => key,
+                    });
+            *keys = renamed.filter(|key| seen.insert(key.clone())).collect();
+        }
         if !SOUND_MODES.iter().any(|&(id, _)| id == s.sound_mode) {
             s.sound_mode = d.sound_mode;
         }

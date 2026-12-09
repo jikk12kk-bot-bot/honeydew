@@ -672,7 +672,7 @@ fn a_plugin_modules_preset_is_its_plugins_state_in_my_presets_under_the_plugin()
     assert_eq!(mem.0.borrow().saves, [(path.clone(), false)]);
     let bytes = files.read_user_file(&path).unwrap();
     let preset = crate::plugins::presets::read(&path, &bytes).unwrap();
-    assert_eq!(preset.plugin, "org.openstudio.lemon-chorus");
+    assert_eq!(preset.plugin, "org.lemonstudio.lemon-chorus");
     assert_eq!(preset.name, "Wide");
     assert_eq!(
         preset.body,

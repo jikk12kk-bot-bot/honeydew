@@ -238,6 +238,8 @@ pub struct HoneydewApp {
     preview: Option<ClipKey>,
     /// The loop the engine has ([`Self::engine_loop`]), as built or last sent.
     sent_loop: Option<(u32, u32)>,
+    /// The loop passes as of the last frame ([`Self::vary_loops`]).
+    seen_passes: u64,
     /// The song length in beats at the last rebuild ([`Self::reestimate`]).
     song_length: Option<f64>,
     /// The current lane last sent as `LiveLane` ([`Self::live_lane`]): channel, and whether it is a notes lane.
@@ -370,6 +372,7 @@ impl Default for HoneydewApp {
             flash: None,
             preview: None,
             sent_loop: None,
+            seen_passes: 0,
             song_length: None,
             sent_lane: None,
             channel_ids: tracks::channel_ids(&Song::default()),
@@ -957,6 +960,23 @@ impl HoneydewApp {
             && !meta.locked
         {
             meta.editing_seconds += self.now - last;
+        }
+    }
+
+    /// A loop wrapped while a Humanizer with `Vary each loop` on plays (0.0.25): an engine rebuilt for the new pass
+    /// takes over with a re-sync (an undo's, so no note of the last pass hangs), and its notes draw anew
+    /// ([`crate::audio_engine::loop_passes`]).
+    fn vary_loops(&mut self, tick: u64) {
+        let passes = crate::audio_engine::loop_passes();
+        if passes == self.seen_passes {
+            return;
+        }
+        self.seen_passes = passes;
+        let vary = honeydew_audio::note_effects::humanizer::VARY;
+        let varies = (self.song.channels.iter().flat_map(|c| &c.rack.modules))
+            .any(|m| m.type_id == 49 && m.params.get(vary).is_some_and(|&v| v >= 0.5));
+        if varies && self.main_screen.playing && self.audio.running() {
+            self.rebuild_as(tick, Handover::Undo);
         }
     }
 
@@ -2352,6 +2372,7 @@ impl HoneydewApp {
         if let Some(edit) = self.left_view() {
             self.song_edited(edit, snapshot.as_ref().map_or(0, |s| s.transport_tick));
         }
+        self.vary_loops(snapshot.as_ref().map_or(0, |s| s.transport_tick));
         // This frame's live notes wait for the transport's Play or Stop below, which goes out first: while REC is armed
         // and the transport stopped as the frame starts, a press starts playback; and presses queued with a Play start
         // (its tap, Space) go out after its reset. A Stop or an arming in this frame starts nothing.
@@ -2520,12 +2541,18 @@ impl HoneydewApp {
                     false => egui::Rect::NOTHING,
                 };
                 crate::ui::set_front_panel(ui.ctx(), panel);
-                // The Displayer's media follows the transport, its panel open or not.
+                // The Displayer's media follows the transport, its panel open or not: at the drawn playhead, the tick
+                // heard now (behind the engine's by the output's latency, the buffer's too), so the picture is in step
+                // with the sound, as the meters and analyzers are.
+                let heard = (snapshot.as_ref()).map_or(0, |s| {
+                    s.transport_tick
+                        .saturating_add_signed(self.audio.playhead_lead())
+                });
                 views::displayer::frame(
                     &mut self.slots.displayer,
                     ui.ctx(),
                     &self.settings.displayer,
-                    snapshot.as_ref().map_or(0, |s| s.transport_tick),
+                    heard,
                     bpm,
                     self.main_screen.playing,
                 );
@@ -2687,14 +2714,6 @@ impl HoneydewApp {
                         }
                     }
                 }
-                // The Displayer's window or background over the views, under the transport bar and the overlays.
-                views::displayer::over_views(
-                    &mut self.slots.displayer,
-                    ui,
-                    &cx,
-                    regions.area,
-                    &mut app.settings.displayer,
-                );
                 // Escape belongs to the topmost popup or overlay: a popup the view shows over the overlays has taken
                 // it (`popup::show`); otherwise it is held back from the overlays below the topmost one.
                 let handed = matches!(self.back_escape, Some((_, true)));
@@ -2718,6 +2737,27 @@ impl HoneydewApp {
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
                 views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
+                // The Displayer's background behind the views, or its window over them and in front of the transport
+                // bar and the keys (which it keeps its size over as the keyboard moves), under the overlays.
+                let stage = (regions.area).with_max_y(
+                    (regions.screen.bottom() - regions.transport.height())
+                        .max(regions.area.bottom()),
+                );
+                views::displayer::over_views(
+                    &mut self.slots.displayer,
+                    ui,
+                    &cx,
+                    (regions.area, stage),
+                    &mut app.settings.displayer,
+                );
+                // The channels or pads selected together (0.0.25), for the rack's `Top` / `Bottom`.
+                self.slots.rack.multi = match self.nav.view {
+                    View::DrumEditor(c) => self.slots.drum_editor.multi_members(app.song, c),
+                    View::Playlist => (self.main_screen.multi.iter())
+                        .map(|&id| (id, None))
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 // The corner buttons go over the rack and under the other overlays.
                 let hue = app.song.channels.get(input.selected).map_or(0.0, |c| c.hue);
                 let ink = crate::theme::channel_color(hue, cx.theme).to_color32();
@@ -3191,7 +3231,16 @@ impl HoneydewApp {
             self.navigate(Nav::Close);
         }
         self.back_modal = crate::ui::modal_open(ctx);
-        self.back_closes = !self.nav.overlays.is_empty() || self.back_modal;
+        let multi = !self.main_screen.multi.is_empty() || !self.slots.drum_editor.multi.is_empty();
+        self.back_closes = !self.nav.overlays.is_empty() || self.back_modal || multi;
+    }
+
+    /// Ends a multi-select of channels or pads (0.0.25); whether one was on.
+    fn leave_multi(&mut self) -> bool {
+        let on = !self.main_screen.multi.is_empty() || !self.slots.drum_editor.multi.is_empty();
+        self.main_screen.multi.clear();
+        self.slots.drum_editor.multi.clear();
+        on
     }
 
     /// Android's Back (#72): a key before Android 13, the activity's back callback since
@@ -3220,7 +3269,7 @@ impl HoneydewApp {
                 modifiers: egui::Modifiers::NONE,
             };
             ctx.input_mut(|i| i.events.extend([escape(true), escape(false)]));
-        } else if back && cfg!(any(target_os = "android", test)) {
+        } else if back && !self.leave_multi() && cfg!(any(target_os = "android", test)) {
             self.navigate(exit_question());
         }
     }

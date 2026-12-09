@@ -2939,3 +2939,32 @@ fn dragging_the_tremolos_max_below_min_lowers_min_in_the_song_live_with_no_undo_
     undo_redo_the_track(&mut rig);
     assert_eq!(limits(&rig), (high, low));
 }
+
+/// 0.0.25 item 9: a card's `Float` opens its module in a floating window, once; its ✕ closes it, and it closes by
+/// itself once its module is gone.
+#[test]
+fn a_cards_float_opens_a_window_that_closes_with_its_x_or_its_module() {
+    const FLOAT: (usize, usize) = (1, 5);
+    let mut rig = with_effects(&[6, 11]);
+    let (channel_id, first) = (rig.app.song.channels[2].id, instance_id(&rig, 2, 0));
+    card_menu(&mut rig, 2, 0, FLOAT);
+    for _ in 0..3 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.app.slots.floating.open_modules(), [(channel_id, first)]);
+    // The window draws the module's card: no edit.
+    assert_eq!(rig.take(), Vec::<String>::new());
+    rig.click_id(Id::new(("floating module", 0_u64)).with("close"));
+    rig.frame(vec![]);
+    assert_eq!(rig.app.slots.floating.open_modules(), []);
+    // Its module deleted: gone.
+    let mut floating = std::mem::take(&mut rig.app.slots.floating);
+    let area = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0));
+    floating.open(channel_id, first, area, U);
+    rig.app.slots.floating = floating;
+    rig.frame(vec![]);
+    assert_eq!(rig.app.slots.floating.open_modules(), [(channel_id, first)]);
+    rig.app.song.channels[2].rack.remove(first);
+    rig.frame(vec![]);
+    assert_eq!(rig.app.slots.floating.open_modules(), []);
+}

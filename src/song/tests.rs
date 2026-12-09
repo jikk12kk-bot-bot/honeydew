@@ -592,6 +592,43 @@ fn the_pad_name_is_the_last_part_of_the_folder() {
 }
 
 #[test]
+fn honeydew_numbers_the_pad_names_it_gave_twice_but_never_a_typed_one() {
+    let slot = |folder: &str, custom: &str| {
+        let mut slot = SamplerSlot {
+            folder: folder.to_owned(),
+            ..SamplerSlot::default()
+        };
+        slot.file.custom_pad_name = custom.to_owned();
+        slot
+    };
+    let mut kit = DrumKit::default();
+    for (folder, custom) in [
+        ("Drums/Kick", ""),
+        ("Drums/Snare", ""),
+        ("Other/Kick", ""),
+        ("Drums/Kick", "Kick"),
+        ("Drums/Kick", ""),
+        ("", ""),
+        ("Drums/Hat", "Mine"),
+        ("Drums/Hat", "Mine"),
+    ] {
+        kit.insert_slot(kit.slots.len(), slot(folder, custom));
+    }
+    let names: Vec<_> = (0..kit.slots.len()).map(|i| kit.numbered_name(i)).collect();
+    assert_eq!(
+        names,
+        [
+            "Kick", "Snare", "Kick 2", "Kick", "Kick 3", "", "Mine", "Mine"
+        ]
+    );
+    assert_eq!(kit.numbered_name(99), "");
+    assert_eq!(
+        kit.numbered_name_of(kit.slots[2].file.id).as_deref(),
+        Some("Kick 2")
+    );
+}
+
+#[test]
 fn slot_i_sits_on_pad_i() {
     let kit = DrumKit {
         slots: vec![
@@ -2306,4 +2343,63 @@ fn a_cloned_pads_rack_is_a_copy_with_its_own_ids() {
     assert_eq!(copy, [(11, 6), (3, 7)]);
     assert_eq!(rack.last_instance_id, 7);
     assert_eq!(rack.chain(Some(1)).count(), 2, "the original keeps its own");
+}
+
+#[test]
+fn note_echo_repetitions_past_32_and_their_automation_survive_a_save() {
+    for (repetitions, points) in [
+        (8.0, [0.125, 0.5]),
+        (40.0, [0.25, 0.75]),
+        (64.0, [0.0, 1.0]),
+    ] {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Instrument);
+        let channel = song.channel_mut(1).unwrap();
+        let echo = channel.rack.add(47);
+        channel.rack.get_mut(echo).unwrap().params[1] = repetitions / 64.0;
+        let lane = channel.add_automation_lane(AutomationTarget {
+            instance_id: echo,
+            param: 1,
+        });
+        let mut automation = clip(0, 4.0, 4.0, 0.0);
+        automation.events = (points.iter().zip([0, 128]))
+            .map(|(&value, pos)| Event::Automation {
+                pos,
+                value,
+                control: true,
+            })
+            .collect();
+        lane.clips.push(automation);
+        lane.last_clip_id = 1;
+        let saved = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+        let channel = &saved.channels[1];
+        let module = channel.rack.get(echo).unwrap();
+        assert_eq!(
+            module.params[1],
+            repetitions / 64.0,
+            "{repetitions} repetitions"
+        );
+        let lane = (channel.lanes.iter())
+            .find(|l| {
+                l.target
+                    .is_some_and(|t| t.instance_id == echo && t.param == 1)
+            })
+            .unwrap();
+        let values: Vec<f32> = (lane.clips[0].events.iter())
+            .filter_map(|e| match e {
+                Event::Automation { value, .. } => Some(*value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(values.len(), 2, "{repetitions} repetitions");
+        for (value, point) in values.iter().zip(points) {
+            assert!(
+                (value - point).abs() < 1e-4,
+                "{repetitions}: {value} vs {point}"
+            );
+        }
+        let module = song.channels[1].rack.get(echo).unwrap();
+        let preset = crate::flm::read_preset(&crate::flm::write_preset(module).unwrap(), None);
+        assert_eq!(preset.unwrap().params[1], repetitions / 64.0);
+    }
 }

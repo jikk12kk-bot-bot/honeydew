@@ -5,13 +5,20 @@ use honeydew_audio::spectral_ducker::{
     self as d, AMOUNT, ATTACK, DEFAULTS, HIGH, LOW, PARAMS, RELEASE,
 };
 
-use super::{Display, ModuleSpec, ParamSpec as P};
+use super::{At, Display, ModuleSpec, ParamSpec as P};
 
 const FREQ: Display = Display::Freq {
     min: 20.0,
     max: 20_000.0,
     hz_decimals: 0,
     khz_decimals: 1,
+};
+
+/// Attack: `100^v` ms, and "0 ms" (at once) at the knob's bottom (`honeydew_audio::spectral_ducker::attack_ms`).
+const ATTACK_TEXT: Display = Display::Special {
+    inner: &Display::exp(1.0, 100.0, 1, " ms"),
+    at: At::Min,
+    text: "0 ms",
 };
 
 static PARAM_SPECS: [P; PARAMS] = {
@@ -21,11 +28,7 @@ static PARAM_SPECS: [P; PARAMS] = {
         DEFAULTS[AMOUNT],
         Display::linear(0.0, 60.0, 1, " dB"),
     );
-    p[ATTACK] = P::cont(
-        "Attack",
-        DEFAULTS[ATTACK],
-        Display::exp(1.0, 100.0, 1, " ms"),
-    );
+    p[ATTACK] = P::cont("Attack", DEFAULTS[ATTACK], ATTACK_TEXT);
     p[RELEASE] = P::cont(
         "Release",
         DEFAULTS[RELEASE],

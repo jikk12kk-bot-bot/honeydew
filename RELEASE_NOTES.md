@@ -1,17 +1,51 @@
-# Honeydew 0.0.24: screen, background and import fixes
+# Honeydew 0.0.25: the Humanizer, multi-select, floating modules, Lemon Studio update and editing fixes
 
-## Original content import
-- **Importing `assets.obb` (or the APK) into the Original Content folder works on Android again.** It failed with "Operation not permitted (os error 1)" and 0 files, because Android's shared storage does not allow the hard links the importer used. Where links are refused, each file is now placed with a rename instead, and it still never overwrites a file of yours. Put the archive back in the folder (or open Settings) to import it.
+## Lemon Studio plugins
+- **The built-in Lemon Studio plugins are updated** to Lemon Studio's latest version: Citrus can analyze and export a single-cycle waveform, the Parametric EQ shows its phase, Tesla plays from where you click, the Drum Sampler plays each pad's own sample in a reopened kit, and the Sampler's pitch range, loop and reverse are fixed.
+- Lemon Studio changed its plugins' IDs. Songs and presets saved before still find their Lemon Studio plugins.
 
-## Screen and background (Android)
-- **Keep screen on** (Settings, User interface): **Always**, **While playing** (the default) or **Off**. While playing, the screen does not dim or lock while the song plays, records or exports.
-- **Play in background** (Settings, Audio), on by default: turn it off and leaving the app stops the song.
-- The **"Running in the background" notification has a Stop button**: it stops the song at once, and the notification goes away unless an export or MCP still needs the app.
+## Note Echo
+- **Repetitions go up to 64.** Songs keep working in FL Studio Mobile, which plays up to 32 of them.
 
-## MCP
-- **Keep running in background** (Settings, MCP), off by default: with MCP on, Honeydew keeps running off the screen (with the background notification), so an assistant in another app can go on working.
-- **An assistant can edit while Honeydew is in the background.** Only exporting and removing drum pads wait for you to open the app; opening or starting a song and overwriting a preset still ask you first, and you answer when you come back. Edits made in the background are kept at once, as unsaved changes.
-- **Producer instructions you can edit:** an assistant that connects is told how to work like a producer in Honeydew: plan, build in passes (drums, bass, chords, lead, effects, sounds, mix, automation), write varied 4- or 8-bar phrases, keep the mix tidy with a shared reverb, never delete or replace things unasked, and be honest that it cannot hear the result.
-  - The text is saved as **`MCP Instructions.txt` in your user folder** (beside My Songs) once MCP is on. Edit it with any text editor; the assistant reads it each time it connects, no restart needed. Lines starting with `#` are notes for you and are not sent.
-  - Honeydew always adds its own guide to its tools after your text, so it stays correct after updates.
-  - An empty or missing file uses the built-in text, and **Settings, MCP, Instructions, Restore default** writes it back.
+## Humanizer
+- **The Randomizer is now the Humanizer**, with four tabs in the same card size:
+  - **Random**: Pitch, Velocity, Pan, Gate, Time and Shift, plus a new **Length**.
+  - **Modulators**: Velocity, Pitch and Pan can lengthen or shorten each note (−100 to +100 %). Pitch is neutral at C5 and reaches its full effect two octaves away.
+  - **Base**: Velocity ±50 %, Length ×0.25 to ×4, Timing ±0.25 beat and Pan L100 to R100, applied to every note before the Modulators and the random part.
+  - **Seed**: 0 to 99999, with **New seed**. A new Humanizer gets its own random seed, and a cloned one keeps its seed. **Vary each loop** (off by default) draws new values on each loop pass.
+- A note's random values now depend on the seed and the note's own position and key, so editing other notes no longer changes them. Older songs sound a little different once.
+- Pan and Length also work on drum hits. Notes you play live are never moved earlier than your key press, and live notes only get longer.
+- Songs keep working in FL Studio Mobile, which reads the six original knobs.
+
+## Drums
+- **A randomized note no longer cuts off the next note on the same key**: when the Humanizer moves notes so they would overlap, the earlier one now ends where the next one starts, in the piano roll and on drum pads.
+- **The first drum hit keeps its full length** with a Humanizer and Note Echo on the pad: each hit's note-off now ends that same hit.
+- **Pads Honeydew names are numbered when names repeat** ("Kick", "Kick 2"). Names you type are never changed.
+
+## Editing
+- **Snap matches the grid lines you see**, at every zoom, in Auto and every fixed grid size: piano roll, drum grid, automation, audio editor and playlist.
+- **A drag anywhere inside the selection moves it**, even after a move, in the piano roll and the drum grid.
+- **Dragging near the edge scrolls**: moving notes or drum hits, drawing a selection box, and dragging playlist clips.
+- **Reordering tracks feels smoother**: the dragged track follows your finger, the others slide aside, and the list scrolls when you drag near its top or bottom.
+- **Select several tracks or drum pads at once**: long-press a track header or pad name, let go and tap **Select**, or tap the headers with two fingers to select everything between them. Then tap headers to add or remove them, and drag any selected one to move them all together (pads keep their hits). With a selection, the rack's **Top** and **Bottom** buttons add the effect you pick to every selected track or pad, without touching sends. Tap empty space, press Back or tap ✕ to finish.
+- **The selection box stays as you drew it** (snapped to the grid), and **Duplicate places the copy right after the box**, in the piano roll and the drum grid.
+
+## Pickers
+- **HONEYDEW and ORIGINAL CONTENT have their own sections** in every picker that lists both, and folders of the same name now show in each.
+
+## Rack
+- **Float a module in its own window**: **Float** in a module card's menu opens it in a window you can move by its title bar and scale with the grip at its bottom, over any view. Open as many as you like; ✕ closes one.
+
+## Modulator
+- **A Modulator can drive several controls at once**, all at its one Amount: **Modulate recent control** adds a target, and each target has its own **Clear** in the card menu. The card header names them all.
+
+## Mixer
+- **The Mute and Solo buttons follow automation while playing**, like the fader and the pan knob.
+
+## Displayer
+- The window **stays in front of the keyboard at the same size** when the keyboard opens.
+- **Minimized / Maximized** shows only for Display: Window, and a maximized window has no border. **Hidden** is gone: songs that used it open with source None.
+
+## Audio
+- **Spectral Ducker and Spectral Ceiling: Attack goes down to 0 ms.**
+- **Buffer size goes up to 65536 frames**, and the Displayer's video stays in step with what you hear.

@@ -165,7 +165,7 @@ fn a_fixed_grid_size_draws_its_lines_and_auto_snaps_to_them_a_triplet_too() {
     // #53, at 2 U a beat (64 pt), where Auto is a step (32 ticks).
     use crate::ui::piano_roll::notes::{GridSize, Snap, auto_grid};
     let (u, sig) = (32.0, TimeSig::default());
-    let auto = auto_grid(64.0, u, sig);
+    let auto = |size| auto_grid(64.0, u, sig, size);
     let lines = |size, to, beat_w, sig| grid_lines(0.0, to, beat_w, u, sig, MARK_GAP, size);
     // In `unit`s of a tick, every line on one.
     let units = |m: Vec<(f64, f32)>, unit: f64| {
@@ -196,23 +196,23 @@ fn a_fixed_grid_size_draws_its_lines_and_auto_snaps_to_them_a_triplet_too() {
         size,
         ..Snap::default()
     };
-    assert_eq!(snap.active(auto, sig), Some(16.0));
+    assert_eq!(snap.active(auto(size), sig), Some(16.0));
     let beat = Snap {
         mode: SnapMode::Beat,
         ..snap
     };
-    assert_eq!(beat.grid(auto, sig), 128.0);
+    assert_eq!(beat.grid(auto(size), sig), 128.0);
     // 1/8T: a third of a beat (21.3 pt), the beats among its lines; Auto snaps to it.
     let size = GridSize::Note(8, true);
     assert_eq!(
         units(lines(size, 256.0, 64.0, sig), 128.0 / 3.0),
         [(0, 4), (1, 1), (2, 1), (3, 2), (4, 1), (5, 1), (6, 2)]
     );
-    assert_eq!(Snap { size, ..snap }.grid(auto, sig), 128.0 / 3.0);
-    // 1/64T lines 2.7 pt apart are too dense: every other one (1/32T, 5.3 pt) is drawn; Auto still snaps to 1/64T.
+    assert_eq!(Snap { size, ..snap }.grid(auto(size), sig), 128.0 / 3.0);
+    // 1/64T lines 2.7 pt apart are too dense: every other one (1/32T, 5.3 pt) is drawn, and Auto snaps to those lines.
     let size = GridSize::Note(64, true);
     assert_eq!(units(lines(size, 128.0, 64.0, sig), 32.0 / 3.0).len(), 13);
-    assert_eq!(Snap { size, ..snap }.grid(auto, sig), 16.0 / 3.0);
+    assert_eq!(Snap { size, ..snap }.grid(auto(size), sig), 32.0 / 3.0);
     // 1/1 (4 beats) in 3/4 at 16 pt a beat: the bar lines too.
     let three = TimeSig {
         subdivision: 4,
@@ -369,7 +369,7 @@ fn copy_delete_and_snap_act_on_the_selection() {
     // [0: pad 0 at 0, 1: pad 2 at 40, 2: pad 1 at 96]
     let mut sel = vec![true, false, true];
     // Span 0..128 → copies 128 on, which become the selection.
-    copy_selected(&mut events, &mut sel, 32.0);
+    copy_selected(&mut events, &mut sel, 32.0, None);
     assert_eq!(
         hits(&events),
         [
@@ -384,7 +384,7 @@ fn copy_delete_and_snap_act_on_the_selection() {
     // A lone zero-length hit copies one unit on.
     let mut one = vec![drum(0, 64, 0.0)];
     let mut s = vec![true];
-    copy_selected(&mut one, &mut s, 32.0);
+    copy_selected(&mut one, &mut s, 32.0, None);
     assert_eq!(hits(&one), [(0, 64.0, 0.0), (0, 96.0, 0.0)]);
     // Snap: the nearest grid line.
     let mut sel = vec![false, true, false, false, false];
@@ -666,13 +666,14 @@ impl DrumPads for Kit {
         4
     }
 
-    fn names(&self, pad: usize) -> (&str, &str) {
-        [
+    fn names(&self, pad: usize) -> (std::borrow::Cow<'_, str>, &str) {
+        let (name, sample) = [
             ("Kick", "808 Kick"),
             ("Snare", "808 Snare"),
             ("Hat", "808 Hat"),
             ("Clap", "808 Clap"),
-        ][pad]
+        ][pad];
+        (name.into(), sample)
     }
 
     fn midi_note(&self, _: usize) -> Option<u8> {

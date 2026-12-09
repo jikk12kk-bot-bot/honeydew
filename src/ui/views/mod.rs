@@ -69,6 +69,9 @@ pub mod midi_picker;
 // The Displayer's panel and window (the image / video player).
 pub mod displayer;
 
+// Floating module windows (0.0.25).
+pub mod floating;
+
 /// What fills the editor area, between the top of the screen and the transport bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -592,6 +595,8 @@ pub struct Slots {
     /// The Displayer: its media (image, video player) and its panel's and window's state. Not the song's: it stays
     /// when another song opens, and its settings are the app's ([`crate::settings::Settings::displayer`]).
     pub displayer: displayer::State,
+    /// The floating module windows (0.0.25): the app's, not the song's, so a song that opens starts with none.
+    pub floating: floating::State,
 }
 
 impl Slots {
@@ -690,6 +695,13 @@ impl Slots {
         if !(overlays.iter()).any(|o| matches!(o, Overlay::SoundFontPicker { .. })) {
             soundfont_picker::stop(&mut self.soundfont_picker, app.audio);
         }
+        // A multi-select's add ends once the Modules browser it opened has closed, or with the multi-select.
+        let browsing = (overlays.iter()).any(|o| matches!(o, Overlay::ModulesBrowser { .. }));
+        if browsing {
+            self.rack.multi_seen = self.rack.multi_add.is_some();
+        } else if self.rack.multi_seen || self.rack.multi.is_empty() {
+            (self.rack.multi_add, self.rack.multi_seen) = (None, false);
+        }
         let top = overlays.len().saturating_sub(1);
         self.rack.full = overlays.iter().find_map(|o| match o {
             Overlay::LemonEditor { channel, module } => Some((*channel, *module)),
@@ -719,6 +731,15 @@ impl Slots {
         if let Some(corner) = corner {
             corner(ui);
         }
+        // The floating module windows, in front of the views and the racks; the overlays they open go on top.
+        let floating = floating::show(
+            &mut self.floating,
+            &mut self.rack,
+            ui,
+            app,
+            &mut self.clipboard,
+        );
+        navs.extend(floating.into_iter().map(|nav| (overlays.len(), nav)));
         navs
     }
 
@@ -757,7 +778,13 @@ impl Slots {
             }
             // On the rack the rack shows: a drum pad's own, else the channel's ([`rack::State::pad`]).
             Overlay::ModulesBrowser { channel, at } => {
-                let split = app.song.split_rack(*channel, self.rack.pad_of(*channel));
+                let pad = self.rack.pad_of(*channel);
+                // The rack's modules before the pick: a multi-select's `Top` / `Bottom` (0.0.25) sends what it adds on.
+                let channel_id = app.song.channels.get(*channel).map(|c| c.id);
+                let before: Vec<i32> = (app.song.channels.get(*channel))
+                    .map(|c| c.rack.modules.iter().map(|m| m.instance_id).collect())
+                    .unwrap_or_default();
+                let split = app.song.split_rack(*channel, pad);
                 let nav = modules_browser::show(
                     &mut self.modules_browser,
                     &mut self.preset_picker,
@@ -768,6 +795,12 @@ impl Slots {
                     &self.clipboard,
                 );
                 app.song.join_rack(split);
+                // The browser closes after such a pick: its next pick would replace a module that went elsewhere.
+                if let (Some(top), Some(channel_id)) = (self.rack.multi_add, channel_id)
+                    && multi_added(app, &self.rack.multi, (channel_id, pad), &before, top)
+                {
+                    return Some(Nav::Close);
+                }
                 nav
             }
             Overlay::Message {
@@ -1010,6 +1043,10 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
     if crate::ui::front_panel(ui.ctx()).is_some_and(|r| r.contains(at)) {
         return false;
     }
+    // A floating module window covers what is under it.
+    if floating::covered(ui.ctx(), at) {
+        return true;
+    }
     overlays.iter().any(|o| match o {
         Overlay::Rack(_) => regions.rack.contains(at),
         Overlay::KeyboardSettings => false,
@@ -1017,6 +1054,38 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
         Overlay::Displayer => displayer::panel_rect(ui.ctx()).is_some_and(|r| r.contains(at)),
         _ => true,
     })
+}
+
+/// A multi-select's `Top` / `Bottom` pick (0.0.25): the effects the Modules browser just put in rack `current` (a
+/// channel's, by id, or one of its pads'), whose modules were `before`, go to every member's rack instead, on top
+/// (`top`) or at the end ([`crate::ui::multi_select::add_to`]), in the browser's edit and its undo step. A rack that is
+/// no member keeps its own. Whether any went.
+fn multi_added(
+    app: &mut AppCtx,
+    members: &[crate::ui::multi_select::Member],
+    current: crate::ui::multi_select::Member,
+    before: &[i32],
+    top: bool,
+) -> bool {
+    use crate::ui::multi_select::{add_to, adds};
+    let Some(ch) = app.song.channels.iter_mut().find(|c| c.id == current.0) else {
+        return false;
+    };
+    let added: Vec<ModuleInstance> = (ch.rack.modules.iter())
+        .filter(|m| !before.contains(&m.instance_id) && adds(m.type_id))
+        .cloned()
+        .collect();
+    if added.is_empty() {
+        return false;
+    }
+    if members.contains(&current) {
+        ch.rack
+            .modules
+            .retain(|m| !added.iter().any(|a| a.instance_id == m.instance_id));
+    }
+    add_to(app.song, &added, members, top);
+    app.song_edited(true);
+    true
 }
 
 /// Whether the keyboard panel stays in front of `overlays` (with Settings `Keyboard in front of pickers` on): some

@@ -58,6 +58,33 @@ pub fn read_with_notices(bytes: &[u8]) -> Result<(Song, Vec<String>), FlmError> 
     Ok((song, reader.notices))
 }
 
+/// Note Echo's module type: its Repetitions count to 64 here and to 32 in the file ([`Reader::module`],
+/// `flm::write`).
+pub(super) const NOTE_ECHO: u16 = 47;
+
+/// Whether automation target `target` on channel `channel` is a Note Echo's Repetitions, which count to 64 here and to
+/// 32 in the file (an automation lane's values like the module's, [`echo_lane_values`]).
+pub(super) fn echo_repetitions_target(channel: &Channel, target: Option<AutomationTarget>) -> bool {
+    target.is_some_and(|target| {
+        target.param == 1
+            && (channel.rack.get(target.instance_id)).is_some_and(|m| m.type_id == NOTE_ECHO)
+    })
+}
+
+/// A Note Echo Repetitions automation lane's points as Honeydew counts them: FL Studio Mobile's (round(32v)) halved,
+/// unless `honeydew` (an `HDEh`: Honeydew wrote them as it counts, as some were past 32, `flm::write`).
+fn echo_lane_values(lane: &mut Lane, honeydew: bool) {
+    if honeydew {
+        return;
+    }
+    for clip in &mut lane.clips {
+        for event in &mut clip.events {
+            if let Event::Automation { value, .. } = event {
+                *value /= 2.0;
+            }
+        }
+    }
+}
 /// Reads a module preset, `.flmpst`: an `RMOd` body without its prefix, whose `HEAD` names the module type. With
 /// `into`, it reads as a module of that type, as a song's module does: a `HEAD` of another type fails, but a legacy
 /// Reverb (12) reads into a Reverb v2 (32) by param name ([`preset_fits`]). The module has instance id 0: the rack it
@@ -811,6 +838,10 @@ impl Reader {
         let cost = 2 * size_of::<ModuleInstance>() + 4 * module.params.len() + 64;
         self.charge(cost, &chunk.path)?;
         let mut legacy_reverb = false;
+        // Note Echo's Repetitions as Honeydew counts them (`HDEr`, `flm::write`), over 32.
+        let mut echo_repetitions = None;
+        // The Humanizer's own params past the file's seven (`HDHu`, `flm::write`).
+        let mut humanizer_extra = None;
         for child in children.by_ref() {
             let child = child?;
             match &child.id {
@@ -910,12 +941,61 @@ impl Reader {
                 b"HDPd" => module.pad = child.reader().u32().ok(),
                 // Honeydew's own sidechain pad (`flm::write`).
                 b"HDKp" => module.key_pad = child.reader().u32().ok(),
+                // Honeydew's own Note Echo Repetitions past FL Studio Mobile's 32 (`flm::write`).
+                b"HDEr" if type_id == NOTE_ECHO => {
+                    echo_repetitions = child
+                        .reader()
+                        .f32()
+                        .ok()
+                        .filter(|v| (0.0..=1.0).contains(v));
+                }
+                // Honeydew's own Humanizer params past FL Studio Mobile's seven (`flm::write`).
+                b"HDHu" if type_id == 49 => {
+                    let mut reader = child.reader();
+                    let values: Vec<f32> = (0..child.payload.len() / 4)
+                        .map_while(|_| reader.f32().ok())
+                        // Clamped, not dropped: a bad value must not shift the ones after it into its place.
+                        .map(|v| {
+                            if v.is_finite() {
+                                v.clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            }
+                        })
+                        .collect();
+                    humanizer_extra = Some(values);
+                }
                 b"PSTA" if plugin::is_plugin(type_id) => {
                     self.charge(child.payload.len(), &child.path)?;
                     let plugin = module.file.plugin.get_or_insert_default();
                     plugin.state = child.payload.into();
                 }
                 _ => self.unknown(&child, &mut module.file.unknown_chunks)?,
+            }
+        }
+        // Note Echo's Repetitions: 0 … 32 in the file (FL Studio Mobile's round(32v)), 0 … 64 here (round(64v)).
+        if type_id == NOTE_ECHO
+            && let Some(repetitions) = module.params.get_mut(1)
+        {
+            *repetitions = echo_repetitions.unwrap_or(*repetitions / 2.0);
+        }
+        // The Humanizer (0.0.25): its own params from the `HDHu`; a file without one (FL Studio Mobile's Randomizer,
+        // an older Honeydew's) has them at their defaults, and a seed of its instance id, so that two in one rack
+        // draw apart.
+        if type_id == 49 {
+            use honeydew_audio::note_effects::humanizer;
+            humanizer::complete(&mut module.params);
+            match humanizer_extra {
+                Some(values) => {
+                    let saved = humanizer::SAVED;
+                    for (param, value) in module.params[saved..].iter_mut().zip(values) {
+                        *param = value;
+                    }
+                }
+                None => {
+                    let seed = humanizer::seed_value(instance_id % (humanizer::MAX_SEED + 1));
+                    module.params[humanizer::SEED] = seed;
+                }
             }
         }
         // A DW Sampler's `PATh` floats are its Attack and Release init values, applied (with the params) once
@@ -985,7 +1065,10 @@ impl Reader {
                 }
                 // An `HDTk` is the master's tempo lane (`flm::write`).
                 b"TRKH" | b"HDTk" => {
-                    if let Some(lane) = self.lane(&child, &mut next_slot)? {
+                    if let Some((mut lane, honeydew)) = self.lane(&child, &mut next_slot)? {
+                        if echo_repetitions_target(channel, lane.target) {
+                            echo_lane_values(&mut lane, honeydew);
+                        }
                         channel.lanes.push(lane);
                     }
                 }
@@ -1013,20 +1096,22 @@ impl Reader {
                         }
                     }
                 }
-                // Honeydew's own Modulator targets (`flm::write`); a Modulator's repeated target is ignored.
+                // Honeydew's own Modulator targets (`flm::write`), several a Modulator (0.0.25); a repeated one is
+                // ignored.
                 b"HDMd" => {
                     let mut reader = child.reader();
                     while let (Ok(modulator), Ok(id), Ok(instance_id), Ok(param)) =
                         (reader.i32(), reader.i32(), reader.i32(), reader.i32())
                     {
                         let modulations = &mut channel.file.modulations;
-                        if !modulations.iter().any(|m| m.modulator == modulator) {
+                        let read = Modulation {
+                            modulator,
+                            channel: id,
+                            target: AutomationTarget { instance_id, param },
+                        };
+                        if !modulations.contains(&read) {
                             self.charge(size_of::<Modulation>(), &child.path)?;
-                            modulations.push(Modulation {
-                                modulator,
-                                channel: id,
-                                target: AutomationTarget { instance_id, param },
-                            });
+                            modulations.push(read);
                         }
                     }
                 }
@@ -1041,7 +1126,13 @@ impl Reader {
 
     /// `TRKH`; `None` (skipped) without a `DESc` or with an unknown lane kind. The first `DESc` is read first,
     /// then the clips as they come (none is held back unread).
-    fn lane(&mut self, chunk: &Chunk<'_>, next_slot: &mut u32) -> Result<Option<Lane>, FlmError> {
+    /// A `TRKH`: the lane, and whether it has an `HDEh` (Honeydew's own: a Note Echo Repetitions lane's values as
+    /// Honeydew counts them, [`echo_lane_values`]).
+    fn lane(
+        &mut self,
+        chunk: &Chunk<'_>,
+        next_slot: &mut u32,
+    ) -> Result<Option<(Lane, bool)>, FlmError> {
         let Some(desc) = (chunk.children()).find_map(|c| c.ok().filter(|c| c.id == *b"DESc"))
         else {
             return Ok(None);
@@ -1050,6 +1141,7 @@ impl Reader {
             return Ok(None);
         };
         let mut seen_desc = false;
+        let mut honeydew_echo = false;
         for child in chunk.children() {
             let child = child?;
             match &child.id {
@@ -1061,6 +1153,7 @@ impl Reader {
                 // `Hide track`, `Collapse` and a step lane's random timing (0.0.16), which Honeydew had (its own
                 // chunks): dropped.
                 b"HDHd" | b"HDCo" | b"HDTr" => {}
+                b"HDEh" => honeydew_echo = true,
                 _ => self.unknown(&child, &mut lane.file.unknown_chunks)?,
             }
         }
@@ -1068,7 +1161,7 @@ impl Reader {
         lane.clips.sort_by_key(|clip| clip.start_tick);
         let max = lane.clips.iter().map(|clip| clip.id).max().unwrap_or(0);
         lane.last_clip_id = lane.last_clip_id.max(max).min(MAX_ID);
-        Ok(Some(lane))
+        Ok(Some((lane, honeydew_echo)))
     }
 
     /// `DESc`: the lane it describes and its file param; `None` for an unknown lane kind.

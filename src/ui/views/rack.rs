@@ -48,6 +48,26 @@ pub struct State {
     /// The drum pad whose own rack the rack and its browser and pickers show, as (channel, the pad's slot id): the
     /// drum editor's current row while it shows that channel. The app sets it each frame; else the channel's rack.
     pub(crate) pad: Option<(usize, u32)>,
+    /// A card's `Float` (0.0.25): its channel's id and its instance id, for the floating windows to open.
+    pub(crate) float: Option<(i32, i32)>,
+    /// The channels or pads selected together (0.0.25): the app sets it each frame from the playlist or the drum
+    /// editor ([`crate::ui::multi_select`]).
+    pub(crate) multi: Vec<crate::ui::multi_select::Member>,
+    /// The rack's `Top` / `Bottom` opened the Modules browser: its pick goes to every member (true: on top).
+    pub(crate) multi_add: Option<bool>,
+    /// The Modules browser of [`Self::multi_add`] has shown: its close ends the add.
+    pub(crate) multi_seen: bool,
+}
+
+/// Where [`show_in`] draws a rack: the rack's own place, or one module alone in a floating window (0.0.25).
+pub struct Place {
+    pub rect: egui::Rect,
+    /// The widget id scope.
+    pub id: egui::Id,
+    /// The module drawn alone, by instance id; `None`: the whole rack.
+    pub solo: Option<i32>,
+    /// The metrics to draw at (a floating window's zoom); `None`: the app's.
+    pub m: Option<crate::metrics::Metrics>,
 }
 
 impl State {
@@ -83,6 +103,11 @@ impl State {
     /// A live key played on channel `channel`: see [`RackPanel::key_played`] (`Set Range`, `Set First Note`).
     pub(crate) fn key_played(&mut self, channel: usize, key: u8) {
         self.panel.key_played(channel, key);
+    }
+
+    /// Module `module`'s card height in U at the card column the panel last drew ([`RackPanel::card_units`]).
+    pub(crate) fn card_units(&self, module: &ModuleInstance) -> f32 {
+        self.panel.card_units(module)
     }
 
     /// A clone's rack: see [`RackPanel::copy_panels`].
@@ -162,24 +187,55 @@ pub fn show(
     clipboard: &mut Vec<ModuleInstance>,
     held: Option<(usize, u32)>,
 ) -> Option<Nav> {
+    let place = Place {
+        rect: app.regions.rack,
+        // A fixed id scope per channel: the rack's widget ids do not depend on what the frame drew before it, and the
+        // temp data egui keys by them (drags, menu positions) is not shared with another channel's same instance id.
+        // (`show_in` scopes the whole rack by the tuple itself.)
+        id: egui::Id::new(("rack", channel)),
+        solo: None,
+        m: None,
+    };
+    show_in(state, ui, app, channel, clipboard, held, place)
+}
+
+/// [`show`] at `place`: the whole rack, or one module alone (a floating window's, which shows no drum pad's rack).
+pub fn show_in(
+    state: &mut State,
+    ui: &mut egui::Ui,
+    app: &mut AppCtx,
+    channel: usize,
+    clipboard: &mut Vec<ModuleInstance>,
+    held: Option<(usize, u32)>,
+    place: Place,
+) -> Option<Nav> {
     state.panel.targets = send_targets(app.song, channel);
     (state.panel.recent, state.panel.modulations) =
         (state.recent, modulation_names(app.song, channel));
     let Some(ch) = app.song.channels.get_mut(channel) else {
         return Some(Nav::Close);
     };
-    state.last = Some(channel);
+    if place.solo.is_none() {
+        state.last = Some(channel);
+    }
     if std::mem::take(&mut state.stop_drag) {
         ui.ctx().stop_dragging();
     }
-    let rect = app.regions.rack;
-    // A fixed id scope per channel: the rack's widget ids do not depend on what the frame drew before it, and the
-    // temp data egui keys by them (drags, menu positions) is not shared with another channel's same instance id.
-    let mut ui = ui.new_child(UiBuilder::new().id(("rack", channel)).max_rect(rect));
+    let rect = place.rect;
+    // `UiBuilder::id` hashes what it gets: the rack's own scope is the tuple, as its ids always were.
+    let builder = match place.solo {
+        Some(_) => UiBuilder::new().id(place.id),
+        None => UiBuilder::new().id(("rack", channel)),
+    };
+    let mut ui = ui.new_child(builder.max_rect(rect));
     state.panel.covered = app.covered;
+    state.panel.multi = match place.solo {
+        Some(_) => 0,
+        None => state.multi.len(),
+    };
     state.panel.middle_c_is_c4 = app.middle_c_is_c4;
-    let place = app.settings.rack_tab_place;
-    state.panel.tab_y = crate::ui::main_screen::rack_tab_pill(&app.regions, place, app.cx.m)
+    let tab_place = app.settings.rack_tab_place;
+    state.panel.tab_y = crate::ui::main_screen::rack_tab_pill(&app.regions, tab_place, app.cx.m)
         .center()
         .y;
     state.panel.lemon_full = state.full;
@@ -211,18 +267,30 @@ pub fn show(
     let rate = app.audio.sample_rate().map_or(0.0, |r| r as f32);
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
     // A drum pad's own rack, or the channel's: the rack holds it alone while the panel draws it.
-    let pad = state.pad_of(channel);
+    let pad = state.pad_of(channel).filter(|_| place.solo.is_none());
     let pad = pad.filter(|&p| {
         ch.drum_kit
             .as_ref()
             .is_some_and(|k| k.slot_by_id(p).is_some())
     });
-    state.panel.pad = pad.map(|p| ch.pad_name(p).unwrap_or("Pad").to_owned());
+    state.panel.pad = pad.map(|p| ch.pad_name(p).map_or("Pad".to_owned(), |n| n.into_owned()));
     state.panel.pad_slot = pad;
-    let split = app.song.split_rack(channel, pad);
+    // A floating window finds its module in the whole channel rack, a pad's own included.
+    let split = match place.solo {
+        Some(_) => None,
+        None => app.song.split_rack(channel, pad),
+    };
     let ch = &mut app.song.channels[channel];
     let channel_id = ch.id;
-    let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
+    let m = place.m.unwrap_or(*app.cx.m);
+    let cx = crate::ui::UiCtx {
+        theme: app.cx.theme,
+        m: &m,
+    };
+    let actions = match place.solo {
+        Some(id) => (state.panel).show_floating(&mut ui, &cx, rect, channel, ch, id),
+        None => state.panel.show(&mut ui, &cx, rect, channel, ch),
+    };
     app.song.join_rack(split);
     state.touch = actions.touch.map(|t| (channel, t)).or(state.touch);
     state.ask_delete = actions
@@ -239,6 +307,12 @@ pub fn show(
             after,
             skipped: 0,
         });
+    }
+    if let Some(id) = actions.float {
+        state.float = Some((channel_id, id));
+    }
+    if let Some(top) = actions.multi_add {
+        state.multi_add = Some(top);
     }
     if let Some((id, by)) = actions.step_preset {
         state.step = Some((channel_id, id, by));

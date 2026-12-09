@@ -68,6 +68,30 @@ impl DrumKit {
         self.slots.get(pad)
     }
 
+    /// Pad `pad`'s name as Honeydew shows it ([`SamplerSlot::display_name`]), numbered when Honeydew named it: a name
+    /// from the sample's folder that an earlier pad's folder also gives is `Kick 2`, `Kick 3` … in pad order. A name
+    /// the user typed (the custom pad name) is never numbered, and never counts. "" past the last slot.
+    pub fn numbered_name(&self, pad: usize) -> std::borrow::Cow<'_, str> {
+        let Some(slot) = self.slot_on_pad(pad) else {
+            return "".into();
+        };
+        if !slot.file.custom_pad_name.is_empty() || slot.pad_name().is_empty() {
+            return slot.display_name().into();
+        }
+        let named =
+            |s: &&SamplerSlot| s.file.custom_pad_name.is_empty() && s.pad_name() == slot.pad_name();
+        match self.slots[..pad].iter().filter(named).count() {
+            0 => slot.pad_name().into(),
+            earlier => format!("{} {}", slot.pad_name(), earlier + 1).into(),
+        }
+    }
+
+    /// [`Self::numbered_name`] of the slot with id `id`.
+    pub fn numbered_name_of(&self, id: u32) -> Option<std::borrow::Cow<'_, str>> {
+        let pad = self.slots.iter().position(|s| s.file.id == id)?;
+        Some(self.numbered_name(pad))
+    }
+
     /// The key the slot with pad index `pad` plays: its effective note, the
     /// slot's stored MIDI note or else 48 + its pad index (`MAIN`@4, here `pad`). `None` past the last slot, or for a
     /// default past MIDI key 127. A hex pad plays the note of its `PADS` entry's slot (`ui::drums::pad_slot`).

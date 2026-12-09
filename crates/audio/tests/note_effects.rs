@@ -1,5 +1,5 @@
 use honeydew_audio::note_effects::{
-    LiveNoteChain, NoteEffectError, NoteEffectModule, NoteEffectRack,
+    LiveNoteChain, NoteEffectError, NoteEffectModule, NoteEffectRack, humanizer,
 };
 use honeydew_audio::sequencer::{InputNoteEvent, NoteKind};
 
@@ -129,7 +129,7 @@ fn the_scale_is_its_note_toggles() {
 fn note_echo_emits_complete_tail_pairs() {
     let mut params = vec![0.5; 16];
     params[0] = 1.0;
-    params[1] = 2.0 / 32.0;
+    params[1] = 2.0 / 64.0;
     params[3] = 4.0 / 9.0;
     params[4] = 1.0;
     params[11] = 0.0;
@@ -183,7 +183,7 @@ fn a_channel_without_note_effects_passes_any_number_of_notes() {
 fn note_echo_default_sync_delay_is_half_a_beat() {
     let mut params = vec![0.5; 16];
     params[0] = 1.0;
-    params[1] = 1.0 / 32.0;
+    params[1] = 1.0 / 64.0;
     // The default 0.242536 is the `1/2` item.
     params[3] = 0.242536;
     params[4] = 1.0;
@@ -204,7 +204,7 @@ fn the_echo_delay_is_the_spec_law_in_both_modes() {
     let echo_at = |sync: f32, p2: f32, p3: f32| {
         let mut params = vec![0.5; 16];
         params[0] = 1.0;
-        params[1] = 1.0 / 32.0;
+        params[1] = 1.0 / 64.0;
         params[2] = p2;
         params[3] = p3;
         params[4] = sync;
@@ -414,7 +414,7 @@ fn echoes_of(
 #[test]
 fn the_played_note_passes_unchanged() {
     // Pitch Offset +24, Vel. Offset −90 %, Pan Offset −1, and byte 4 (vel₁ = 0: no repeat sounds).
-    let set = [(1, 2.0 / 32.0), (5, 1.0), (6, 0.0), (12, 0.0)];
+    let set = [(1, 2.0 / 64.0), (5, 1.0), (6, 0.0), (12, 0.0)];
     assert_eq!(echoes(4, 0.7, &set), [(0.0, 60, 4, 0.7, 1.0)]);
     let set = [(1, 0.0), (5, 1.0), (6, 1.0), (12, 1.0)];
     assert_eq!(echoes(200, 0.7, &set), [(0.0, 60, 200, 0.7, 1.0)]);
@@ -425,18 +425,18 @@ fn the_played_note_passes_unchanged() {
 #[test]
 fn the_echo_keys_are_offset_then_drift_clamped_at_each_step() {
     // Offset +12 (p5 = 0.75), Drift +1 (p8 = 0.5 + 1/24), two repetitions.
-    let set = [(1, 2.0 / 32.0), (5, 0.75), (8, 0.5 + 1.0 / 24.0)];
+    let set = [(1, 2.0 / 64.0), (5, 0.75), (8, 0.5 + 1.0 / 24.0)];
     let keys: Vec<_> = echoes(200, 0.5, &set).iter().map(|n| n.1).collect();
     assert_eq!(keys, [60, 73, 74]);
     // From 120, Offset +24 clamps to 127 before Drift −12 (p8 = 0) applies: 115, then 103.
-    let set = [(1, 2.0 / 32.0), (5, 1.0), (8, 0.0)];
+    let set = [(1, 2.0 / 64.0), (5, 1.0), (8, 0.0)];
     let keys: Vec<_> = echoes_of(120, 200, 0.5, &set).iter().map(|n| n.1).collect();
     assert_eq!(keys, [120, 115, 103]);
     // From 10, Offset −24 clamps to 0, Drift +12 then adds; Drift −12 from 0 stays at 0.
-    let set = [(1, 2.0 / 32.0), (5, 0.0), (8, 1.0)];
+    let set = [(1, 2.0 / 64.0), (5, 0.0), (8, 1.0)];
     let keys: Vec<_> = echoes_of(10, 200, 0.5, &set).iter().map(|n| n.1).collect();
     assert_eq!(keys, [10, 12, 24]);
-    let set = [(1, 2.0 / 32.0), (5, 0.0), (8, 0.0)];
+    let set = [(1, 2.0 / 64.0), (5, 0.0), (8, 0.0)];
     let keys: Vec<_> = echoes_of(10, 200, 0.5, &set).iter().map(|n| n.1).collect();
     assert_eq!(keys, [10, 0, 0]);
 }
@@ -446,11 +446,11 @@ fn the_echo_keys_are_offset_then_drift_clamped_at_each_step() {
 #[test]
 fn the_echo_velocity_adds_the_offset_and_multiplies_by_the_drift() {
     // VO −0.45 (p6 = 0.25), VD 1.5 (p7 = 0.75): 1 − 0.45 = 0.55, ×1.5 = 0.825 (byte 210), then 1.24 clamps to 1.
-    let set = [(1, 2.0 / 32.0), (6, 0.25), (7, 0.75)];
+    let set = [(1, 2.0 / 64.0), (6, 0.25), (7, 0.75)];
     let velocities: Vec<_> = echoes(255, 0.5, &set).iter().map(|n| n.2).collect();
     assert_eq!(velocities, [255, 210, 255]);
     // VO +1 (p6 = 1) saturates the repeats; the played note keeps its 100.
-    let set = [(1, 2.0 / 32.0), (6, 1.0)];
+    let set = [(1, 2.0 / 64.0), (6, 1.0)];
     let velocities: Vec<_> = echoes(100, 0.5, &set).iter().map(|n| n.2).collect();
     assert_eq!(velocities, [100, 255, 255]);
 }
@@ -459,7 +459,7 @@ fn the_echo_velocity_adds_the_offset_and_multiplies_by_the_drift() {
 #[test]
 fn the_echo_chain_stops_after_a_repeat_at_or_below_1_127() {
     // VD 0.1 (p7 = 0): 200/255 → 0.078 (byte 20) → 0.0078 (≤ 1/127, byte 2, the last); the third is never scheduled.
-    let set = [(1, 3.0 / 32.0), (7, 0.0)];
+    let set = [(1, 3.0 / 64.0), (7, 0.0)];
     let velocities: Vec<_> = echoes(200, 0.5, &set).iter().map(|n| n.2).collect();
     assert_eq!(velocities, [200, 20, 2]);
 }
@@ -469,7 +469,7 @@ fn the_echo_chain_stops_after_a_repeat_at_or_below_1_127() {
 #[test]
 fn the_echo_gaps_are_d_then_d_times_td_squared_then_cubed() {
     for v9 in [1.0, 0.0, 0.3] {
-        let notes = echoes(200, 0.5, &[(1, 3.0 / 32.0), (9, v9)]);
+        let notes = echoes(200, 0.5, &[(1, 3.0 / 64.0), (9, v9)]);
         let starts: Vec<_> = notes.iter().map(|n| frame(n.0)).collect();
         // TD² and TD³ by repeated squaring in double, as the law has it.
         let td = f64::from((0.6 * v9 + 0.7_f32).clamp(0.7, 1.3));
@@ -579,7 +579,7 @@ fn the_echo_chain_stops_after_a_repeat_shorter_than_a_tick() {
 #[test]
 fn the_echo_pan_is_bipolar_and_ping_pong_flips_the_even_repeats() {
     // From 0.9 (+0.8): Offset +1 clamps to +1 (1.0), then Drift −0.5 a step: +0.5 (0.75), 0 (0.5).
-    let set = [(1, 3.0 / 32.0), (12, 1.0), (13, 0.0)];
+    let set = [(1, 3.0 / 64.0), (12, 1.0), (13, 0.0)];
     let pans: Vec<_> = echoes(200, 0.9, &set).iter().map(|n| n.3).collect();
     assert_eq!(pans, [0.9, 1.0, 0.75, 0.5]);
     let ping_pong = [set[0], set[1], set[2], (14, 1.0)];
@@ -651,7 +651,7 @@ fn a_dropped_repeat_of_a_held_key_emits_no_note_off() {
 /// 0.5 gives PO +1, and v8 = 0.5 − 1/48 (24·v8 − 12 = −0.5) gives PD −1. Truncation would give 2, 0 and 0.
 #[test]
 fn echo_steps_round_half_away_from_zero_off_the_grid() {
-    let set = [(1, 2.5 / 32.0), (5, 24.5 / 48.0), (8, 0.5 - 1.0 / 48.0)];
+    let set = [(1, 2.5 / 64.0), (5, 24.5 / 48.0), (8, 0.5 - 1.0 / 48.0)];
     let keys: Vec<_> = echoes(200, 0.5, &set).iter().map(|n| n.1).collect();
     assert_eq!(keys, [60, 60, 59, 58]);
 }
@@ -660,7 +660,7 @@ fn echo_steps_round_half_away_from_zero_off_the_grid() {
 /// 0.55 (byte 140) and 0.3025 (77). Without the inner clamp: 210 and 116.
 #[test]
 fn the_echo_velocity_clamps_vel_plus_offset_before_the_drift() {
-    let set = [(1, 2.0 / 32.0), (6, 0.75), (7, 0.25)];
+    let set = [(1, 2.0 / 64.0), (6, 0.75), (7, 0.25)];
     let velocities: Vec<_> = echoes(255, 0.5, &set).iter().map(|n| n.2).collect();
     assert_eq!(velocities, [255, 140, 77]);
 }
@@ -669,7 +669,7 @@ fn the_echo_velocity_clamps_vel_plus_offset_before_the_drift() {
 /// −0.25 (0.375), then PnD +0.125 (v13 = 0.625) gives −0.125 (0.4375).
 #[test]
 fn the_echo_pan_offset_and_drift_apply_at_full_size() {
-    let set = [(1, 2.0 / 32.0), (12, 0.625), (13, 0.625)];
+    let set = [(1, 2.0 / 64.0), (12, 0.625), (13, 0.625)];
     let pans: Vec<_> = echoes(200, 0.25, &set).iter().map(|n| n.3).collect();
     assert_eq!(pans, [0.25, 0.375, 0.4375]);
 }
@@ -678,7 +678,7 @@ fn the_echo_pan_offset_and_drift_apply_at_full_size() {
 /// 1 is the last; with the next f32 of v7, vel₁ is just above and repeat 2 (below) is the last.
 #[test]
 fn the_velocity_stop_includes_exactly_1_127() {
-    let count = |v7: f32| echoes(3, 0.5, &[(1, 4.0 / 32.0), (7, v7)]).len();
+    let count = |v7: f32| echoes(3, 0.5, &[(1, 4.0 / 64.0), (7, v7)]).len();
     assert_eq!(count(0.316_272_94), 2);
     assert_eq!(count(0.316_272_97), 3);
 }
@@ -783,7 +783,7 @@ fn echo_ons(params: &[f32], input: &[InputNoteEvent]) -> Vec<(u64, i16)> {
 fn echo_params(repetitions: f32, half: bool) -> Vec<f32> {
     let mut params = vec![0.5; 16];
     params[0] = 1.0;
-    params[1] = repetitions / 32.0;
+    params[1] = repetitions / 64.0;
     let beats = if half { 0.5 } else { 1.0 };
     params[3] = ((beats - 1.0 / 32.0) / (8.0 - 1.0 / 32.0_f64)).sqrt() as f32;
     params[4] = 1.0;
@@ -861,7 +861,7 @@ fn echo_sync_is_on_above_half_and_enable_from_half() {
 fn echo_enable_off_drops_the_repeats_still_to_come() {
     let mut params = vec![0.5; 16];
     params[0] = 1.0;
-    params[1] = 3.0 / 32.0;
+    params[1] = 3.0 / 64.0;
     params[3] = ((1.0 - 1.0 / 32.0) / (8.0 - 1.0 / 32.0_f64)).sqrt() as f32;
     params[4] = 1.0;
     params[11] = 0.0;
@@ -937,7 +937,7 @@ fn the_randomizer_gate_is_the_chance_a_note_plays() {
 fn pan_survives_ordered_effects_and_echo_ping_pongs() {
     let mut echo = vec![0.5; 16];
     echo[0] = 1.0;
-    echo[1] = 2.0 / 32.0;
+    echo[1] = 2.0 / 64.0;
     echo[3] = 0.2425;
     echo[4] = 1.0;
     echo[11] = 0.0;
@@ -1038,7 +1038,7 @@ fn latched_arp_stops_at_requested_end_and_releases_notes() {
 fn echo_tail_feeds_later_arpeggiator() {
     let mut echo = vec![0.5; 16];
     echo[0] = 1.0;
-    echo[1] = 1.0 / 32.0;
+    echo[1] = 1.0 / 64.0;
     echo[3] = 1.0;
     echo[4] = 1.0;
     echo[8] = 1.0;
@@ -1197,13 +1197,13 @@ fn run_until(
 }
 
 /// Live keys are routed exactly like sequenced notes: through a Transpose, a Note
-/// Echo, the Arpeggiator (Up over two octaves), a Randomizer and a Transpose, a live chain plays what the prepared
-/// chain plays for the same notes.
+/// Echo, the Arpeggiator (Up over two octaves) and a Transpose, a live chain plays what the prepared chain plays for
+/// the same notes. (A Humanizer draws a live note by its count, a sequenced one by its position: they differ.)
 #[test]
 fn the_live_chain_plays_what_the_prepared_chain_plays() {
     let mut echo = vec![0.5; 16];
     // Two repeats a quarter beat apart (Sync on), no Delay Rand., no Ping-Pong.
-    (echo[0], echo[1], echo[4], echo[11], echo[14]) = (1.0, 2.0 / 32.0, 1.0, 0.0, 0.0);
+    (echo[0], echo[1], echo[4], echo[11], echo[14]) = (1.0, 2.0 / 64.0, 1.0, 0.0, 0.0);
     echo[3] = ((0.25 - 1.0 / 32.0) / (8.0 - 1.0 / 32.0_f64)).sqrt() as f32;
     let mut arp = arp_params();
     (arp[10], arp[11]) = (2.0 / 23.0, 1.0 / 3.0);
@@ -1211,8 +1211,6 @@ fn the_live_chain_plays_what_the_prepared_chain_plays() {
         module(48, 2, vec![1.0, 5.0 / 8.0, 0.5]),
         module(47, 3, echo),
         module(51, 4, arp),
-        // ±2 semitones, velocity ±30 %, pan ±0.2, full gate.
-        module(49, 5, vec![1.0, 2.0 / 24.0, 0.3, 0.2, 1.0]),
         module(48, 6, vec![1.0, 0.5, 13.0 / 24.0]),
     ];
     let input = [
@@ -1234,7 +1232,7 @@ fn the_live_note_echo_plays_the_prepared_series() {
     for (delay, time_drift) in [(0.0, 0.5), (0.2, 0.9), (0.1, 0.0)] {
         let mut echo = vec![0.5; 16];
         // Six repeats, Sync off at `delay`, Pitch Drift +1, no Delay Rand.
-        (echo[0], echo[1], echo[2], echo[4]) = (1.0, 6.0 / 32.0, delay, 0.0);
+        (echo[0], echo[1], echo[2], echo[4]) = (1.0, 6.0 / 64.0, delay, 0.0);
         (echo[8], echo[9], echo[11]) = (13.0 / 24.0, time_drift, 0.0);
         let modules = vec![
             module(47, 3, echo),
@@ -1310,7 +1308,7 @@ fn a_note_echos_trace_is_pending_from_a_played_note_until_its_last_echo_ends() {
     use honeydew_audio::note_effects::NoteEffectTrace;
     let mut params = vec![0.5; 16];
     params[0] = 1.0;
-    params[1] = 2.0 / 32.0;
+    params[1] = 2.0 / 64.0;
     params[3] = 4.0 / 9.0;
     params[4] = 1.0;
     params[11] = 0.0;
@@ -1428,11 +1426,11 @@ fn the_randomizer_times_a_note_early_or_late_by_its_shift() {
 fn the_randomizer_range_rounds_the_f32_product() {
     let v = 5.0f32 / 48.0;
     let widest = (0..200)
-        .flat_map(|id| {
-            pitches(&run(
-                vec![module(49, id, vec![1.0, v, 0.0, 0.0, 1.0])],
-                &note(),
-            ))
+        .flat_map(|seed| {
+            let mut params = vec![1.0, v, 0.0, 0.0, 1.0, 0.0, 0.5];
+            humanizer::complete(&mut params);
+            params[humanizer::SEED] = humanizer::seed_value(seed);
+            pitches(&run(vec![module(49, 5, params)], &note()))
         })
         .map(|p| (p - 60).abs())
         .max();
@@ -1604,7 +1602,7 @@ fn chain_of(modules: Vec<NoteEffectModule>) -> LiveNoteChain {
 fn echo_module(id: i32, repeats: f32) -> NoteEffectModule {
     let mut params = vec![0.5; 16];
     (params[0], params[1], params[4], params[11], params[14]) =
-        (1.0, repeats / 32.0, 1.0, 0.0, 0.0);
+        (1.0, repeats / 64.0, 1.0, 0.0, 0.0);
     params[3] = (0.96875_f32 / 7.96875).sqrt();
     module(47, id, params)
 }
@@ -1829,4 +1827,141 @@ fn a_kept_arpeggiator_takes_the_edits_params() {
     drive(&mut edited, 30_000, 60_000, &mut out);
     let frames: Vec<u64> = ons_at(&out, 1, 30_000).iter().map(|e| e.0).collect();
     assert_eq!(frames[..3], [30_000, 36_000, 42_000], "{out:?}");
+}
+
+/// Notes on one key that the Randomizer's Time moved into each other: each ends where the next on its key starts, so
+/// its note-off never cuts the next one short (touching full-length notes moved a hair apart the wrong way did), and a
+/// note's tag stays on its note-on and note-off.
+#[test]
+fn the_randomizer_ends_a_note_where_the_next_on_its_key_starts() {
+    let input: Vec<_> = (0..64_u32)
+        .flat_map(|k| {
+            let beat = 1.0 + f64::from(k) * 0.25;
+            [
+                InputNoteEvent::on(beat, 60, 100).with_tag(k + 1),
+                InputNoteEvent::off(beat + 0.25, 60).with_tag(k + 1),
+            ]
+        })
+        .collect();
+    let output = run_until(
+        vec![module(49, 5, vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.01, 0.5])],
+        &input,
+        40.0,
+    );
+    let ons = output.iter().filter(|e| e.kind == NoteKind::On).count();
+    assert_eq!(ons, 64);
+    // Never two notes sounding on the key at once, and each note-off ends the note with its tag.
+    let mut sounding = None;
+    for event in &output {
+        match event.kind {
+            NoteKind::On => {
+                assert_eq!(sounding, None, "{event:?} in {output:?}");
+                sounding = Some(event.tag);
+            }
+            NoteKind::Off => {
+                assert_eq!(sounding, Some(event.tag), "{event:?} in {output:?}");
+                sounding = None;
+            }
+        }
+    }
+}
+
+/// A Humanizer's params: the file's seven (all draws off, full Gate), then its own at their defaults, with `set`.
+fn humanizer_params(set: &[(usize, f32)]) -> Vec<f32> {
+    let mut params = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5];
+    humanizer::complete(&mut params);
+    for &(i, v) in set {
+        params[i] = v;
+    }
+    params
+}
+
+/// The Humanizer (0.0.25) draws a note from its seed, position and key: a note draws the same whatever notes come
+/// before it, and another seed draws otherwise.
+#[test]
+fn the_humanizer_draws_a_note_by_its_seed_and_place_not_its_index() {
+    let params =
+        |seed| humanizer_params(&[(1, 1.0), (humanizer::SEED, humanizer::seed_value(seed))]);
+    let late = [
+        InputNoteEvent::on(4.0, 60, 100),
+        InputNoteEvent::off(5.0, 60),
+    ];
+    let mut both = vec![
+        InputNoteEvent::on(1.0, 64, 100),
+        InputNoteEvent::off(2.0, 64),
+    ];
+    both.extend(late);
+    let alone = run_until(vec![module(49, 5, params(7))], &late, 8.0);
+    let after = run_until(vec![module(49, 5, params(7))], &both, 8.0);
+    assert_eq!(alone[..], after[2..]);
+    let seeds: std::collections::BTreeSet<i16> = (0..20)
+        .map(|seed| run_until(vec![module(49, 5, params(seed))], &late, 8.0)[0].pitch)
+        .collect();
+    assert!(seeds.len() > 3, "{seeds:?}");
+}
+
+/// Base Length ×4 at 1 and ×0.25 at 0; Base Timing moves the note ±0.25 beat; Base Velocity ±50 %; Base Pan to a side.
+#[test]
+fn the_humanizer_base_scales_and_moves_every_note() {
+    let input = [
+        InputNoteEvent::on(2.0, 60, 100).with_pan(0.5),
+        InputNoteEvent::off(3.0, 60),
+    ];
+    let out =
+        |set: &[(usize, f32)]| run_until(vec![module(49, 5, humanizer_params(set))], &input, 8.0);
+    let long = out(&[(humanizer::BASE_LENGTH, 1.0)]);
+    assert!((long[1].beat - long[0].beat - 4.0).abs() < 1e-9, "{long:?}");
+    let short = out(&[(humanizer::BASE_LENGTH, 0.0)]);
+    assert!(
+        (short[1].beat - short[0].beat - 0.25).abs() < 1e-9,
+        "{short:?}"
+    );
+    let early = out(&[(humanizer::BASE_TIMING, 0.0)]);
+    assert_eq!((early[0].beat, early[1].beat), (1.75, 2.75));
+    let loud = out(&[(humanizer::BASE_VELOCITY, 1.0)]);
+    assert_eq!(loud[0].velocity, 150);
+    let right = out(&[(humanizer::BASE_PAN, 1.0)]);
+    assert_eq!(right[0].pan, 1.0);
+    // All neutral: the note as it came.
+    assert_eq!(out(&[]), run_until(Vec::new(), &input, 8.0));
+}
+
+/// The Modulators: Pitch > Length at +100 % doubles a note two octaves above C5 and halves one two below; Velocity >
+/// Length at −100 % shortens a loud note.
+#[test]
+fn the_humanizer_modulators_bend_the_length() {
+    let length = |key: i16, velocity: u8, set: &[(usize, f32)]| {
+        let input = [
+            InputNoteEvent::on(1.0, key, velocity),
+            InputNoteEvent::off(2.0, key),
+        ];
+        let out = run_until(vec![module(49, 5, humanizer_params(set))], &input, 8.0);
+        out[1].beat - out[0].beat
+    };
+    let pitch = [(humanizer::PITCH_LENGTH, 1.0)];
+    assert!((length(84, 100, &pitch) - 2.0).abs() < 1e-9);
+    assert!((length(36, 100, &pitch) - 0.5).abs() < 1e-9);
+    assert!((length(60, 100, &pitch) - 1.0).abs() < 1e-9);
+    assert!(length(60, 255, &[(humanizer::VELOCITY_LENGTH, 0.0)]) < 0.51);
+}
+
+/// `Vary each loop`: another loop pass draws anew; off, every pass draws the same.
+#[test]
+fn the_humanizer_varies_each_loop_pass_only_when_asked() {
+    let input = [
+        InputNoteEvent::on(1.0, 60, 100),
+        InputNoteEvent::off(2.0, 60),
+    ];
+    let pitches_over = |vary: f32| -> std::collections::BTreeSet<i16> {
+        (0..12)
+            .map(|pass| {
+                let params = humanizer_params(&[(1, 1.0), (humanizer::VARY, vary)]);
+                let mut rack = NoteEffectRack::new(vec![module(49, 5, params)]).unwrap();
+                rack.pass = pass;
+                rack.process_events(0.0, 8.0, 120.0, &input).unwrap()[0].pitch
+            })
+            .collect()
+    };
+    assert_eq!(pitches_over(0.0).len(), 1);
+    assert!(pitches_over(1.0).len() > 3);
 }

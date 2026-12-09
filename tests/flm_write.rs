@@ -1223,3 +1223,32 @@ fn a_pads_own_sends_survive_round_trip() {
     let read_back = read(&write(&song).unwrap()).unwrap();
     assert_eq!(read_back.channels[1].drum_kit, song.channels[1].drum_kit);
 }
+
+/// 0.0.25: the Humanizer's own params (past the file's seven) come back from their `HDHu` in place; a file with none
+/// (FL Studio Mobile's Randomizer, an older Honeydew's) gets their defaults and a seed of the module's instance id.
+#[test]
+fn the_humanizers_extras_round_trip_and_an_old_one_is_seeded_by_its_id() {
+    use honeydew_audio::note_effects::humanizer;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Instrument);
+    let (a, b) = (song.channels[1].rack.add(49), song.channels[1].rack.add(49));
+    let module = song.channels[1].rack.get_mut(a).unwrap();
+    humanizer::complete(&mut module.params);
+    let extras: Vec<f32> = (humanizer::SAVED..humanizer::COUNT)
+        .map(|i| (i as f32 * 0.37).fract())
+        .collect();
+    module.params[humanizer::SAVED..].copy_from_slice(&extras);
+    song.channels[1]
+        .rack
+        .get_mut(b)
+        .unwrap()
+        .params
+        .truncate(humanizer::SAVED);
+    let loaded = read(&write(&song).unwrap()).unwrap();
+    let a = loaded.channels[1].rack.get(a).unwrap();
+    assert_eq!(a.params[humanizer::SAVED..], extras[..]);
+    let b = loaded.channels[1].rack.get(b).unwrap();
+    assert_eq!(b.params.len(), humanizer::COUNT);
+    let seed = humanizer::seed_value(b.instance_id as u32 % (humanizer::MAX_SEED + 1));
+    assert_eq!(b.params[humanizer::SEED], seed);
+}

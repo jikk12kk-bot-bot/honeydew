@@ -1075,8 +1075,8 @@ fn an_unsnapped_echo_delay_echoes_at_the_nearest_item() {
     };
     // The same note without its one echo.
     let (dry, _) = echo(&[(1, 0.0)]);
-    let (stored, _) = echo(&[(1, 1.0 / 32.0), (3, 0.12)]);
-    let (mut automated, id) = echo(&[(1, 1.0 / 32.0)]);
+    let (stored, _) = echo(&[(1, 1.0 / 64.0), (3, 0.12)]);
+    let (mut automated, id) = echo(&[(1, 1.0 / 64.0)]);
     automate(&mut automated, id, 3, 0, 0.12);
     for song in [stored, automated] {
         // 1/8 beat is frame 3000; the echo's attack shows within a few frames.

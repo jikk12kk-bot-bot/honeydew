@@ -769,12 +769,13 @@ const VELOCITY_RANGE: Display = Display::Bipolar {
 
 const NOTE_ECHO: &[P] = &[
     P::ENABLE, // 0
+    // Honeydew change: 0 … 64, round(64v) (FL Studio Mobile's 0 … 32 in the file: `flm::write`, `flm::read`).
     P::cont(
         "Repetitions",
-        0.25,
+        0.125,
         Display::Steps {
             min: 0,
-            count: 33,
+            count: 65,
             fmt: Fmt::new(0, ""),
         },
     ), // 1
@@ -849,7 +850,7 @@ const TRANSPOSE: &[P] = &[
     ),
 ];
 
-// ---- 49 Randomizer ----
+// ---- 49 Humanizer (the file's Randomizer) ----
 
 const RANDOMIZER: &[P] = &[
     P::ENABLE,
@@ -878,7 +879,49 @@ const RANDOMIZER: &[P] = &[
             sides: ["early", "late"],
         },
     ),
+    // 0.0.25, the Humanizer's own past FL Studio Mobile's seven (saved as Honeydew's extra, `flm::write`):
+    // `honeydew_audio::note_effects::humanizer`.
+    P::cont("Length", 0.0, PERCENT_TIGHT),               // 7
+    P::cont("Velocity > Length", 0.5, SEPARATION_TIGHT), // 8
+    P::cont("Pitch > Length", 0.5, SEPARATION_TIGHT),    // 9
+    P::cont("Pan > Length", 0.5, SEPARATION_TIGHT),      // 10
+    P::cont(
+        "Base Velocity",
+        0.5,
+        signed_linear(-50.0, 50.0, 0, "%", Sign::Positive),
+    ), // 11
+    P::cont("Base Length", 0.5, Display::Custom(base_length_text)), // 12
+    P::cont(
+        "Base Timing",
+        0.5,
+        signed_linear(-0.25, 0.25, 2, " beat", Sign::Positive),
+    ), // 13
+    P::cont("Base Pan", 0.5, Display::Custom(base_pan_text)), // 14
+    P::cont("Seed", 0.0, Display::Custom(seed_text)),    // 15
+    P::toggle("Vary each loop", 0.0),                    // 16
+    // The card's `New seed` button; it always reads "0".
+    P::cont("New Seed", 0.0, Display::Const("0")), // 17
 ];
+
+/// Base Length: ×0.25 … ×1 … ×4, 4^(2v − 1).
+fn base_length_text(v: f32) -> String {
+    format!("x{:.2}", 4f32.powf(2.0 * v - 1.0))
+}
+
+/// Base Pan: L100 … C … R100.
+fn base_pan_text(v: f32) -> String {
+    let x = (200.0 * v - 100.0).round() as i32;
+    match x {
+        0 => "C".to_owned(),
+        x if x < 0 => format!("L{}", -x),
+        x => format!("R{x}"),
+    }
+}
+
+/// Seed: 0 … 99999.
+fn seed_text(v: f32) -> String {
+    honeydew_audio::note_effects::humanizer::seed(v).to_string()
+}
 
 // ---- 50 Scale ----
 
@@ -1149,7 +1192,13 @@ pub static MODULES: &[ModuleSpec] = &[
         &["TIME", "PITCH", "VELOCITY", "PAN"],
     ),
     ModuleSpec::note_effect(48, "Transpose", "Transpose", TRANSPOSE, &[]),
-    ModuleSpec::note_effect(49, "Randomizer", "Randomizer", RANDOMIZER, &[]),
+    ModuleSpec::note_effect(
+        49,
+        "Humanizer",
+        "Randomizer",
+        RANDOMIZER,
+        &["RANDOM", "MODULATORS", "BASE", "SEED"],
+    ),
     ModuleSpec::note_effect(50, "Scale", "Scale", SCALE, &[]),
     ModuleSpec::note_effect(
         51,

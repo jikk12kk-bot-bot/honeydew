@@ -32,9 +32,9 @@
 //!   too. Its handles ([`clips::editor_handles`]), drawn while the selection shows and no touch holds its notes, grow
 //!   while held and wobble at their release:
 //!   - the end capsule, 0.15 U right of the box, vertically centred on it: every selected note's length changes by as
-//!     much as the box's width ([`stretch_to`]);
+//!     much as the box's width ([`stretch_box`]);
 //!   - with ≥ 2 notes, the ↔ bar under the box's bottom-right: the notes scale in time about the box's start A,
-//!     start' = A + (start − A)·k, length' = length·k, k = new width / width ([`scale_notes`]).
+//!     start' = A + (start − A)·k, length' = length·k, k = new width / width ([`scale_box`]).
 //!
 //!   A handle takes no grab offset: the box's end goes to the finger's tick, rounded to the snap grid, at least grid/8
 //!   (1/128 beat without snap) after the box's start ([`box_end`]); only the box's end snaps. Each drag is one undo
@@ -53,8 +53,8 @@
 //!   click on empty grid that deleted nothing is `Paste` (as above).
 //! - A move's release is neither a tap nor a long press, so it brings up no floating row: the moved notes stay selected
 //!   with their handles and floating row hidden, a *quiet* selection, until a tap on a note (which selects that note),
-//!   a long press, a box, a paste or a key shows one again. Its frame and handles take no touch, and an
-//!   empty-grid tap clears it and creates a note. A handle's release shows the handles again.
+//!   a long press, a box, a paste or a key shows one again. Its handles take no touch; a drag inside its
+//!   frame still moves it, and an empty-grid tap clears it and creates a note. A handle's release shows the handles again.
 //! - Sound: touching or tapping a note is silent. A new note sounds at velocity 1 for 150 ms; while a selection one key
 //!   tall is dragged, each key change stops the old key and plays the new one at velocity 0.7, until the release
 //!   ([`PianoRollAction::Note`]).
@@ -69,6 +69,12 @@
 //!
 //! A move or a handle's drag changes nothing until the pointer has left the calm zone, so a long press never nudges a
 //! note onto the grid.
+//!
+//! 0.0.25: a marquee's box stays as drawn, snapped outward to the grid and covering what it caught ([`DrawnSpan`]): it
+//! is the selection's frame (its pulse, its handles, the touch that moves it) while the caught notes stay the
+//! selection, moving with them; `Duplicate` puts the copies at its end, the box's width on, and a handle resizes it.
+//! A move, a handle's drag or a marquee near the grid's edges scrolls the view ([`gesture::edge_scroll`]), what it
+//! holds staying under the finger.
 //!
 //! A new note: key = the row's, snapped to the project scale (an identity while it is Chromatic); start = the tick
 //! floored to the snap unit (the visible grid spacing in Auto, unrounded with snap off), ≥ 0;
@@ -148,7 +154,7 @@ use crate::ui::automation::value::{self, Pick, ValueGrid, ValueSnap};
 use crate::ui::automation::{GRID_ALPHA, GRID_GAP, value_label};
 use crate::ui::clips::{self, Part, TimeAxis};
 use crate::ui::dialog;
-use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines, mark_spacing};
+use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines};
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
 use crate::ui::insert;
@@ -327,6 +333,8 @@ pub struct PianoRoll {
     selected: Vec<bool>,
     /// The selection is quiet: kept, its handles and floating row hidden, as a move's release leaves it (module docs).
     quiet: bool,
+    /// The last marquee's box as drawn, snapped: the selection's frame while it holds ([`DrawnSpan`], 0.0.25).
+    drawn: Option<DrawnSpan>,
     /// The clip's events as this roll last left them: anything else at the start of a frame is an outside change
     /// (undo, a load), which drops the selection and any gesture.
     seen: Vec<Event>,
@@ -396,6 +404,10 @@ enum Gesture {
 
 /// A move or a handle drag in progress, recomputed from the events as they were at its start.
 struct Edit {
+    /// The selection's drawn box at its start (ticks), which a handle resizes ([`DrawnSpan`]), and where a handle
+    /// last put the box's end.
+    drawn: Option<(f64, f64)>,
+    box_end: Option<f64>,
     /// What it holds: the notes ([`Part::Body`], a move), the end capsule or the ↔ bar.
     part: Part,
     /// The grabbed note (in `orig`), whose start a move snaps.
@@ -496,6 +508,7 @@ impl PianoRoll {
             scroller: Scroller::default(),
             selected: Vec::new(),
             quiet: false,
+            drawn: None,
             seen: Vec::new(),
             gesture: Gesture::Idle,
             menu: None,
@@ -871,9 +884,10 @@ impl PianoRoll {
                 origin: g.origin.x,
                 beat_w: g.beat_w,
             },
-            grid: self
-                .snap
-                .active(auto_grid(g.beat_w, u, song.time_sig), song.time_sig),
+            grid: self.snap.active(
+                auto_grid(g.beat_w, u, song.time_sig, self.snap.size),
+                song.time_sig,
+            ),
             sig,
             ink: color.to_color32(),
             range: TimeRange::in_clip(song.play_loop, origin),
@@ -1211,11 +1225,11 @@ impl PianoRoll {
         let u = m.u(1.0);
         let g = self.geom(grid.min, u);
         let sig = song.time_sig;
-        let snap = self.snap.active(auto_grid(g.beat_w, u, sig), sig);
-        let min_len = snap.map_or(1.0, |unit| unit / 8.0);
-        let create_snap = self
+        let snap = self
             .snap
-            .active(mark_spacing(g.beat_w, u, sig, MARK_GAP), sig);
+            .active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
+        let min_len = snap.map_or(1.0, |unit| unit / 8.0);
+        let create_snap = (self.snap).active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
         let create_min_len = create_snap.map_or(1.0, |unit| unit / 8.0);
         let (held, pressed, pos, now) = ui.input(|i| {
             (
@@ -1251,6 +1265,9 @@ impl PianoRoll {
         // `seen` is the clip's events as of the start of this frame.
         let events = std::mem::take(&mut self.seen);
         self.quiet &= self.selected.contains(&true);
+        if !self.selected.contains(&true) {
+            self.drawn = None;
+        }
 
         // Touch-down: on a note or a handle the edit starts at once; on empty grid the touch waits to be decided.
         if pressed
@@ -1339,9 +1356,18 @@ impl PianoRoll {
                         .then_some(marquee.from);
                 if !up {
                     self.gesture = Gesture::Box(marquee);
-                } else if let Some(p) = pos.filter(|_| self.selected.contains(&true)) {
-                    // Its release shows the floating row over what it caught, whatever showed before.
-                    self.row.boxed(p);
+                } else {
+                    // The box as drawn, snapped outward, is the selection's frame while it holds (0.0.25).
+                    let region = marquee.region(grid);
+                    let (a, b) = (g.tick(region.left()), g.tick(region.right()));
+                    let items = span_items(&events, &self.selected);
+                    self.drawn = (marquee.dragged)
+                        .then(|| DrawnSpan::new(a, b, snap, &items))
+                        .flatten();
+                    if let Some(p) = pos.filter(|_| self.selected.contains(&true)) {
+                        // Its release shows the floating row over what it caught, whatever showed before.
+                        self.row.boxed(p);
+                    }
                 }
             }
             Gesture::Edit(mut edit) => {
@@ -1402,6 +1428,48 @@ impl PianoRoll {
             }
             Gesture::Pan | Gesture::Idle => {}
         }
+        // A drag holding notes or drawing the box scrolls the view at its edges (0.0.25); what it holds stays under
+        // the finger, so its touch-down moves with the content.
+        let dragging = match &self.gesture {
+            Gesture::Edit(edit) => edit.armed,
+            Gesture::Box(marquee) => marquee.dragged,
+            _ => false,
+        };
+        if dragging
+            && !stale
+            && let Some(p) = pos
+        {
+            let shift = self.edge_scroll(ui, grid, song, p, u);
+            match &mut self.gesture {
+                Gesture::Edit(edit) => edit.origin -= shift,
+                Gesture::Box(marquee) => marquee.from -= shift,
+                _ => {}
+            }
+        }
+    }
+
+    /// Scrolls the view for a drag at the finger `p` ([`gesture::edge_scroll`]), within the scroller's ranges: the
+    /// points it scrolled.
+    fn edge_scroll(&mut self, ui: &egui::Ui, grid: Rect, song: &Song, p: Pos2, u: f32) -> Vec2 {
+        let dt = ui.input(|i| i.stable_dt);
+        let want = gesture::edge_scroll(grid, p, u, dt);
+        if want == Vec2::ZERO {
+            return Vec2::ZERO;
+        }
+        ui.ctx().request_repaint();
+        let bpb = song.time_sig.bar_beats();
+        let end = self.clip(song).map_or(0.0, |c| {
+            c.loop_len_beats.max(needed_loop_beats(&c.events, bpb))
+        });
+        let (beat_w, row_h) = (self.beat_u * u, self.row_u * u);
+        let max = vec2(
+            ((end + TAIL_BARS * f64::from(bpb)) as f32 * beat_w - grid.width()).max(0.0),
+            ((f32::from(TOP_KEY) + 1.0) * row_h - grid.height()).max(0.0),
+        );
+        let was = self.scroll.unwrap_or_default();
+        let now = (was + want).clamp(Vec2::ZERO, max.max(was));
+        self.scroll = Some(now);
+        now - was
     }
 
     /// The touch-down at `at` (module docs): the gesture it starts.
@@ -1418,8 +1486,10 @@ impl PianoRoll {
     ) -> Gesture {
         // A quiet selection is not showing: its frame and its (hidden) handles take no touch.
         let shown = self.selected.contains(&true) && !self.quiet;
-        let frame = sel_box(g, events, &self.selected);
+        let frame = self.frame(g, events);
         let inside = shown && frame.is_some_and(|f| f.contains(at));
+        // A drag anywhere inside the selection's frame moves it, a quiet selection's too (0.0.25).
+        let within = self.selected.contains(&true) && frame.is_some_and(|f| f.contains(at));
         let prior = self.selected.clone();
         let handle = (self.handles(frame, m).into_iter()).find(|h| h.2.contains(at));
         let hit = hit_test(g, events, at);
@@ -1432,11 +1502,12 @@ impl PianoRoll {
             (_, Some(Hit::Body(i))) if self.selected[i] => (Part::Body, i),
             (_, Some(Hit::Body(i))) if !inside => {
                 self.selected = only(i, events.len());
+                self.drawn = None;
                 (Part::Body, i)
             }
-            // Inside the showing selection's frame: it moves, the first selected note snapping.
+            // Inside the selection's frame: it moves, the first selected note snapping.
             _ => match first {
-                Some(first) if inside => (Part::Body, first),
+                Some(first) if within => (Part::Body, first),
                 _ => {
                     return Gesture::Press {
                         origin: at,
@@ -1448,7 +1519,10 @@ impl PianoRoll {
         };
         self.remember(events, min_len);
         let orig_loop = self.clip(song).map_or(0.0, |c| c.loop_len_beats);
+        let drawn = self.drawn_ticks(events);
         Gesture::Edit(Edit {
+            drawn,
+            box_end: None,
             part,
             anchor,
             origin: at,
@@ -1481,6 +1555,11 @@ impl PianoRoll {
     ) {
         let bpb = song.time_sig.bar_beats();
         let (new, sel) = drag_edit(edit, delta, g, snap);
+        if edit.part != Part::Body
+            && let Some((a, _)) = edit.drawn
+        {
+            edit.box_end = Some(box_end(g.tick(edit.origin.x + delta.x), a, snap));
+        }
         let keys = || flagged(&edit.orig, &edit.which).map(|n| n.2);
         if edit.part == Part::Body
             && let (Some(low), Some(high)) = (keys().min(), keys().max())
@@ -1535,6 +1614,11 @@ impl PianoRoll {
             if edit.reported {
                 edited(actions, true);
             }
+            // A handle resized the drawn box: it stays, its end where the handle left it.
+            if let (Some((a, _)), Some(end)) = (edit.drawn, edit.box_end) {
+                let events = self.clip(song).map_or(&[][..], |c| &c.events);
+                self.drawn = DrawnSpan::new(a, end, None, &span_items(events, &self.selected));
+            }
         } else if !gesture::is_long(now - edit.since) {
             // A tap: a showing selection only clears; else the note alone (out of a quiet selection too), if the
             // touch-down lay on its exact row.
@@ -1543,6 +1627,7 @@ impl PianoRoll {
                 && on_note(g, &edit.orig[edit.anchor], edit.origin);
             if on {
                 self.selected = only(edit.anchor, self.selected.len());
+                self.drawn = None;
             } else {
                 self.selected.fill(false);
             }
@@ -1652,14 +1737,14 @@ impl PianoRoll {
         let u = cx.m.u(1.0);
         let g = self.geom(grid.min, u);
         let sig = song.time_sig;
-        let snap = self.snap.active(auto_grid(g.beat_w, u, sig), sig);
+        let snap = self
+            .snap
+            .active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
         let min_len = snap.map_or(1.0, |unit| unit / 8.0);
         match key {
             EditKey::Close => self.selected.fill(false),
             EditKey::Open => {
-                let snap = self
-                    .snap
-                    .active(mark_spacing(g.beat_w, u, sig, MARK_GAP), sig);
+                let snap = (self.snap).active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
                 let min_len = snap.map_or(1.0, |unit| unit / 8.0);
                 let (tick, key) = self.cursor;
                 // Only on an empty cell, as the step view's: a note of the key it would take over its start is one.
@@ -1730,7 +1815,7 @@ impl PianoRoll {
             return;
         };
         let sig = song.time_sig;
-        let snap = self.snap.active(auto_grid(g.beat_w, cx.m.u(1.0), sig), sig);
+        let snap = (self.snap).active(auto_grid(g.beat_w, cx.m.u(1.0), sig, self.snap.size), sig);
         let tick = g.tick(finger.x).max(0.0);
         let keys = || notes.iter().filter_map(note).map(|n| i32::from(n.2));
         let (lo, hi) = (keys().min().unwrap_or(0), keys().max().unwrap_or(0));
@@ -1811,7 +1896,7 @@ impl PianoRoll {
 
     /// The selection box pulsing over the selected notes, a marquee's catch too, and its handles (module docs).
     fn paint_selection(&mut self, painter: &egui::Painter, g: &Geom, events: &[Event], cx: &UiCtx) {
-        let sbox = sel_box(g, events, &self.selected);
+        let sbox = self.frame(g, events);
         clips::paint_pulse(painter, cx, sbox, 0.0, &mut self.pulse);
         let now = painter.ctx().input(|i| i.time);
         let held = match &self.gesture {
@@ -1823,6 +1908,23 @@ impl PianoRoll {
             let growth = self.press.growth(painter.ctx(), part, now);
             clips::paint_handle(painter, cx, rect, (1.0, growth), part == Part::Scale);
         }
+    }
+
+    /// The selection's frame: the selected notes' box, as wide as the marquee's drawn box while that holds
+    /// ([`DrawnSpan`]).
+    fn frame(&self, g: &Geom, events: &[Event]) -> Option<Rect> {
+        let notes = sel_box(g, events, &self.selected)?;
+        Some(
+            match drawn_frame(self.drawn.as_ref(), events, &self.selected) {
+                Some((a, b)) => notes.with_min_x(g.x(a)).with_max_x(g.x(b)),
+                None => notes,
+            },
+        )
+    }
+
+    /// The selected notes' drawn box in ticks (start, end), while it holds.
+    fn drawn_ticks(&self, events: &[Event]) -> Option<(f64, f64)> {
+        drawn_frame(self.drawn.as_ref(), events, &self.selected)
     }
 
     /// The handles on the selection box `sbox` with their touch zones: the end capsule, and the ↔ bar with ≥ 2 notes
@@ -2047,18 +2149,17 @@ impl PianoRoll {
             .filter(|(_, s)| **s)
             .filter_map(|(e, _)| Some((e, g.note_rect(e)?)))
             .collect();
-        let handles: Vec<Rect> = (self
-            .handles(sel_box(g, events, &self.selected), cx.m)
-            .iter())
-        .map(|h| h.1)
-        .filter(|h| h.intersects(grid))
-        .collect();
+        let handles: Vec<Rect> = (self.handles(self.frame(g, events), cx.m).iter())
+            .map(|h| h.1)
+            .filter(|h| h.intersects(grid))
+            .collect();
         // A quiet selection has no row, which a release on it brings back neither.
         let rects = notes
             .iter()
             .map(|n| n.1)
             .filter(|_| !self.quiet && self.paste.is_none());
-        let sel = rects.reduce(Rect::union).map(|rect| {
+        let frame = self.frame(g, events);
+        let sel = rects.reduce(Rect::union).and(frame).map(|rect| {
             let keys = notes.iter().filter_map(|(e, _)| note(e)).map(|n| n.2);
             clips::Selection {
                 rect,
@@ -2074,11 +2175,13 @@ impl PianoRoll {
             return;
         };
         let (bpb, sig) = (song.time_sig.bar_beats(), song.time_sig);
-        let grid_ticks = self.snap.grid(auto_grid(g.beat_w, cx.m.u(1.0), sig), sig);
+        let auto = auto_grid(g.beat_w, cx.m.u(1.0), sig, self.snap.size);
+        let grid_ticks = self.snap.grid(auto, sig);
         let Some(clip) = self.clip_mut(song) else {
             return;
         };
         let before = clip.events.clone();
+        let frame = drawn_frame(self.drawn.as_ref(), &clip.events, &self.selected);
         let sel = &mut self.selected;
         match FLOATING[i] {
             "Copy" => {
@@ -2092,7 +2195,7 @@ impl PianoRoll {
                 set_note_clipboard(ui.ctx(), copied);
             }
             "Duplicate" => {
-                duplicate_selected(&mut clip.events, sel, grid_ticks);
+                duplicate_selected(&mut clip.events, sel, grid_ticks, frame);
             }
             "Delete" => {
                 remove_selected(&mut clip.events, sel);
@@ -2631,8 +2734,8 @@ fn edited(actions: &mut Vec<PianoRollAction>, final_edit: bool) {
 fn drag_edit(edit: &Edit, delta: Vec2, g: &Geom, snap: Option<f64>) -> (Vec<Event>, Vec<bool>) {
     let finger = g.tick(edit.origin.x + delta.x);
     let mut events = match edit.part {
-        Part::Scale => scale_notes(&edit.orig, &edit.which, finger, snap),
-        Part::End | Part::Start => stretch_to(&edit.orig, &edit.which, finger, snap),
+        Part::Scale => scale_box(&edit.orig, &edit.which, edit.drawn, finger, snap),
+        Part::End | Part::Start => stretch_box(&edit.orig, &edit.which, edit.drawn, finger, snap),
         Part::Body => {
             let pos = note(&edit.orig[edit.anchor]).map_or(0.0, |n| n.0);
             let start = snap_round(pos + f64::from(delta.x / g.beat_w) * BEAT, snap);
