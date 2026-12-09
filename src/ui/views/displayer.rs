@@ -505,7 +505,11 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
         c.menu_fill.to_color32(),
     );
     // The sliders in the current channel's colour, as the rack tab's icon (0.0.27).
-    let hue = app.song.channels.get(*app.selected).map_or(0.0, |ch| ch.hue);
+    let hue = app
+        .song
+        .channels
+        .get(*app.selected)
+        .map_or(0.0, |ch| ch.hue);
     let accent = crate::theme::channel_color(hue, theme).to_color32();
     let s = &mut app.settings.displayer;
     let video = s.source == Source::Video;
@@ -527,7 +531,10 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
     let id = Id::new("displayer panel");
     // At the views' top right, or where its drags moved it.
     let home = Rect::from_min_size(
-        pos2(area.right() - width, area.top().max(screen.top() + m.u(0.5))),
+        pos2(
+            area.right() - width,
+            area.top().max(screen.top() + m.u(0.5)),
+        ),
         vec2(width, height),
     );
     let rect = crate::ui::dialog::moved(&ctx, id, home, screen);

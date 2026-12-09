@@ -170,7 +170,11 @@ pub(crate) fn mirror(
         content.min,
         vec2(content.width(), body_height(card.size, content.width())),
     );
-    let mut response = ui.interact(rect, Id::new(("lemon editor", editor, "mirror")), Sense::click_and_drag());
+    let mut response = ui.interact(
+        rect,
+        Id::new(("lemon editor", editor, "mirror")),
+        Sense::click_and_drag(),
+    );
     let k = card.size.0 as f32 / rect.width();
     if embed::modal(editor).is_none() && card.size.0 > 0 {
         other_finger(ui, card, &response, rect, k);

@@ -11,9 +11,9 @@
 use eframe::egui::{Align2, Id, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 
 use super::{RackActions, RackPanel, add_row};
-use crate::song::ModuleInstance;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
+use crate::song::ModuleInstance;
 use crate::theme::channel_color;
 use crate::ui::UiCtx;
 use crate::ui::modules_browser::InsertAt;
@@ -139,7 +139,10 @@ impl RackPanel {
         let slot = |k: usize| {
             let below = open_k.is_some_and(|o| k > o);
             Rect::from_min_size(
-                pos2(inner.left(), top + k as f32 * pitch + if below { card_h } else { 0.0 }),
+                pos2(
+                    inner.left(),
+                    top + k as f32 * pitch + if below { card_h } else { 0.0 },
+                ),
                 vec2(inner.width(), line_h),
             )
         };
@@ -192,7 +195,11 @@ impl RackPanel {
                 true => Sense::drag(),
                 false => Sense::click_and_drag(),
             };
-            let grab = ui.interact(slot(k).with_max_x(menu.left()), id.with(("line", line.item)), sense);
+            let grab = ui.interact(
+                slot(k).with_max_x(menu.left()),
+                id.with(("line", line.item)),
+                sense,
+            );
             if grab.clicked() && !line.line {
                 self.group_open = match self.group_open == Some(line.item) {
                     true => None,

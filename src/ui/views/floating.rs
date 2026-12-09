@@ -23,8 +23,8 @@ use eframe::egui::{
 
 use super::{AppCtx, Nav, rack};
 use crate::metrics::FontSize;
-use crate::ui::rack::lemon_card;
 use crate::song::{ModuleInstance, Song};
+use crate::ui::rack::lemon_card;
 
 /// A card's width in U at zoom 1: the side rack's card column.
 const COLUMN: f32 = 17.0;
@@ -278,13 +278,15 @@ pub fn show(
             // Full screen, the editor is driven there: the window paints its last frame, as the side rack does.
             w.rack.full = main.full;
             // A Lemon editor's virtual mouse: the card's view is its pad, but for the Left and Right buttons.
-            let pill = (lemon && w.mouse).then(|| super::lemon_editor::buttons_rect(view, w.buttons, &wm));
+            let pill =
+                (lemon && w.mouse).then(|| super::lemon_editor::buttons_rect(view, w.buttons, &wm));
             if lemon {
                 let lc = w.rack.lemon_card(channel, w.instance_id);
                 lemon_card::set_mouse(lc, w.mouse);
                 let parts = pill.map(|p| super::lemon_editor::button_parts(p, &wm));
                 lemon_card::set_buttons(lc, parts);
-                let scroll_bar = Rect::from_min_max(pos2(view.right() - wm.u(SCROLL), view.top()), view.max);
+                let scroll_bar =
+                    Rect::from_min_max(pos2(view.right() - wm.u(SCROLL), view.top()), view.max);
                 let keep_out = pill.into_iter().chain([scroll_bar]).collect();
                 lemon_card::set_pad_area(lc, view, keep_out);
             }
@@ -497,7 +499,8 @@ fn title_bar(
         let disc = r.shrink(h * 0.12);
         let icon_ink = match on {
             true => {
-                ui.painter().circle_filled(disc.center(), disc.width() / 2.0, text);
+                ui.painter()
+                    .circle_filled(disc.center(), disc.width() / 2.0, text);
                 ink
             }
             false => {

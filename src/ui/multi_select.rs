@@ -370,7 +370,8 @@ pub fn pill(ui: &egui::Ui, id: Id, area: Rect, count: usize, ink: Color32, cx: &
             let fill = c.module_fill.to_color32();
             let (bg, text) = (c.background, c.text);
             let mix = |a: f32, b: f32| 0.7 * a + 0.3 * b;
-            let rim = crate::theme::Rgba::rgb(mix(bg.r, text.r), mix(bg.g, text.g), mix(bg.b, text.b));
+            let rim =
+                crate::theme::Rgba::rgb(mix(bg.r, text.r), mix(bg.g, text.g), mix(bg.b, text.b));
             let t = m.t();
             ui.painter()
                 .rect_filled(rect.expand(t), h / 2.0 + t, rim.to_color32());

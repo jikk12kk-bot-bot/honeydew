@@ -2890,8 +2890,12 @@ impl RackPanel {
         channel_kind: usize,
     ) -> CardEdits {
         let edits = self.card_inner(ui, cx, card, module, minimized, ink, channel_kind);
-        ui.painter()
-            .rect_stroke(card, cx.m.u(CARD_CORNER), card_outline(cx), StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            card,
+            cx.m.u(CARD_CORNER),
+            card_outline(cx),
+            StrokeKind::Inside,
+        );
         edits
     }
 

@@ -304,8 +304,8 @@ pub fn show_in(
         (Some(_), Some(item)) => group_copies(&state.group, item, app.song),
         _ => Vec::new(),
     };
-    let mut open_module = (copies.first())
-        .and_then(|&(c, _, id)| app.song.channels[c].rack.get(id).cloned());
+    let mut open_module =
+        (copies.first()).and_then(|&(c, _, id)| app.song.channels[c].rack.get(id).cloned());
     // A floating window finds its module in the whole channel rack, a pad's own included.
     let split = match place.solo {
         Some(_) => None,
@@ -321,7 +321,8 @@ pub fn show_in(
     let mut actions = match (place.solo, &group) {
         (Some(id), _) => (state.panel).show_floating(&mut ui, &cx, rect, channel, ch, id),
         (None, Some(shown)) => {
-            let open = (copies.first().zip(open_module.as_mut())).map(|(&(c, id, _), m)| ((c, id), m));
+            let open =
+                (copies.first().zip(open_module.as_mut())).map(|(&(c, id, _), m)| ((c, id), m));
             state.panel.show_group(&mut ui, &cx, rect, shown, open)
         }
         (None, None) => state.panel.show(&mut ui, &cx, rect, channel, ch),
@@ -497,7 +498,8 @@ fn fan_out(
     let Some(&(first, _, first_id)) = copies.first() else {
         return;
     };
-    let edited = !actions.params.is_empty() || !actions.setting_changes.is_empty() || actions.settings;
+    let edited =
+        !actions.params.is_empty() || !actions.setting_changes.is_empty() || actions.settings;
     if !edited && !actions.replace_song {
         return;
     }

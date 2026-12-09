@@ -802,7 +802,11 @@ impl MainScreen {
             let t = &tracks[i];
             let id = match t.folder_row {
                 Some(f) => i64::from(i32::MIN) - 1 - f as i64,
-                None => app.song.channels.get(t.channel).map_or(-1, |c| i64::from(c.id)),
+                None => app
+                    .song
+                    .channels
+                    .get(t.channel)
+                    .map_or(-1, |c| i64::from(c.id)),
             };
             (id, t.lane)
         };
@@ -817,7 +821,12 @@ impl MainScreen {
                 placed
             }
             None if !self.slide.is_empty() => {
-                let (placed, moving) = slid(&mut self.slide, &placed, (|_: usize| false, slide_key), step);
+                let (placed, moving) = slid(
+                    &mut self.slide,
+                    &placed,
+                    (|_: usize| false, slide_key),
+                    step,
+                );
                 if moving {
                     ui.ctx().request_repaint();
                 } else {
