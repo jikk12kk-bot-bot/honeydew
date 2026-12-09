@@ -69,6 +69,9 @@ pub mod midi_picker;
 // The Displayer's panel and window (the image / video player).
 pub mod displayer;
 
+// Floating module windows (0.0.25).
+pub mod floating;
+
 /// What fills the editor area, between the top of the screen and the transport bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -592,6 +595,8 @@ pub struct Slots {
     /// The Displayer: its media (image, video player) and its panel's and window's state. Not the song's: it stays
     /// when another song opens, and its settings are the app's ([`crate::settings::Settings::displayer`]).
     pub displayer: displayer::State,
+    /// The floating module windows (0.0.25): the app's, not the song's, so a song that opens starts with none.
+    pub floating: floating::State,
 }
 
 impl Slots {
@@ -719,6 +724,9 @@ impl Slots {
         if let Some(corner) = corner {
             corner(ui);
         }
+        // The floating module windows, in front of the views and the racks; the overlays they open go on top.
+        let floating = floating::show(&mut self.floating, &mut self.rack, ui, app, &mut self.clipboard);
+        navs.extend(floating.into_iter().map(|nav| (overlays.len(), nav)));
         navs
     }
 
@@ -1009,6 +1017,10 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
     // The keyboard panel in front of the pickers is theirs to cover no more.
     if crate::ui::front_panel(ui.ctx()).is_some_and(|r| r.contains(at)) {
         return false;
+    }
+    // A floating module window covers what is under it.
+    if floating::covered(ui.ctx(), at) {
+        return true;
     }
     overlays.iter().any(|o| match o {
         Overlay::Rack(_) => regions.rack.contains(at),

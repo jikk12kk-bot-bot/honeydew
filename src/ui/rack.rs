@@ -518,6 +518,8 @@ pub enum CardAction {
     ClearTarget(usize),
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
+    /// `Float`: the module in a floating window of its own, over any view (0.0.25).
+    Float,
 }
 
 /// What a preset picker loads into.
@@ -591,7 +593,8 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         | CardAction::Sidechain
         | CardAction::Modulate
         | CardAction::ClearTarget(_)
-        | CardAction::NewFromSamples => Outcome::Nothing,
+        | CardAction::NewFromSamples
+        | CardAction::Float => Outcome::Nothing,
         // The engine reads the key range at build.
         CardAction::SetFullRange => {
             let file = &mut rack.modules[index].file;
@@ -901,6 +904,7 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
         (InsertBelow, 1, 2, "Insert below"),
         (Replace, 1, 3, "Replace"),
         (Delete, 1, 4, "Delete"),
+        (Float, 1, 5, "Float"),
     ]
     .into_iter()
     .chain(set_range)
@@ -1365,6 +1369,8 @@ impl SettingChange {
 /// pass's actions.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RackActions {
+    /// A card's `Float`: its module (instance id) opens in a floating window (0.0.25).
+    pub float: Option<i32>,
     /// Param edits of this pass, in order.
     pub params: Vec<ParamChange>,
     /// MIDI CC moves of this pass (channel params 7 + n, instance 0): a SoundFont Player's SFZ controls. The song keeps
@@ -1681,6 +1687,11 @@ impl RackPanel {
         self.panels.extend(copies);
     }
 
+    /// [`Self::card_height`], for a floating window's size.
+    pub(crate) fn card_units(&self, module: &ModuleInstance) -> f32 {
+        self.card_height(module)
+    }
+
     /// A card's height in U ([`card_height`]). A built-in Lemon plugin's card is as tall as its editor at the card
     /// column's width, its aspect kept.
     fn card_height(&self, module: &ModuleInstance) -> f32 {
@@ -1994,6 +2005,43 @@ impl RackPanel {
         if !self.slides.is_empty() {
             ui.ctx().request_repaint();
         }
+        actions
+    }
+
+    /// Draws module `id` of `channel` (the song's channel `index`) alone in `rect`, a floating window's body (0.0.25):
+    /// its card and its menus, nothing of the rack around it. Returns what the app must do, as [`Self::show`] does.
+    pub fn show_floating(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        rect: Rect,
+        index: usize,
+        channel: &mut Channel,
+        id: i32,
+    ) -> RackActions {
+        let ink = channel_color(channel.hue, cx.theme).to_color32();
+        let mut actions = RackActions::default();
+        (self.channel, self.channel_id) = (index, channel.id);
+        self.column = ((rect.width() * cx.m.ppp()).floor(), cx.m.u_px());
+        self.own_pads = match channel.rack.modules.iter().any(|m| m.pad_key().is_some()) {
+            true => key_pads(channel),
+            false => Vec::new(),
+        };
+        panels::set_cc_links(ui.ctx(), links::links(&channel.file.cc_links));
+        self.panels.retain(|&(ch, id, ty), _| {
+            ch != index || channel.rack.get(id).is_some_and(|m| m.type_id == ty)
+        });
+        let kind = if channel.kind == ChannelKind::AudioRecord { 1 } else { 2 };
+        if let Some(module) = channel.rack.get_mut(id) {
+            let edits = self.card(ui, cx, rect, module, false, ink, kind);
+            if edits.double_tap {
+                module.minimized ^= true;
+                actions.minimized = true;
+            }
+            self.absorb(&mut actions, index, module, edits);
+        }
+        self.popups(ui, cx, index, channel, &mut actions);
+        self.settle(ui, &mut actions);
         actions
     }
 
@@ -3311,6 +3359,9 @@ impl RackPanel {
                 // A drum (or one of its pads) keying it opens with its pads dropdown showing too.
                 self.key_drum = channel.rack.get(id).and_then(|m| m.sidechain);
                 self.key_last = None;
+            }
+            if selected == Some(CardAction::Float) {
+                actions.float = Some(id);
             }
             if selected == Some(CardAction::NewFromSamples) {
                 actions.builder = Some(id);

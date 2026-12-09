@@ -1515,11 +1515,11 @@ fn instrument_card_menus_add_set_range_or_set_first_note() {
         item(CardAction::SetRange, "Set First Note")
     );
     assert_eq!(row(33, false, 5), None, "never on a Slicer");
-    // Effects keep the nine items.
+    // Effects keep the ten items (`Float` the tenth, 0.0.25).
     assert_eq!(row(6, true, 4), None);
-    assert_eq!(card_menu(false, 6, false, false).len(), 9);
-    assert_eq!(card_menu(false, 0, true, false).len(), 10);
-    assert_eq!(card_menu(false, 0, false, false).len(), 11);
+    assert_eq!(card_menu(false, 6, false, false).len(), 10);
+    assert_eq!(card_menu(false, 0, true, false).len(), 11);
+    assert_eq!(card_menu(false, 0, false, false).len(), 12);
     // `Set Range` starts a key-learn, panel state: the rack is unchanged. `Set Full Range` resets the range.
     let mut r = rack();
     assert_eq!(apply(&mut r, 2, CardAction::SetRange), Outcome::Nothing);

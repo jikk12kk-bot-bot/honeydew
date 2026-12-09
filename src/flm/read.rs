@@ -954,7 +954,8 @@ impl Reader {
                     let mut reader = child.reader();
                     let values: Vec<f32> = (0..child.payload.len() / 4)
                         .map_while(|_| reader.f32().ok())
-                        .filter(|v| (0.0..=1.0).contains(v))
+                        // Clamped, not dropped: a bad value must not shift the ones after it into its place.
+                        .map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 })
                         .collect();
                     humanizer_extra = Some(values);
                 }

@@ -146,6 +146,17 @@ impl Metrics {
         n * self.u
     }
 
+    /// These metrics with `U` `k` times as large, still a whole number of device pixels (at least 1): a floating
+    /// module window's zoom.
+    pub fn scaled(&self, k: f32) -> Self {
+        let u_px = (self.u_px * k).round().max(1.0);
+        Self {
+            u: u_px / self.ppp,
+            u_px,
+            ..*self
+        }
+    }
+
     /// `U` in device pixels, always a whole number. This is the unit of the layout engine and of the fonts.
     pub fn u_px(&self) -> f32 {
         self.u_px
