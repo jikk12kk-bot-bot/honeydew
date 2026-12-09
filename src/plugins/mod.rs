@@ -24,8 +24,14 @@ pub use host::*;
 /// have now: what songs, presets and plugin lists written before then know them by. The rest of `org.openstudio.*` is
 /// `org.lemonstudio.*` with the same name.
 const RENAMED_IDS: [(&str, &str); 3] = [
-    ("org.openstudio.open-sampler", "org.lemonstudio.lemon-sampler"),
-    ("org.openstudio.open-parametric-eq-2", "org.lemonstudio.lemon-parametric-eq"),
+    (
+        "org.openstudio.open-sampler",
+        "org.lemonstudio.lemon-sampler",
+    ),
+    (
+        "org.openstudio.open-parametric-eq-2",
+        "org.lemonstudio.lemon-parametric-eq",
+    ),
     ("org.openstudio.open-3x-osc", "org.lemonstudio.lemon-trio"),
 ];
 
@@ -37,7 +43,10 @@ pub fn canonical_id(id: &str) -> std::borrow::Cow<'_, str> {
         Some((format, bare)) => (&id[..=format.len()], bare),
         None => ("", id),
     };
-    if let Some((_, new)) = RENAMED_IDS.iter().find(|(old, _)| bare.eq_ignore_ascii_case(old)) {
+    if let Some((_, new)) = RENAMED_IDS
+        .iter()
+        .find(|(old, _)| bare.eq_ignore_ascii_case(old))
+    {
         return format!("{prefix}{new}").into();
     }
     match bare.get(..OLD.len()) {
@@ -117,7 +126,10 @@ mod id_tests {
     /// Songs and presets from before Lemon Studio renamed its plugins still find them.
     #[test]
     fn an_old_lemon_studio_id_is_the_plugins_id_now() {
-        assert_eq!(canonical_id("org.openstudio.open-3x-osc"), "org.lemonstudio.lemon-trio");
+        assert_eq!(
+            canonical_id("org.openstudio.open-3x-osc"),
+            "org.lemonstudio.lemon-trio"
+        );
         assert_eq!(
             canonical_id("clap:org.openstudio.open-sampler"),
             "clap:org.lemonstudio.lemon-sampler"
@@ -126,11 +138,17 @@ mod id_tests {
             canonical_id("ORG.OPENSTUDIO.open-parametric-eq-2"),
             "org.lemonstudio.lemon-parametric-eq"
         );
-        assert_eq!(canonical_id("org.openstudio.press"), "org.lemonstudio.press");
+        assert_eq!(
+            canonical_id("org.openstudio.press"),
+            "org.lemonstudio.press"
+        );
         assert_eq!(canonical_id("org.openstudio."), "org.openstudio.");
         assert_eq!(canonical_id("com.other.plugin"), "com.other.plugin");
         assert!(same_id("org.openstudio.tesla", "org.lemonstudio.tesla"));
-        assert!(same_id("clap:org.openstudio.open-3x-osc", "clap:org.lemonstudio.lemon-trio"));
+        assert!(same_id(
+            "clap:org.openstudio.open-3x-osc",
+            "clap:org.lemonstudio.lemon-trio"
+        ));
         assert!(!same_id("org.openstudio.press", "org.lemonstudio.tesla"));
         let trio = super::builtin::find("clap", "org.openstudio.open-3x-osc").map(|b| b.name);
         assert_eq!(trio, Some("Lemon Trio"));

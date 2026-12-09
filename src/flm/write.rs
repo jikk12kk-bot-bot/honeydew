@@ -533,7 +533,8 @@ fn write_send(writer: &mut ChunkWriter, send: &SendState) -> Result<(), FlmError
 /// `HDEh` that says so (`flm::read`, which halves the values of a lane without one).
 fn echo_file_lane(lane: &Lane) -> (Lane, bool) {
     let points = || lane.clips.iter().flat_map(|clip| &clip.events);
-    let past = points().any(|event| matches!(event, Event::Automation { value, .. } if *value > 0.5));
+    let past =
+        points().any(|event| matches!(event, Event::Automation { value, .. } if *value > 0.5));
     let mut lane = lane.clone();
     if !past {
         for event in lane.clips.iter_mut().flat_map(|clip| &mut clip.events) {

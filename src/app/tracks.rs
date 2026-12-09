@@ -673,7 +673,8 @@ impl HoneydewApp {
         let name = crate::plugins::available()
             .into_iter()
             .find(|p| {
-                crate::plugins::same_id(&p.uid, uid) && p.kind == crate::plugins::PluginKind::Instrument
+                crate::plugins::same_id(&p.uid, uid)
+                    && p.kind == crate::plugins::PluginKind::Instrument
             })
             .map(|p| p.name)
             .or_else(|| {

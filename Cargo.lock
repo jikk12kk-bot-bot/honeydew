@@ -758,6 +758,7 @@ dependencies = [
 name = "citrus"
 version = "0.0.1"
 dependencies = [
+ "host-rfd",
  "miniz_oxide 0.8.9",
  "nih_plug",
  "os-dsp",

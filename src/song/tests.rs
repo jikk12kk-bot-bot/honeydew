@@ -2347,7 +2347,11 @@ fn a_cloned_pads_rack_is_a_copy_with_its_own_ids() {
 
 #[test]
 fn note_echo_repetitions_past_32_and_their_automation_survive_a_save() {
-    for (repetitions, points) in [(8.0, [0.125, 0.5]), (40.0, [0.25, 0.75]), (64.0, [0.0, 1.0])] {
+    for (repetitions, points) in [
+        (8.0, [0.125, 0.5]),
+        (40.0, [0.25, 0.75]),
+        (64.0, [0.0, 1.0]),
+    ] {
         let mut song = Song::default();
         song.add_channel(ChannelKind::Instrument);
         let channel = song.channel_mut(1).unwrap();

@@ -967,7 +967,11 @@ fn a_hit_the_randomizer_moves_early_still_ends_after_its_step() {
     let mut song = kit(&["dc"]);
     slots(&mut song)[0].params[9] = 0.0; // EG R: instant
     hits(&mut song, [hit(128, 0)]);
-    note_effect(&mut song, 49, &[(1, 0.0), (2, 0.0), (3, 0.0), (4, 1.0), (5, 1.0), (6, 0.0)]);
+    note_effect(
+        &mut song,
+        49,
+        &[(1, 0.0), (2, 0.0), (3, 0.0), (4, 1.0), (5, 1.0), (6, 0.0)],
+    );
     let output = play(&song, 3 * BEAT);
     let start = onset(&output);
     assert!(start < BEAT, "early: {start}");
