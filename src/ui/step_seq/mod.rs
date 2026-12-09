@@ -1353,9 +1353,9 @@ impl StepSeqView {
         // headers' slide last left it ([`RowSlide`]); the moved rows go over the others, the held one last.
         let slide = row_slide_offsets(ui, id());
         let dy = |row: usize| slide.get(row).copied().unwrap_or(0.0);
-        let mut rows: Vec<usize> = l.visible_rows().collect();
-        rows.sort_by_key(|&r| (held.is_some() && r == self.selected, dy(r) != 0.0));
-        for &row in &rows {
+        let mut order: Vec<usize> = l.visible_rows().collect();
+        order.sort_by_key(|&r| (held.is_some() && r == self.selected, dy(r) != 0.0));
+        for &row in &order {
             if held.is_some() && row == self.selected {
                 continue;
             }
