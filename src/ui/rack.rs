@@ -3354,8 +3354,7 @@ impl RackPanel {
         let (left, t) = (rack.left() / ppp, m.t());
         let line = Rect::from_x_y_ranges(left - t..=left, rect_y(rack, ppp));
         painter.rect_filled(line, 0.0, ink);
-        let shadow =
-            Rect::from_x_y_ranges(line.left() - m.u(SHADOW)..=line.left(), line.y_range());
+        let shadow = Rect::from_x_y_ranges(line.left() - m.u(SHADOW)..=line.left(), line.y_range());
         let dark = Color32::from_black_alpha((SHADOW_ALPHA * 255.0) as u8);
         let mut mesh = Mesh::default();
         let corners = [

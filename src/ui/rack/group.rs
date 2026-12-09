@@ -127,7 +127,10 @@ impl RackPanel {
         painter.rect_filled(rect, 0.0, contrast);
         let ppp = m.ppp();
         // The rack's margins (0.0.29): the collapse tab in the left one, as on a channel's rack.
-        let rack = Rect::from_min_max((rect.min.to_vec2() * ppp).to_pos2(), (rect.max.to_vec2() * ppp).to_pos2());
+        let rack = Rect::from_min_max(
+            (rect.min.to_vec2() * ppp).to_pos2(),
+            (rect.max.to_vec2() * ppp).to_pos2(),
+        );
         let chrome = super::Chrome::new(rack, m.u_px());
         let side = match chrome.full {
             true => m.u(INSET),
@@ -230,7 +233,9 @@ impl RackPanel {
         let mut released = false;
         // Where on a line a long press took it: its grip, at most its header's height down.
         let grip = |r: Rect| {
-            let at = ui.input(|i| i.pointer.press_origin()).map_or(r.top(), |p| p.y);
+            let at = ui
+                .input(|i| i.pointer.press_origin())
+                .map_or(r.top(), |p| p.y);
             (at - r.top()).clamp(0.0, header_h.min(r.height()))
         };
         // Held since the last frame: every card is its header (the heights above).

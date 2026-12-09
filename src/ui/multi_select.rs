@@ -441,7 +441,11 @@ mod tests {
         assert_eq!(types(&song, 1), [old, fx], "after the line");
         assert_eq!(types(&song, 2), [fx]);
         group.add(&mut song, &[ModuleInstance::new(note, 9)], GroupPlace::End);
-        assert_eq!(types(&song, 1), [old, fx, note], "a note effect where it is put");
+        assert_eq!(
+            types(&song, 1),
+            [old, fx, note],
+            "a note effect where it is put"
+        );
         group.add(
             &mut song,
             &[ModuleInstance::new(fx2, 9)],
