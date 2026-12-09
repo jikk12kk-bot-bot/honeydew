@@ -511,7 +511,10 @@ fn fan_out(
     };
     // Only the card that was edited: every card's edits are in the same actions.
     let ours = |c: usize, id: i32| (c, id) == (first, first_id);
-    let edited = actions.params.iter().any(|p| ours(p.channel, p.instance_id))
+    let edited = actions
+        .params
+        .iter()
+        .any(|p| ours(p.channel, p.instance_id))
         || (actions.setting_changes.iter()).any(|s| ours(s.channel, s.instance_id))
         || actions.settings;
     if !edited && !actions.replace_song {

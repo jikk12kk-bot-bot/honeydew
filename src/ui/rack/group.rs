@@ -14,10 +14,10 @@ use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
 use crate::song::ModuleInstance;
 use crate::theme::channel_color;
-use crate::ui::{UiCtx, gesture};
 use crate::ui::modules_browser::InsertAt;
 use crate::ui::multi_select::GroupPlace;
 use crate::ui::popup::{self, PopupItem};
+use crate::ui::{UiCtx, gesture};
 
 /// A line's height, the gap under it and the view's inset, in U.
 const LINE: f32 = 1.75;
@@ -146,7 +146,8 @@ impl RackPanel {
         let body = rect.with_min_y(header.bottom() + gap * 2.0);
         self.column = ((inner.width() * ppp).floor(), m.u_px());
         // Each line's height: a card's as the rack's, the modules' line and a card-less line 1.75 U.
-        let card_of = |cards: &[GroupCard<'_>], item: usize| cards.iter().position(|c| c.item == item);
+        let card_of =
+            |cards: &[GroupCard<'_>], item: usize| cards.iter().position(|c| c.item == item);
         let kept = (self.channel, self.channel_id);
         let mut heights = Vec::with_capacity(shown.lines.len());
         for l in &shown.lines {
@@ -165,7 +166,9 @@ impl RackPanel {
         let first_body = shown.lines.iter().take_while(|l| l.note).count();
         // The held line (not a note effect's) and where the finger is.
         let drag_id = id.with("drag");
-        let mut drag = ui.data(|d| d.get_temp::<Option<GroupDrag>>(drag_id)).flatten();
+        let mut drag = ui
+            .data(|d| d.get_temp::<Option<GroupDrag>>(drag_id))
+            .flatten();
         drag = drag.filter(|d| d.k < n && d.k >= first_body);
         let finger = ui.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
         let content = n as f32 * gap + heights.iter().sum::<f32>() + line_h + gap;
@@ -257,7 +260,10 @@ impl RackPanel {
                 let edits = self.card(ui, cx, r, module, false, ink, 2);
                 let header = edits.header;
                 if header.long && header.held && !line.note {
-                    let origin = ui.input(|i| i.pointer.press_origin()).map_or(r.top(), |p| p.y) - y0;
+                    let origin = ui
+                        .input(|i| i.pointer.press_origin())
+                        .map_or(r.top(), |p| p.y)
+                        - y0;
                     drag = Some(GroupDrag { k, origin });
                 }
                 released |= held && header.long_released;
@@ -299,10 +305,17 @@ impl RackPanel {
                 continue;
             }
             // A long press holds it, as a card's name does.
-            let mut grab = ui.interact(r.with_max_x(menu.left()), id.with(("line", line.item)), Sense::click());
+            let mut grab = ui.interact(
+                r.with_max_x(menu.left()),
+                id.with(("line", line.item)),
+                Sense::click(),
+            );
             let p = gesture::press(ui, &mut grab, m, gesture::vertical);
             if p.long {
-                let origin = ui.input(|i| i.pointer.press_origin()).map_or(r.top(), |p| p.y) - y0;
+                let origin = ui
+                    .input(|i| i.pointer.press_origin())
+                    .map_or(r.top(), |p| p.y)
+                    - y0;
                 drag = Some(GroupDrag { k, origin });
             }
             released |= held && p.long_released;
@@ -317,14 +330,20 @@ impl RackPanel {
         let up = !ui.input(|i| i.pointer.any_down());
         if let (Some(d), Some(to), true) = (drag, to, released || up) {
             if to != d.k {
-                actions.group = Some(GroupAction::Move(shown.lines[d.k].item, shown.lines[to].item));
+                actions.group = Some(GroupAction::Move(
+                    shown.lines[d.k].item,
+                    shown.lines[to].item,
+                ));
             }
             drag = None;
         }
         ui.data_mut(|d| d.insert_temp(drag_id, drag));
         // One `Add Module` row under the lines: its pick goes to the bottom of every member's chain.
         let last = order.last().map_or(0.0, |&k| tops[k] + heights[k] + gap);
-        let add = Rect::from_min_size(pos2(inner.left(), y0 + last + gap), vec2(inner.width(), line_h));
+        let add = Rect::from_min_size(
+            pos2(inner.left(), y0 + last + gap),
+            vec2(inner.width(), line_h),
+        );
         add_row(ui, cx, add, "Add Module", ink, Some(contrast));
         painter.rect_stroke(add, m.u(0.2), super::card_outline(cx), StrokeKind::Inside);
         if ui.interact(add, id.with("add"), Sense::click()).clicked() {
