@@ -356,8 +356,14 @@ mod edge_tests {
         let (u, dt) = (10.0, 0.1);
         assert_eq!(edge_scroll(view, pos2(200.0, 150.0), u, dt), Vec2::ZERO);
         let full = EDGE_SPEED_U * u * dt;
-        assert_eq!(edge_scroll(view, pos2(400.0, 150.0), u, dt), Vec2::new(full, 0.0));
-        assert_eq!(edge_scroll(view, pos2(-50.0, -9.0), u, dt), Vec2::new(-full, -full));
+        assert_eq!(
+            edge_scroll(view, pos2(400.0, 150.0), u, dt),
+            Vec2::new(full, 0.0)
+        );
+        assert_eq!(
+            edge_scroll(view, pos2(-50.0, -9.0), u, dt),
+            Vec2::new(-full, -full)
+        );
         let half = edge_scroll(view, pos2(392.5, 150.0), u, dt);
         assert!((half.x - full / 2.0).abs() < 1e-3, "{half:?}");
     }

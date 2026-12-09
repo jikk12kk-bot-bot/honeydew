@@ -1279,7 +1279,10 @@ mod tests {
         assert_eq!(names(&files, &[]), [&[MY_FILES][..], &kits].concat());
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
         // Ours, then the content's, each under its section's header (0.0.25).
-        let (ours, theirs) = (&[HONEYDEW_SECTION][..], &[ORIGINAL_SECTION, "Kick", "Snare"][..]);
+        let (ours, theirs) = (
+            &[HONEYDEW_SECTION][..],
+            &[ORIGINAL_SECTION, "Kick", "Snare"][..],
+        );
         let all = [&[MY_FILES][..], ours, &kits, theirs].concat();
         assert_eq!(names(&files, &[]), all);
         assert_eq!(names(&files, &["Kick"]), ["Gen Kick"]);
@@ -1379,7 +1382,12 @@ mod tests {
         // Our shapes under HONEYDEW, then the content's folder under ORIGINAL CONTENT (0.0.25).
         let rows = shape_rows(&files, &[]);
         let shapes = ["Glass", "Grit", "Reed", "Thin Pulse", "Vowel A", "Vowel O"];
-        let all = [&[MY_FILES, HONEYDEW_SECTION][..], &shapes, &[ORIGINAL_SECTION, "HQ"]].concat();
+        let all = [
+            &[MY_FILES, HONEYDEW_SECTION][..],
+            &shapes,
+            &[ORIGINAL_SECTION, "HQ"],
+        ]
+        .concat();
         assert_eq!(rows, all);
         assert_eq!(shape_rows(&files, &["HQ"]), ["Gen Shape"]);
         let mut picked = module_picker(&files, three_osc::TYPE_ID);
@@ -1468,7 +1476,11 @@ mod tests {
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
         // Our loops under HONEYDEW, then the content's folder under ORIGINAL CONTENT (0.0.25).
         let rows = loop_rows(&files, &[]);
-        let all = [&[MY_FILES, HONEYDEW_SECTION][..], &LOOPS, &[ORIGINAL_SECTION, "Sliced Drums"]];
+        let all = [
+            &[MY_FILES, HONEYDEW_SECTION][..],
+            &LOOPS,
+            &[ORIGINAL_SECTION, "Sliced Drums"],
+        ];
         assert_eq!(rows, all.concat());
         assert_eq!(loop_rows(&files, &["Sliced Drums"]), ["Gen Loop"]);
         let mut picked = module_picker(&files, slicer::TYPE_ID);

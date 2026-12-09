@@ -2088,7 +2088,10 @@ mod tests {
                 "Bass"
             ]
         );
-        assert_eq!(module(2, &[ORIGINAL_SECTION, "Bass"]), ["Gen Bass", "Gen Old"]);
+        assert_eq!(
+            module(2, &[ORIGINAL_SECTION, "Bass"]),
+            ["Gen Bass", "Gen Old"]
+        );
         assert_eq!(module(0, &[ORIGINAL_SECTION, "Keys"]), ["Gen Keys"]);
         // Reverb 2 lists the `Reverb` folder's presets right at its root.
         assert_eq!(module(32, &[]), [MY_FILES, DEFAULT, "Gen Hall"]);
@@ -2551,7 +2554,11 @@ mod tests {
         let library = files.preset_library(exts(target, None));
         let root = picker.names_in(&*library, &[]);
         // Ours under HONEYDEW, the content's under ORIGINAL CONTENT (0.0.25), each by category.
-        let at = |s: &str| root.iter().position(|n| n == s).unwrap_or_else(|| panic!("{s}: {root:?}"));
+        let at = |s: &str| {
+            root.iter()
+                .position(|n| n == s)
+                .unwrap_or_else(|| panic!("{s}: {root:?}"))
+        };
         let (h, o) = (at(HONEYDEW_SECTION), at(ORIGINAL_SECTION));
         assert_eq!((root[0].as_str(), h), (MY_FILES, 1), "{root:?}");
         assert!(h < o, "{root:?}");
@@ -2563,7 +2570,9 @@ mod tests {
         all.dedup();
         assert_eq!(
             all,
-            ["Bass", "Bells", "Guitar", "Keyboard", "Lead", "Pad", "Pluck", "Synth"]
+            [
+                "Bass", "Bells", "Guitar", "Keyboard", "Lead", "Pad", "Pluck", "Synth"
+            ]
         );
         let mut picker = super::picker(&files, target, None);
         let bass = picker.names_in(&*library, &[ORIGINAL_SECTION, "Bass"]);
@@ -2578,7 +2587,10 @@ mod tests {
         }
         assert!(!bass.iter().any(|n| n == "Gen Wrong"));
         let mut picker = super::picker(&files, target, None);
-        assert_eq!(picker.names_in(&*library, &[ORIGINAL_SECTION, "Guitar"]), ["Gen Guitar"]);
+        assert_eq!(
+            picker.names_in(&*library, &[ORIGINAL_SECTION, "Guitar"]),
+            ["Gen Guitar"]
+        );
         let mut picker = super::picker(&files, target, None);
         let keyboard = picker.names_in(&*library, &[ORIGINAL_SECTION, "Keyboard"]);
         assert!(keyboard.iter().any(|n| n == "Gen Keys"), "{keyboard:?}");

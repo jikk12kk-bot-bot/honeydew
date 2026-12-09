@@ -1667,7 +1667,14 @@ fn our_bank_lists_after_default_in_index_order_in_its_own_section() {
     );
     assert_eq!(
         names(&picker, "b"),
-        [HONEYDEW_SECTION, "Bass", "Bright", "b Soft", ORIGINAL_SECTION, "Bass"]
+        [
+            HONEYDEW_SECTION,
+            "Bass",
+            "Bright",
+            "b Soft",
+            ORIGINAL_SECTION,
+            "Bass"
+        ]
     );
     // Our folder opens like the others, read-only, in index order.
     open(&mut picker, &union, "Hall");

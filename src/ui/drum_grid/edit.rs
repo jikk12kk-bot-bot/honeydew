@@ -450,7 +450,14 @@ pub fn span_items(events: &[Event], which: &[bool]) -> Vec<(f64, f64, i32)> {
 }
 
 /// The flagged hits' drawn box in ticks ([`DrawnSpan::now`]), if `drawn` still holds for them.
-pub fn drawn_frame(drawn: Option<&DrawnSpan>, events: &[Event], which: &[bool]) -> Option<(f64, f64)> {
-    let items: Vec<(f64, i32)> = span_items(events, which).iter().map(|i| (i.0, i.2)).collect();
+pub fn drawn_frame(
+    drawn: Option<&DrawnSpan>,
+    events: &[Event],
+    which: &[bool],
+) -> Option<(f64, f64)> {
+    let items: Vec<(f64, i32)> = span_items(events, which)
+        .iter()
+        .map(|i| (i.0, i.2))
+        .collect();
     drawn?.now(&items)
 }

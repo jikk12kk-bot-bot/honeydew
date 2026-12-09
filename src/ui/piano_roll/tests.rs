@@ -92,7 +92,9 @@ fn auto_snap_is_the_grid_lines_drawn_at_the_zoom() {
     // first are one grid apart, and every line is on the grid.
     for size in GridSize::ALL {
         for s in [sig(4, 4), sig(4, 3), sig(3, 4), sig(6, 4)] {
-            for beat_w in [3.0, 12.0, 13.0, 38.0, 51.0, 64.0, 77.0, 153.0, 154.0, 640.0, 3200.0] {
+            for beat_w in [
+                3.0, 12.0, 13.0, 38.0, 51.0, 64.0, 77.0, 153.0, 154.0, 640.0, 3200.0,
+            ] {
                 let grid = auto_grid(beat_w, 32.0, s, size);
                 let lines = grid_lines(0.0, 64.0 * 128.0, beat_w, 32.0, s, MARK_GAP, size);
                 let on_every = |t: f64, unit: f64| ((t / unit).round() * unit - t).abs() < 1e-6;
@@ -101,7 +103,10 @@ fn auto_snap_is_the_grid_lines_drawn_at_the_zoom() {
                 let bar = 128.0 * f64::from(s.bar_beats());
                 let off = lines.iter().filter(|(t, _)| !on(*t) && !on_every(*t, bar));
                 assert_eq!(off.count(), 0, "{size:?} {s:?} {beat_w}");
-                let first: Vec<f64> = (lines.iter().map(|l| l.0)).filter(|&t| on(t)).take(2).collect();
+                let first: Vec<f64> = (lines.iter().map(|l| l.0))
+                    .filter(|&t| on(t))
+                    .take(2)
+                    .collect();
                 assert_eq!(first, [0.0, grid], "{size:?} {s:?} {beat_w}");
             }
         }
@@ -110,7 +115,10 @@ fn auto_snap_is_the_grid_lines_drawn_at_the_zoom() {
     assert_eq!(auto_grid(64.0, 32.0, sig(4, 4), GridSize::Auto), 32.0);
     assert_eq!(auto_grid(3200.0, 32.0, sig(4, 4), GridSize::Auto), 1.0);
     // A fixed size too dense to draw snaps to the lines drawn: 1/64 at 2 U a beat is drawn every 1/32.
-    assert_eq!(auto_grid(64.0, 32.0, sig(4, 4), GridSize::Note(64, false)), 16.0);
+    assert_eq!(
+        auto_grid(64.0, 32.0, sig(4, 4), GridSize::Note(64, false)),
+        16.0
+    );
 }
 
 #[test]
@@ -313,11 +321,20 @@ fn a_drawn_box_duplicates_from_its_end_and_follows_its_notes() {
     assert_eq!(frame, Some((0.0, 256.0)));
     // The copy starts at the box's end, as far into it as the note was: beat 3, not right after the note.
     duplicate_selected(&mut events, &mut sel, 32.0, frame);
-    assert_eq!(spans(&events), [(128, 32.0, 60), (384, 32.0, 60), (512, 32.0, 70)]);
+    assert_eq!(
+        spans(&events),
+        [(128, 32.0, 60), (384, 32.0, 60), (512, 32.0, 70)]
+    );
     // The copies are the selection: the box moved with them, so the next copy follows on.
-    assert_eq!(drawn_frame(Some(&drawn), &events, &sel), Some((256.0, 512.0)));
+    assert_eq!(
+        drawn_frame(Some(&drawn), &events, &sel),
+        Some((256.0, 512.0))
+    );
     // Another selection drops it.
-    assert_eq!(drawn_frame(Some(&drawn), &events, &[true, true, false]), None);
+    assert_eq!(
+        drawn_frame(Some(&drawn), &events, &[true, true, false]),
+        None
+    );
     // Nothing caught: no box.
     assert_eq!(DrawnSpan::new(0.0, 64.0, None, &[]), None);
 }

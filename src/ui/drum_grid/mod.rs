@@ -412,7 +412,13 @@ impl DrumGridView {
         {
             remember_lone(events, selected, remembered, min_beats);
         }
-        self.edge_scroll(ui, grid.rect, (body, rows, loop_beats), (place.axis.beat_w, u), &mut view);
+        self.edge_scroll(
+            ui,
+            grid.rect,
+            (body, rows, loop_beats),
+            (place.axis.beat_w, u),
+            &mut view,
+        );
         self.views.insert(key, view);
         self.last = Some(l);
         self.current = self.current.min(rows.saturating_sub(1));
@@ -760,10 +766,12 @@ impl DrumGridView {
     /// ([`DrawnSpan`]).
     fn frame(&self, place: &Place, events: &[Event]) -> Option<Rect> {
         let hits = place.sel_box(events, &self.sel)?;
-        Some(match edit::drawn_frame(self.drawn.as_ref(), events, &self.sel) {
-            Some((a, b)) => hits.with_min_x(place.axis.x(a)).with_max_x(place.axis.x(b)),
-            None => hits,
-        })
+        Some(
+            match edit::drawn_frame(self.drawn.as_ref(), events, &self.sel) {
+                Some((a, b)) => hits.with_min_x(place.axis.x(a)).with_max_x(place.axis.x(b)),
+                None => hits,
+            },
+        )
     }
 
     /// The end capsule on the selection box, with its touch zone; none while the selection is quiet or a touch holds
@@ -966,7 +974,10 @@ impl DrumGridView {
                 } else {
                     // The box as drawn, snapped outward, is the selection's frame while it holds (0.0.25).
                     let region = marquee.region(grid.rect);
-                    let (a, b) = (place.axis.tick(region.left()), place.axis.tick(region.right()));
+                    let (a, b) = (
+                        place.axis.tick(region.left()),
+                        place.axis.tick(region.right()),
+                    );
                     let items = edit::span_items(events, &self.sel);
                     self.drawn = (marquee.dragged)
                         .then(|| DrawnSpan::new(a, b, snap, &items))

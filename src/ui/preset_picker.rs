@@ -1378,14 +1378,22 @@ impl PresetPicker {
             // At the root: every folder before every preset; the sort is stable, so each kind keeps the folders' order.
             factory.sort_by_key(|e| !e.is_folder);
             let categories = self.categories.as_deref().unwrap_or_default();
-            let categories = categories.iter().filter(|c| c.folder.name.to_lowercase().contains(&lower));
+            let categories = categories
+                .iter()
+                .filter(|c| c.folder.name.to_lowercase().contains(&lower));
             let (own, their): (Vec<_>, Vec<_>) = categories.partition(|c| categories::is_own(c));
             // Ours, then the Original Content's, each under its header where the picker lists both.
-            let (ours, theirs): (Vec<_>, Vec<_>) =
-                factory.into_iter().partition(|e| content::is_factory(&e.path));
-            let ours: Vec<&SongEntry> = ours.into_iter().chain(own.into_iter().map(|c| &c.folder)).collect();
-            let theirs: Vec<&SongEntry> =
-                theirs.into_iter().chain(their.into_iter().map(|c| &c.folder)).collect();
+            let (ours, theirs): (Vec<_>, Vec<_>) = factory
+                .into_iter()
+                .partition(|e| content::is_factory(&e.path));
+            let ours: Vec<&SongEntry> = ours
+                .into_iter()
+                .chain(own.into_iter().map(|c| &c.folder))
+                .collect();
+            let theirs: Vec<&SongEntry> = theirs
+                .into_iter()
+                .chain(their.into_iter().map(|c| &c.folder))
+                .collect();
             let both = !ours.is_empty() && !theirs.is_empty();
             let rows = root
                 .chain(both.then_some(Item::Section(HONEYDEW_SECTION)))

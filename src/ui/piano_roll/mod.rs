@@ -884,9 +884,10 @@ impl PianoRoll {
                 origin: g.origin.x,
                 beat_w: g.beat_w,
             },
-            grid: self
-                .snap
-                .active(auto_grid(g.beat_w, u, song.time_sig, self.snap.size), song.time_sig),
+            grid: self.snap.active(
+                auto_grid(g.beat_w, u, song.time_sig, self.snap.size),
+                song.time_sig,
+            ),
             sig,
             ink: color.to_color32(),
             range: TimeRange::in_clip(song.play_loop, origin),
@@ -1224,7 +1225,9 @@ impl PianoRoll {
         let u = m.u(1.0);
         let g = self.geom(grid.min, u);
         let sig = song.time_sig;
-        let snap = self.snap.active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
+        let snap = self
+            .snap
+            .active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
         let min_len = snap.map_or(1.0, |unit| unit / 8.0);
         let create_snap = (self.snap).active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
         let create_min_len = create_snap.map_or(1.0, |unit| unit / 8.0);
@@ -1734,7 +1737,9 @@ impl PianoRoll {
         let u = cx.m.u(1.0);
         let g = self.geom(grid.min, u);
         let sig = song.time_sig;
-        let snap = self.snap.active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
+        let snap = self
+            .snap
+            .active(auto_grid(g.beat_w, u, sig, self.snap.size), sig);
         let min_len = snap.map_or(1.0, |unit| unit / 8.0);
         match key {
             EditKey::Close => self.selected.fill(false),
@@ -1909,10 +1914,12 @@ impl PianoRoll {
     /// ([`DrawnSpan`]).
     fn frame(&self, g: &Geom, events: &[Event]) -> Option<Rect> {
         let notes = sel_box(g, events, &self.selected)?;
-        Some(match drawn_frame(self.drawn.as_ref(), events, &self.selected) {
-            Some((a, b)) => notes.with_min_x(g.x(a)).with_max_x(g.x(b)),
-            None => notes,
-        })
+        Some(
+            match drawn_frame(self.drawn.as_ref(), events, &self.selected) {
+                Some((a, b)) => notes.with_min_x(g.x(a)).with_max_x(g.x(b)),
+                None => notes,
+            },
+        )
     }
 
     /// The selected notes' drawn box in ticks (start, end), while it holds.
@@ -2142,12 +2149,10 @@ impl PianoRoll {
             .filter(|(_, s)| **s)
             .filter_map(|(e, _)| Some((e, g.note_rect(e)?)))
             .collect();
-        let handles: Vec<Rect> = (self
-            .handles(self.frame(g, events), cx.m)
-            .iter())
-        .map(|h| h.1)
-        .filter(|h| h.intersects(grid))
-        .collect();
+        let handles: Vec<Rect> = (self.handles(self.frame(g, events), cx.m).iter())
+            .map(|h| h.1)
+            .filter(|h| h.intersects(grid))
+            .collect();
         // A quiet selection has no row, which a release on it brings back neither.
         let rects = notes
             .iter()

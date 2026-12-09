@@ -814,9 +814,10 @@ impl MainScreen {
         if self.header_busy || self.clips.busy(ui.input(|i| i.time)) {
             self.scroller.yield_touch();
         }
-        let snap = self
-            .snap
-            .active(grid_ticks(axis, app.song.time_sig, m, self.snap.size), app.song.time_sig);
+        let snap = self.snap.active(
+            grid_ticks(axis, app.song.time_sig, m, self.snap.size),
+            app.song.time_sig,
+        );
         let ruler_at = self.region(ui, app, marks, axis, snap, actions);
         let song_len = (content.end + 1.0 / 128.0) * f64::from(PPQ);
         timeline::scroll_thumb(&ui.painter_at(marks), marks, axis, (0.0, song_len), &cx);
@@ -840,7 +841,8 @@ impl MainScreen {
                 let mut shift = Vec2::ZERO;
                 for (a, w) in [(X, want.x), (Y, want.y)] {
                     let ax = &mut axes[a];
-                    let to = (ax.pos + f64::from(w) * ax.zoom).clamp(ax.range[0], ax.max().max(ax.pos));
+                    let to =
+                        (ax.pos + f64::from(w) * ax.zoom).clamp(ax.range[0], ax.max().max(ax.pos));
                     shift[a] = ((to - ax.pos) / ax.zoom) as f32;
                     ax.pos = to;
                 }

@@ -1063,7 +1063,8 @@ impl DrawnSpan {
         let (first, was) = (items.first()?, self.items.first()?);
         let (dt, dr) = (first.0 - was.0, first.1 - was.1);
         let alike = items.len() == self.items.len()
-            && (items.iter().zip(&self.items)).all(|(n, o)| (n.0 - o.0 - dt).abs() < 1e-6 && n.1 - o.1 == dr);
+            && (items.iter().zip(&self.items))
+                .all(|(n, o)| (n.0 - o.0 - dt).abs() < 1e-6 && n.1 - o.1 == dr);
         alike.then_some((self.start + dt, self.end + dt))
     }
 }
@@ -1076,7 +1077,14 @@ pub fn span_items(events: &[Event], which: &[bool]) -> Vec<(f64, f64, i32)> {
 }
 
 /// The flagged notes' drawn box ([`DrawnSpan::now`]), if `drawn` still holds for them.
-pub fn drawn_frame(drawn: Option<&DrawnSpan>, events: &[Event], which: &[bool]) -> Option<(f64, f64)> {
-    let items: Vec<(f64, i32)> = span_items(events, which).iter().map(|i| (i.0, i.2)).collect();
+pub fn drawn_frame(
+    drawn: Option<&DrawnSpan>,
+    events: &[Event],
+    which: &[bool],
+) -> Option<(f64, f64)> {
+    let items: Vec<(f64, i32)> = span_items(events, which)
+        .iter()
+        .map(|i| (i.0, i.2))
+        .collect();
     drawn?.now(&items)
 }
