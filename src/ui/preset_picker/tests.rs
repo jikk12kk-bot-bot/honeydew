@@ -1628,7 +1628,7 @@ fn ours(rel: &str) -> PathBuf {
 }
 
 #[test]
-fn our_bank_lists_after_default_in_index_order_and_gives_way_to_the_original_content() {
+fn our_bank_lists_after_default_in_index_order_in_its_own_section() {
     let factory = built_in();
     let mut lib = content_lib();
     put(&mut lib, "Content/GMSynth/Bass/b Low.flmpst", b"x");
@@ -1643,16 +1643,32 @@ fn our_bank_lists_after_default_in_index_order_and_gives_way_to_the_original_con
     ];
     let mut picker = reverb().with_factory(folders);
     picker.read_factory(&union);
-    // "Top Level": the folders, then the presets; each kind ours first, then imported content's folders in turn,
-    // each in index order (bytewise: `Bright` before `b Soft`). Ours named as one of imported content's rows of the
-    // same kind give way.
+    // "Top Level": ours under HONEYDEW, then imported content's under ORIGINAL CONTENT (0.0.25), each its folders,
+    // then its presets, each factory folder's in index order (bytewise: `Bright` before `b Soft`). A row of each with
+    // the same name both list.
     assert_eq!(
         names(&picker, ""),
         [
-            MY_FILES, DEFAULT, "Hall", "Bass", "Keys", "Arps", "Bass", "Bright", "b Soft", "Loose"
+            MY_FILES,
+            DEFAULT,
+            HONEYDEW_SECTION,
+            "Arps",
+            "Hall",
+            "Bass",
+            "Bright",
+            "Loose",
+            "b Soft",
+            ORIGINAL_SECTION,
+            "Bass",
+            "Keys",
+            "Arps",
+            "Loose"
         ]
     );
-    assert_eq!(names(&picker, "b"), ["Bass", "Bass", "Bright", "b Soft"]);
+    assert_eq!(
+        names(&picker, "b"),
+        [HONEYDEW_SECTION, "Bass", "Bright", "b Soft", ORIGINAL_SECTION, "Bass"]
+    );
     // Our folder opens like the others, read-only, in index order.
     open(&mut picker, &union, "Hall");
     assert_eq!(names(&picker, ""), ["Big", "b Room"]);

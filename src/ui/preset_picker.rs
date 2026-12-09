@@ -16,9 +16,9 @@
 //! folder's in index order. Inside `My Files` (and `Recently Deleted`) the rows are `A-Z`; a factory bank keeps the
 //! index order, the bytewise path order.
 //!
-//! Our bank's rows come before imported content's. Where a root row of ours has the name and kind (folder or
-//! preset) of an imported content row, ours gives way: the user's own copy of that bank is the one they asked for, and
-//! ours stays loadable from songs and templates. A folder and a preset of the same name both list. The `A-Z` compare
+//! Our bank's rows come before imported content's, each in a section of its own (0.0.25): a `HONEYDEW` header over
+//! ours and an `ORIGINAL CONTENT` header over theirs, shown where the root lists both ([`HONEYDEW_SECTION`],
+//! [`ORIGINAL_SECTION`]). Rows of the same name in both banks both list, each in its section. The `A-Z` compare
 //! is natural ([`natural`]: `Grand 2` before `Grand 10`), not the file browser's. The Original Content folder lists as
 //! a factory folder, so its rows keep the bytes' order, our stand-in for an index.
 //! - Down the left edge: `Search`, which keeps the rows whose name holds the query. No `Sort` (the folder rule above is
@@ -130,6 +130,10 @@ pub enum PickerAction {
 
 /// The Instruments picker's title.
 pub const INSTRUMENTS_TITLE: &str = "Instruments";
+/// The root's section of our own bank's folders and presets, where the Original Content's are listed too.
+pub const HONEYDEW_SECTION: &str = "HONEYDEW";
+/// The root's section of the imported Original Content's folders and presets, where ours are listed too.
+pub const ORIGINAL_SECTION: &str = "ORIGINAL CONTENT";
 
 /// Where a picker was left ([`PresetPicker::place`]): its open folders, how far each was scrolled, and the last pick.
 /// A picker made again for the same scope opens there ([`PresetPicker::restore`]).
@@ -164,6 +168,8 @@ enum Item<'a> {
     Entry(&'a SongEntry),
     /// A folder or a preset the search found below the open folder.
     Found(&'a Found),
+    /// A section header at the root ([`HONEYDEW_SECTION`], [`ORIGINAL_SECTION`]); inert.
+    Section(&'static str),
 }
 
 impl<'a> Item<'a> {
@@ -175,6 +181,7 @@ impl<'a> Item<'a> {
             Self::Bin(_) => RECENTLY_DELETED,
             Self::Entry(entry) => &entry.name,
             Self::Found(found) => &found.entry.name,
+            Self::Section(label) => label,
         }
     }
 
@@ -184,7 +191,7 @@ impl<'a> Item<'a> {
             Self::MyFiles(_) | Self::Shortcut(_) | Self::Bin(_) => true,
             Self::Entry(e) => e.is_folder,
             Self::Found(f) => f.entry.is_folder,
-            Self::Default => false,
+            Self::Default | Self::Section(_) => false,
         }
     }
 
@@ -918,6 +925,7 @@ impl PresetPicker {
                         _ => None,
                     },
                     kind: match item {
+                        Item::Section(_) => RowKind::Section,
                         Item::MyFiles(None) => RowKind::Disabled,
                         Item::Entry(e) if self.selected(&e.path) => RowKind::Selected(item),
                         Item::Found(f) if self.selected(&f.entry.path) => RowKind::Selected(item),
@@ -954,6 +962,7 @@ impl PresetPicker {
             PanelClick::Row(Item::Shortcut(shortcut)) => Go::Open(shortcut.entry.clone()),
             PanelClick::Row(Item::Bin(path)) => Go::Open(folder(RECENTLY_DELETED, path)),
             PanelClick::Row(Item::Default) => Go::Pick(None, Vec::new()),
+            PanelClick::Row(Item::Section(_)) => Go::Nothing,
             PanelClick::Row(Item::Entry(e)) if selecting && !place(e) => Go::Toggle(e.path.clone()),
             PanelClick::Row(Item::Entry(e)) if e.is_folder => Go::Open(e.clone()),
             PanelClick::Row(Item::Entry(e)) => Go::Pick(Some(e.path.clone()), Vec::new()),
@@ -1315,8 +1324,8 @@ impl PresetPicker {
             .collect()
     }
 
-    /// Reads the root's factory rows: the folders and presets of every factory folder. A row of our own bank gives way
-    /// to an imported content row of the same name and kind.
+    /// Reads the root's factory rows: the folders and presets of every factory folder. Our own bank's and the imported
+    /// content's list in sections of their own ([`Self::rows`]), so a row of each with the same name both show.
     fn read_factory(&mut self, library: &dyn SongLibrary) {
         let read = |folder: &PathBuf| read(library, folder, &self.exts, self.module_type, true);
         let mut listings: Vec<Vec<SongEntry>> = self.factory.iter().map(read).collect();
@@ -1346,20 +1355,13 @@ impl PresetPicker {
                 *listing = merged;
             }
         }
-        let theirs: Vec<(bool, String)> = (listings.iter().flatten())
-            .filter(|e| !content::is_factory(&e.path))
-            .map(|e| (e.is_folder, e.name.clone()))
-            .collect();
-        let clash = |e: &SongEntry| (theirs.iter()).any(|(f, n)| *f == e.is_folder && *n == e.name);
-        for listing in &mut listings {
-            listing.retain(|e| !content::is_factory(&e.path) || !clash(e));
-        }
         self.factory_listing = Some(listings);
     }
 
     /// The rows for `query`: at the root `My Files`, then `Default` in a module scope, then `Recently Deleted` once it
     /// holds the scope's presets, then the factory folders' folders, then their presets: each kind from every factory
-    /// folder in turn, ours first, each folder's in index order (the DW Sampler's `EXP` categories after the others);
+    /// folder in turn, ours (under [`HONEYDEW_SECTION`]) before imported content's (under [`ORIGINAL_SECTION`]) where
+    /// both list, each folder's in index order (the DW Sampler's `EXP` categories after the others);
     /// in a folder its folders, then its presets, each `A-Z` in the user's files and in index order in a factory
     /// folder. Only those whose name holds `query`, ignoring case.
     fn rows(&self, query: &str) -> Vec<Item<'_>> {
@@ -1376,9 +1378,20 @@ impl PresetPicker {
             // At the root: every folder before every preset; the sort is stable, so each kind keeps the folders' order.
             factory.sort_by_key(|e| !e.is_folder);
             let categories = self.categories.as_deref().unwrap_or_default();
-            let categories = (categories.iter().map(|c| &c.folder))
-                .filter(|e| e.name.to_lowercase().contains(&lower));
-            let rows = root.chain(factory.into_iter().chain(categories).map(Item::Entry));
+            let categories = categories.iter().filter(|c| c.folder.name.to_lowercase().contains(&lower));
+            let (own, their): (Vec<_>, Vec<_>) = categories.partition(|c| categories::is_own(c));
+            // Ours, then the Original Content's, each under its header where the picker lists both.
+            let (ours, theirs): (Vec<_>, Vec<_>) =
+                factory.into_iter().partition(|e| content::is_factory(&e.path));
+            let ours: Vec<&SongEntry> = ours.into_iter().chain(own.into_iter().map(|c| &c.folder)).collect();
+            let theirs: Vec<&SongEntry> =
+                theirs.into_iter().chain(their.into_iter().map(|c| &c.folder)).collect();
+            let both = !ours.is_empty() && !theirs.is_empty();
+            let rows = root
+                .chain(both.then_some(Item::Section(HONEYDEW_SECTION)))
+                .chain(ours.into_iter().map(Item::Entry))
+                .chain(both.then_some(Item::Section(ORIGINAL_SECTION)))
+                .chain(theirs.into_iter().map(Item::Entry));
             return rows.collect();
         }
         let listing = self.listing.as_deref().unwrap_or_default();
@@ -1411,9 +1424,19 @@ impl PresetPicker {
     #[cfg(test)]
     pub(crate) fn names_in(&mut self, library: &dyn SongLibrary, path: &[&str]) -> Vec<String> {
         self.read_factory(library);
+        // A section's name picks the row in that section: `[ORIGINAL_SECTION, "Bass"]`.
+        let mut section = None;
         for name in path {
+            if [HONEYDEW_SECTION, ORIGINAL_SECTION].contains(name) {
+                section = Some(*name);
+                continue;
+            }
             let rows = self.rows("");
-            let folder = match rows.into_iter().find(|i| i.name() == *name) {
+            let from = (rows.iter())
+                .position(|i| matches!(i, Item::Section(s) if Some(*s) == section))
+                .map_or(0, |at| at + 1);
+            section = None;
+            let folder = match rows.into_iter().skip(from).find(|i| i.name() == *name) {
                 Some(Item::MyFiles(Some(path))) => SongEntry {
                     name: MY_FILES.into(),
                     path: path.to_owned(),

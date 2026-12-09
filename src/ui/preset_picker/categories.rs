@@ -20,8 +20,9 @@
 //!   Piano joins Keyboard and Strings joins Orchestral; the others add Guitar, Brass, Woodwinds, Choir and Mallets.
 //! - The path a category's presets are in byte order of is the virtual `<Category>/<Name>` (the one duplicates are
 //!   told by), so the instruments mix in name order.
-//! - Index order: the Original Content's sources before ours (ours gives way, as in the module pickers), each group by
-//!   the bytes of its folder's path, each folder's files by the bytes of theirs.
+//! - Index order: the Original Content's categories and ours are indexed apart and list in sections of their own, ours
+//!   under `HONEYDEW` (virtual paths `<instruments>/<honeydew>/<Category>`, [`own`]), as in the module pickers; each
+//!   group by the bytes of its folder's path, each folder's files by the bytes of theirs.
 //! - A category's own sub-folders are not walked (none of ours has any); a program's sample folder never lists.
 
 use std::collections::BTreeMap;
@@ -75,6 +76,23 @@ pub const SOURCES: [u16; 6] = [
 pub struct Category {
     pub folder: SongEntry,
     pub items: Vec<SongEntry>,
+}
+
+/// The virtual folder below [`ROOT`] our own bank's categories are in ([`own`]), so a category both banks have is two
+/// rows, one in each section of the picker.
+const OWN: &str = "<honeydew>";
+
+/// `categories` (an [`index`] of our own bank's sources) as our own: each in its folder below [`OWN`].
+pub fn own(mut categories: Vec<Category>) -> Vec<Category> {
+    for c in &mut categories {
+        c.folder.path = Path::new(ROOT).join(OWN).join(&c.folder.name);
+    }
+    categories
+}
+
+/// Whether `category` is one of our own bank's ([`own`]).
+pub fn is_own(category: &Category) -> bool {
+    category.folder.path.starts_with(Path::new(ROOT).join(OWN))
 }
 
 /// The category the folder `folder` of an instrument of type `type_id` is; `None`: a `Factory` folder, not indexed.

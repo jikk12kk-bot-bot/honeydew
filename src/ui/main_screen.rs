@@ -816,7 +816,7 @@ impl MainScreen {
         }
         let snap = self
             .snap
-            .active(grid_ticks(axis, app.song.time_sig, m), app.song.time_sig);
+            .active(grid_ticks(axis, app.song.time_sig, m, self.snap.size), app.song.time_sig);
         let ruler_at = self.region(ui, app, marks, axis, snap, actions);
         let song_len = (content.end + 1.0 / 128.0) * f64::from(PPQ);
         timeline::scroll_thumb(&ui.painter_at(marks), marks, axis, (0.0, song_len), &cx);
@@ -828,6 +828,25 @@ impl MainScreen {
         // The rows' scrollbar, over the clips on the track area's right edge.
         let mut axes = self.axes(track_area, content, m);
         let was = axes;
+        // A clip drag or a marquee scrolls the playlist at the grid's edges (0.0.25).
+        if self.clips.edge_dragging()
+            && let Some(p) = ui.input(|i| i.pointer.interact_pos())
+        {
+            let dt = ui.input(|i| i.stable_dt);
+            let view = Rect::from_x_y_ranges(grid.x_range(), track_area.y_range());
+            let want = gesture::edge_scroll(view, p, m.u(1.0), dt);
+            if want != Vec2::ZERO {
+                ui.ctx().request_repaint();
+                let mut shift = Vec2::ZERO;
+                for (a, w) in [(X, want.x), (Y, want.y)] {
+                    let ax = &mut axes[a];
+                    let to = (ax.pos + f64::from(w) * ax.zoom).clamp(ax.range[0], ax.max().max(ax.pos));
+                    shift[a] = ((to - ax.pos) / ax.zoom) as f32;
+                    ax.pos = to;
+                }
+                self.clips.scrolled(shift);
+            }
+        }
         let bar = track_area.with_min_x(track_area.right() - m.u(BAR_W));
         let id = Id::new("track_scrollbar");
         scroller::scrollbar(ui, id, bar, m.u(BAR_HIT), &mut axes[Y], text);
@@ -966,7 +985,7 @@ impl MainScreen {
         }
         // The keymap's editing actions, after the popups (the snap menu's too), which take Escape first
         // (`ui/edit_keys.rs`); paste and Add clip land on the snap mode's grid, as the insert menu does.
-        let auto = grid_ticks(axis, app.song.time_sig, m);
+        let auto = grid_ticks(axis, app.song.time_sig, m, self.snap.size);
         self.clips
             .keys(ui, app, self.snap.grid(auto, app.song.time_sig));
         // A file dragged over the playlist: where it would land.

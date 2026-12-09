@@ -912,9 +912,15 @@ fn place_instrument(rack: &mut Rack, type_id: u16) -> (i32, bool) {
 }
 
 /// The Instruments picker's preset folders, its categories: the content folder's `DirectWave Samples` and
-/// `Synth Presets2/<Synth>`, then ours, `Presets/<module folder>` (ours gives way to a duplicate); each group by the
+/// `Synth Presets2/<Synth>`, then ours, `Presets/<module folder>` (each its own section, 0.0.25); each group by the
 /// bytes of its folders' paths. A folder that is not there is left out.
 fn instrument_sources(files: &ProjectFiles) -> Vec<(u16, PathBuf)> {
+    let (theirs, ours) = instrument_source_groups(files);
+    theirs.into_iter().chain(ours).collect()
+}
+
+/// [`instrument_sources`] in two: the Original Content's, then ours.
+fn instrument_source_groups(files: &ProjectFiles) -> (Vec<(u16, PathBuf)>, Vec<(u16, PathBuf)>) {
     let theirs = |&t: &u16| {
         let folder = match t {
             DW => "DirectWave Samples".to_owned(),
@@ -932,7 +938,7 @@ fn instrument_sources(files: &ProjectFiles) -> Vec<(u16, PathBuf)> {
     };
     let theirs = sorted(categories::SOURCES.iter().filter_map(theirs).collect());
     let ours = sorted(categories::SOURCES.iter().filter_map(ours).collect());
-    theirs.into_iter().chain(ours).collect()
+    (theirs, ours)
 }
 
 /// The preset a new `Instrument` channel starts with, in place of the SuperSaw it is made with.
@@ -1443,7 +1449,11 @@ fn picker(files: &ProjectFiles, target: PresetTarget, module_type: Option<u16>) 
     let user = files.user_dir().map(Path::to_owned);
     let picker = match (target, module_type) {
         (PresetTarget::Instruments | PresetTarget::ModulesInstrument(_), _) => {
-            let index = categories::index(&*files.preset_library(exts), &instrument_sources(files));
+            // The Original Content's categories and ours, each in its own section.
+            let (theirs, ours) = instrument_source_groups(files);
+            let library = files.preset_library(exts);
+            let mut index = categories::index(&*library, &theirs);
+            index.extend(categories::own(categories::index(&*library, &ours)));
             PresetPicker::new(INSTRUMENTS_TITLE, user, exts[0], false)
                 .of_exts(exts)
                 .instruments(index)
@@ -2023,7 +2033,7 @@ mod tests {
     use crate::ui::UiCtx;
     use crate::ui::main_menu::SongLibrary;
     use crate::ui::main_screen::Regions;
-    use crate::ui::preset_picker::{DEFAULT, MY_FILES};
+    use crate::ui::preset_picker::{DEFAULT, HONEYDEW_SECTION, MY_FILES, ORIGINAL_SECTION};
 
     /// The rows of `target`'s picker (a module of type `module_type`) once `path` is opened.
     fn names(
@@ -2042,16 +2052,18 @@ mod tests {
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
         let files = ProjectFiles::on_disk(&tmp.0);
         let module = |t: u16, path: &[&str]| names(&files, PresetTarget::Module(2), Some(t), path);
-        // Our four kits come before the content folder's.
+        // Our four kits come before the content folder's, each under its section's header (0.0.25).
         assert_eq!(
             names(&files, PresetTarget::Drumset, None, &[]),
             [
                 MY_FILES,
                 DEFAULT,
+                HONEYDEW_SECTION,
                 "Dust Kit",
                 "Foundry Kit",
                 "Pocket Kit",
                 "Relay Kit",
+                ORIGINAL_SECTION,
                 "Gen Kit"
             ]
         );
@@ -2060,13 +2072,24 @@ mod tests {
             [MY_FILES, "Gen Chain"]
         );
         // GMSynth: our categories, then its own; a module preset and a legacy one, not another module's. Our `Bass`
-        // gives way to the content folder's of the same name.
+        // and the content folder's both list, each in its section.
         assert_eq!(
             module(2, &[]),
-            [MY_FILES, DEFAULT, "Bells", "Keys", "Lead", "Pad", "Bass"]
+            [
+                MY_FILES,
+                DEFAULT,
+                HONEYDEW_SECTION,
+                "Bass",
+                "Bells",
+                "Keys",
+                "Lead",
+                "Pad",
+                ORIGINAL_SECTION,
+                "Bass"
+            ]
         );
-        assert_eq!(module(2, &["Bass"]), ["Gen Bass", "Gen Old"]);
-        assert_eq!(module(0, &["Keys"]), ["Gen Keys"]);
+        assert_eq!(module(2, &[ORIGINAL_SECTION, "Bass"]), ["Gen Bass", "Gen Old"]);
+        assert_eq!(module(0, &[ORIGINAL_SECTION, "Keys"]), ["Gen Keys"]);
         // Reverb 2 lists the `Reverb` folder's presets right at its root.
         assert_eq!(module(32, &[]), [MY_FILES, DEFAULT, "Gen Hall"]);
         // DW Sampler: both DirectWave folders, the `EXP` one's after; a program without its sample folder.
@@ -2079,10 +2102,20 @@ mod tests {
         // 3x Osc: our categories, then its `.fst` presets' categories, then its custom shapes'.
         assert_eq!(
             module(39, &[]),
-            [MY_FILES, DEFAULT, "Lead", "Pad", "Synth", "Bass", "HQ"]
+            [
+                MY_FILES,
+                DEFAULT,
+                HONEYDEW_SECTION,
+                "Lead",
+                "Pad",
+                "Synth",
+                ORIGINAL_SECTION,
+                "Bass",
+                "HQ"
+            ]
         );
-        assert_eq!(module(39, &["Bass"]), ["Gen"]);
-        assert_eq!(module(39, &["HQ"]), ["Gen Shape"]);
+        assert_eq!(module(39, &[ORIGINAL_SECTION, "Bass"]), ["Gen"]);
+        assert_eq!(module(39, &[ORIGINAL_SECTION, "HQ"]), ["Gen Shape"]);
         // No folder for the module: our bank's categories only.
         assert_eq!(
             module(23, &[]),
@@ -2489,7 +2522,7 @@ mod tests {
     }
 
     #[test]
-    fn the_instruments_picker_indexes_the_content_folders_presets_before_ours() {
+    fn the_instruments_picker_lists_ours_and_the_content_folders_in_sections() {
         let tmp = Temp::new("instruments-picker");
         fake_tree(&tmp.0.join(CONTENT_FOLDER));
         let files = ProjectFiles::on_disk(&tmp.0);
@@ -2517,13 +2550,23 @@ mod tests {
         let mut picker = picker(&files, target, None);
         let library = files.preset_library(exts(target, None));
         let root = picker.names_in(&*library, &[]);
+        // Ours under HONEYDEW, the content's under ORIGINAL CONTENT (0.0.25), each by category.
+        let at = |s: &str| root.iter().position(|n| n == s).unwrap_or_else(|| panic!("{s}: {root:?}"));
+        let (h, o) = (at(HONEYDEW_SECTION), at(ORIGINAL_SECTION));
+        assert_eq!((root[0].as_str(), h), (MY_FILES, 1), "{root:?}");
+        assert!(h < o, "{root:?}");
+        assert_eq!(root[o + 1..], ["Bass", "Guitar", "Keyboard"], "{root:?}");
+        let mut all: Vec<&str> = (root[1..].iter().map(String::as_str))
+            .filter(|n| ![HONEYDEW_SECTION, ORIGINAL_SECTION].contains(n))
+            .collect();
+        all.sort_unstable();
+        all.dedup();
         assert_eq!(
-            root,
-            [
-                MY_FILES, "Bass", "Bells", "Guitar", "Keyboard", "Lead", "Pad", "Pluck", "Synth"
-            ]
+            all,
+            ["Bass", "Bells", "Guitar", "Keyboard", "Lead", "Pad", "Pluck", "Synth"]
         );
-        let bass = picker.names_in(&*library, &["Bass"]);
+        let mut picker = super::picker(&files, target, None);
+        let bass = picker.names_in(&*library, &[ORIGINAL_SECTION, "Bass"]);
         let mut sorted = bass.clone();
         sorted.sort();
         assert_eq!(
@@ -2535,9 +2578,9 @@ mod tests {
         }
         assert!(!bass.iter().any(|n| n == "Gen Wrong"));
         let mut picker = super::picker(&files, target, None);
-        assert_eq!(picker.names_in(&*library, &["Guitar"]), ["Gen Guitar"]);
+        assert_eq!(picker.names_in(&*library, &[ORIGINAL_SECTION, "Guitar"]), ["Gen Guitar"]);
         let mut picker = super::picker(&files, target, None);
-        let keyboard = picker.names_in(&*library, &["Keyboard"]);
+        let keyboard = picker.names_in(&*library, &[ORIGINAL_SECTION, "Keyboard"]);
         assert!(keyboard.iter().any(|n| n == "Gen Keys"), "{keyboard:?}");
     }
 

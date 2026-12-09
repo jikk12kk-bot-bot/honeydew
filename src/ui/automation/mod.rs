@@ -443,7 +443,7 @@ impl AutomationEditor {
         view = geom::take_rows(view, was[Y], axes[Y]);
         f.rows = view.rows;
         let ax = view.axis(f.grid.left());
-        let snap = self.snap.active(auto_grid(ax.beat_w, u, sig), sig);
+        let snap = self.snap.active(auto_grid(ax.beat_w, u, sig, self.snap.size), sig);
 
         // The gestures.
         let grid = ui.interact(f.grid, id().with("grid"), Sense::click_and_drag());
@@ -594,7 +594,7 @@ impl AutomationEditor {
                 3 => self.shaping = Some(shape::Shaping::default()),
                 // A copy right after the selection, by the snap grid (Auto's while Snap is off), as the piano roll's.
                 4 => {
-                    let grid = self.snap.grid(auto_grid(ax.beat_w, u, sig), sig);
+                    let grid = self.snap.grid(auto_grid(ax.beat_w, u, sig, self.snap.size), sig);
                     edit = points::duplicate_selected(&pts, &self.sel, grid).or(edit);
                 }
                 _ => {}

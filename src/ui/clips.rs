@@ -53,7 +53,7 @@ use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{grow, press_growth};
 use crate::ui::insert::{self, Tap};
 use crate::ui::main_screen::track_rows;
-use crate::ui::piano_roll::notes::{Snap, auto_grid};
+use crate::ui::piano_roll::notes::{GridSize, Snap, auto_grid};
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::preview::ClipKey;
 use crate::ui::step_seq::pop_in;
@@ -223,8 +223,8 @@ impl TimeAxis {
 
 /// The Auto snap grid in ticks: the piano roll's Auto grid for the timeline's beat width. A step (1/d beat) may be a
 /// fractional tick; snapped positions are rounded to whole ticks.
-pub fn grid_ticks(axis: TimeAxis, sig: TimeSig, m: &Metrics) -> f64 {
-    auto_grid(axis.beat_w, m.u(1.0), sig)
+pub fn grid_ticks(axis: TimeAxis, sig: TimeSig, m: &Metrics, size: GridSize) -> f64 {
+    auto_grid(axis.beat_w, m.u(1.0), sig, size)
 }
 
 /// The scroll (the beat at the grid's left edge) and zoom (a power of two of `beat_w0`, the default beat width
@@ -457,7 +457,7 @@ impl Clips {
         snap: Snap,
     ) -> Option<Nav> {
         let (m, sig) = (app.cx.m, app.song.time_sig);
-        let auto = grid_ticks(axis, sig, m);
+        let auto = grid_ticks(axis, sig, m, snap.size);
         let (snap, drag_unit) = (snap.grid(auto, sig), snap.active(auto, sig).unwrap_or(1.0));
         let bar = app.song.time_sig.bar_beats();
         // A clip that went away (undo, another song) takes its selection and gesture with it.
@@ -932,6 +932,22 @@ impl Clips {
             || (self.touch).is_some_and(|t| {
                 matches!(t.on, Target::Lane(..)) && gesture::is_long(now - t.since)
             })
+    }
+
+    /// A drag the playlist scrolls under at its edges (0.0.25): a clip drag or a dragged marquee.
+    pub(crate) fn edge_dragging(&self) -> bool {
+        self.drag.is_some() || self.marquee.is_some_and(|m| m.dragged)
+    }
+
+    /// The playlist scrolled `shift` points under a drag: what it holds by a screen point (the marquee's touch-down,
+    /// the row a clip drag counts from) moves with the content. A clip drag's time is already a tick.
+    pub(crate) fn scrolled(&mut self, shift: Vec2) {
+        if let Some(drag) = &mut self.drag {
+            drag.y -= shift.y;
+        }
+        if let Some(marquee) = &mut self.marquee {
+            marquee.from -= shift;
+        }
     }
 
     /// Clears the selection and what goes with it; the current clip and track, the double-tap timer, the cursor and the
@@ -3622,7 +3638,7 @@ mod tests {
                 origin: 0.0,
                 beat_w: beat_u * u,
             };
-            let grid = grid_ticks(axis, sig, &m);
+            let grid = grid_ticks(axis, sig, &m, GridSize::Auto);
             let lines = marks(0.0, 2048.0, axis.beat_w, u, sig, MARK_GAP);
             let nearest = |finger: f64| {
                 let d = |l: &&(f64, f32)| (l.0 - finger).abs();

@@ -47,7 +47,8 @@
 //!   start; rows move in whole steps (changing the pad), clamped to existing rows; overlaps allowed; release = one undo
 //!   step ([`edit::moved`]). A drag on a selected hit moves the selection, a drag on another makes it the selection
 //!   first, "touched"; the group keeps its shape at the clip start and the row edges.
-//! - **The selection frame** is the piano roll's without the ↔ bar; step mode has its box, not its capsule. The selected
+//! - **The selection frame** is the piano roll's without the ↔ bar (its drawn box and edge scrolling too, 0.0.25);
+//!   step mode has its box, not its capsule. The selected
 //!   hits' box (their earliest start to their latest end, the top hit's row top to the bottom one's row bottom) pulses
 //!   whenever a hit is selected
 //!   ([`clips::paint_pulse`]), a marquee's catch, a quiet selection and a drag's hits too. Its end capsule, 0.15 U right of the box and vertically centred on it
@@ -105,7 +106,7 @@ use crate::ui::clips::{
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
 use crate::ui::piano_roll::Snap;
-use crate::ui::piano_roll::notes::{auto_grid, remove_selected, snap_round};
+use crate::ui::piano_roll::notes::{DrawnSpan, auto_grid, box_end, remove_selected, snap_round};
 use crate::ui::popup;
 use crate::ui::region::{self, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y};
@@ -183,6 +184,10 @@ enum Gesture {
 
 /// A move or resize in progress, recomputed from the hits as they were at its start.
 struct Edit {
+    /// The selection's drawn box at its start (ticks), which a resize resizes ([`DrawnSpan`]), and where the resize
+    /// last put the box's end.
+    drawn: Option<(f64, f64)>,
+    box_end: Option<f64>,
     /// The end capsule is held: a resize.
     resize: bool,
     /// The grabbed hit (in `orig`), whose start a move snaps.
@@ -242,6 +247,8 @@ pub struct DrumGridView {
     sel: Vec<bool>,
     /// The selection is quiet: kept, its handles and floating row hidden, as a move's release leaves it (module docs).
     quiet: bool,
+    /// The last marquee's box as drawn, snapped: the selection's frame while it holds ([`DrawnSpan`], 0.0.25).
+    drawn: Option<DrawnSpan>,
     /// The current row's header is held (its pulse: the step view's).
     press: bool,
     last: Option<Layout>,
@@ -384,7 +391,7 @@ impl DrumGridView {
         let grid = ui.interact(laid.grid(), id().with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
         let (l, place) = self.place(rect, rows, m, d, &view);
-        let auto = auto_grid(place.axis.beat_w, u, sig);
+        let auto = auto_grid(place.axis.beat_w, u, sig, self.snap.size);
         let snap = self.snap.active(auto, sig);
         let grid_ticks = self.snap.grid(auto, sig);
         let min_beats = edit::min_len(snap) / BEAT;
@@ -405,6 +412,7 @@ impl DrumGridView {
         {
             remember_lone(events, selected, remembered, min_beats);
         }
+        self.edge_scroll(ui, grid.rect, (body, rows, loop_beats), (place.axis.beat_w, u), &mut view);
         self.views.insert(key, view);
         self.last = Some(l);
         self.current = self.current.min(rows.saturating_sub(1));
@@ -676,6 +684,45 @@ impl DrumGridView {
         Some(hits_edit(events, sel, true))
     }
 
+    /// A drag holding hits or drawing the box scrolls `view` at the grid's edges (0.0.25,
+    /// [`gesture::edge_scroll`]) within the scroller's ranges; what it holds stays under the finger, so its touch-down
+    /// moves with the content. `body` is the rows' area, `rows` their count and `loop_beats` the clip's loop; `u` points a U.
+    fn edge_scroll(
+        &mut self,
+        ui: &Ui,
+        grid: Rect,
+        (body, rows, loop_beats): (Rect, usize, f64),
+        (beat_w, u): (f32, f32),
+        view: &mut ClipView,
+    ) {
+        let dragging = match &self.gesture {
+            Gesture::Edit(edit) => edit.armed,
+            Gesture::Box(marquee) => marquee.dragged,
+            _ => false,
+        };
+        let (pos, dt) = ui.input(|i| (i.pointer.interact_pos(), i.stable_dt));
+        let Some(p) = pos.filter(|_| dragging) else {
+            return;
+        };
+        let want = gesture::edge_scroll(grid, p, u, dt);
+        if want == egui::Vec2::ZERO || beat_w <= 0.0 {
+            return;
+        }
+        ui.ctx().request_repaint();
+        let x_max = (2.0 * loop_beats - f64::from(grid.width() / beat_w)).max(view.x);
+        let x = (view.x + f64::from(want.x / beat_w)).clamp(0.0, x_max.max(0.0));
+        let axis = step_seq::rows_axis(view.rows, rows, body, u);
+        let y_max = ((axis.max() / axis.zoom) as f32 / u).max(view.rows.scroll);
+        let y = (view.rows.scroll + want.y / u).clamp(0.0, y_max.max(0.0));
+        let shift = vec2((x - view.x) as f32 * beat_w, (y - view.rows.scroll) * u);
+        (view.x, view.rows.scroll) = (x, y);
+        match &mut self.gesture {
+            Gesture::Edit(edit) => edit.origin -= shift,
+            Gesture::Box(marquee) => marquee.from -= shift,
+            _ => {}
+        }
+    }
+
     /// The layout and the hits' place for `view` (its scrolls as the scroller left them).
     fn place(
         &self,
@@ -709,13 +756,21 @@ impl DrumGridView {
         (handle.then_some(Target::Handle)).or_else(|| place.hit_at(events, p).map(Target::Hit))
     }
 
+    /// The selection's frame: the selected hits' box, as wide as the marquee's drawn box while that holds
+    /// ([`DrawnSpan`]).
+    fn frame(&self, place: &Place, events: &[Event]) -> Option<Rect> {
+        let hits = place.sel_box(events, &self.sel)?;
+        Some(match edit::drawn_frame(self.drawn.as_ref(), events, &self.sel) {
+            Some((a, b)) => hits.with_min_x(place.axis.x(a)).with_max_x(place.axis.x(b)),
+            None => hits,
+        })
+    }
+
     /// The end capsule on the selection box, with its touch zone; none while the selection is quiet or a touch holds
     /// its hits.
     fn handle(&self, place: &Place, events: &[Event], m: &Metrics) -> Option<(Part, Rect, Rect)> {
         let held = matches!(&self.gesture, Gesture::Edit(e) if !e.resize);
-        let b = place
-            .sel_box(events, &self.sel)
-            .filter(|_| !self.quiet && !held)?;
+        let b = self.frame(place, events).filter(|_| !self.quiet && !held)?;
         clips::editor_handles(b, true, false, m).pop()
     }
 
@@ -766,6 +821,9 @@ impl DrumGridView {
         }
         let only = |i: usize, n: usize| (0..n).map(|j| j == i).collect::<Vec<_>>();
         self.quiet &= self.sel.contains(&true);
+        if !self.sel.contains(&true) {
+            self.drawn = None;
+        }
 
         // The keymap's `editorSelect` (Ctrl/Cmd held): a touch-down anywhere on the grid is a marquee at once.
         if pressed
@@ -791,11 +849,10 @@ impl DrumGridView {
         {
             // A quiet selection is not showing: its frame takes no touch.
             let shown = self.sel.contains(&true) && !self.quiet;
-            let frame = (events.iter().zip(&self.sel))
-                .filter(|(_, s)| **s)
-                .filter_map(|(e, _)| place.rect(e))
-                .reduce(Rect::union);
+            let frame = self.frame(place, events);
             let inside = shown && frame.is_some_and(|f| f.contains(at));
+            // A drag anywhere inside the selection's frame moves it, a quiet selection's too (0.0.25).
+            let within = self.sel.contains(&true) && frame.is_some_and(|f| f.contains(at));
             let prior = self.sel.clone();
             let target = self.target(place, events, at, m);
             let first = self.sel.iter().position(|s| *s);
@@ -812,19 +869,23 @@ impl DrumGridView {
                 Some(Target::Hit(i)) if self.sel[i] => Some((false, i)),
                 Some(Target::Hit(i)) if !inside => {
                     self.sel = only(i, events.len());
+                    self.drawn = None;
                     Some((false, i))
                 }
-                // Inside the showing selection's frame: it moves, the first selected hit snapping.
-                _ if inside => self.sel.iter().position(|s| *s).map(|i| (false, i)),
+                // Inside the selection's frame: it moves, the first selected hit snapping.
+                _ if within => self.sel.iter().position(|s| *s).map(|i| (false, i)),
                 _ => None,
             };
             self.gesture = match anchor {
                 Some((resize, anchor)) => Gesture::Edit(Edit {
+                    drawn: edit::drawn_frame(self.drawn.as_ref(), events, &self.sel),
+                    box_end: None,
                     resize,
                     anchor,
                     origin: at,
                     since: now,
-                    shown,
+                    // A tap in a quiet selection's frame only deselects it, as on empty grid.
+                    shown: shown || (target.is_none() && within),
                     prior,
                     orig: events.to_vec(),
                     orig_sel: self.sel.clone(),
@@ -902,9 +963,18 @@ impl DrumGridView {
                     (!stale && !multi && !marquee.dragged && clipboard()).then_some(marquee.from);
                 if !up {
                     self.gesture = Gesture::Box(marquee);
-                } else if let Some(p) = pos.filter(|_| self.sel.contains(&true)) {
-                    // Its release shows the floating row over what it caught, whatever showed before.
-                    self.row.boxed(p);
+                } else {
+                    // The box as drawn, snapped outward, is the selection's frame while it holds (0.0.25).
+                    let region = marquee.region(grid.rect);
+                    let (a, b) = (place.axis.tick(region.left()), place.axis.tick(region.right()));
+                    let items = edit::span_items(events, &self.sel);
+                    self.drawn = (marquee.dragged)
+                        .then(|| DrawnSpan::new(a, b, snap, &items))
+                        .flatten();
+                    if let Some(p) = pos.filter(|_| self.sel.contains(&true)) {
+                        // Its release shows the floating row over what it caught, whatever showed before.
+                        self.row.boxed(p);
+                    }
                 }
             }
             Gesture::Edit(mut edit) => {
@@ -917,7 +987,11 @@ impl DrumGridView {
                     let (new, sel) = if edit.resize {
                         // No grab offset: the selection box's end goes to the finger's tick.
                         let finger = place.axis.tick(p.x);
-                        let new = edit::resized(&edit.orig, &edit.which, finger, snap);
+                        let new =
+                            edit::resized_box(&edit.orig, &edit.which, edit.drawn, finger, snap);
+                        if let Some((a, _)) = edit.drawn {
+                            edit.box_end = Some(box_end(finger, a, snap));
+                        }
                         (new, edit.orig_sel.clone())
                     } else {
                         let dr = (d.y / place.pitch).round() as i32;
@@ -965,6 +1039,15 @@ impl DrumGridView {
                     } else {
                         only(edit.anchor, events.len())
                     };
+                    self.drawn = None;
+                }
+                // A resize of the drawn box keeps it, its end where the capsule left it.
+                if let (Some((a, _)), Some(end)) = (edit.drawn, edit.box_end)
+                    && let Some(StepAction::Hits {
+                        events, selected, ..
+                    }) = &action
+                {
+                    self.drawn = DrawnSpan::new(a, end, None, &edit::span_items(events, selected));
                 }
             }
             Gesture::Erase(mut erase) => {
@@ -1069,7 +1152,7 @@ impl DrumGridView {
         }
         // The selection box pulses over the selected hits (a marquee's catch too), with its end capsule unless a touch
         // on the hits or a quiet selection hides it.
-        let sbox = place.sel_box(events, &self.sel);
+        let sbox = self.frame(place, events);
         clips::paint_pulse(painter, cx, sbox, 0.0, &mut self.pulse);
         let held = match &self.gesture {
             Gesture::Edit(e) if e.resize => Some((Part::End, e.since)),
@@ -1143,8 +1226,8 @@ impl DrumGridView {
             .collect();
         let pads = || chosen.iter().filter_map(|e| edit::hit(e)).map(|h| h.0);
         // A quiet selection has no row, which a release on it brings back neither.
-        let sel = (chosen.iter().filter_map(|e| place.rect(e)))
-            .reduce(Rect::union)
+        let sel = self
+            .frame(place, events)
             .filter(|_| !boxing && !self.quiet && self.paste.is_none())
             .map(|rect| Selection {
                 rect,
@@ -1158,6 +1241,7 @@ impl DrumGridView {
         self.row.covered = self.covered;
         let (i, _) = self.row.show(ui, "grid_button", sel, view, &OPS, cx)?;
         ui.ctx().request_repaint();
+        let frame = edit::drawn_frame(self.drawn.as_ref(), events, &self.sel);
         let (mut events, mut sel) = (events.to_vec(), self.sel.clone());
         match OPS[i] {
             // Copy only fills the hit clipboard: no edit.
@@ -1166,7 +1250,7 @@ impl DrumGridView {
                 return None;
             }
             "Duplicate" => {
-                edit::copy_selected(&mut events, &mut sel, grid);
+                edit::copy_selected(&mut events, &mut sel, grid, frame);
             }
             "Snap" => {
                 edit::quantize_selected(&mut events, &mut sel, grid);

@@ -173,6 +173,17 @@ fn lane_value(lane: &Lane, tick: u64) -> Option<(u64, f32)> {
     last
 }
 
+/// The value a control of `target` shows for automation value `value`: a channel's Mute and Solo are on or off by the
+/// mix's rule (on above 0.5, as the engine plays them), so the pill and the button show what is heard while a smooth
+/// curve passes between its points; any other param shows the value itself.
+fn shown(target: AutomationTarget, value: f32) -> f32 {
+    match (target.instance_id, target.param) {
+        (0, 2 | 3) if value > 0.5 => 1.0,
+        (0, 2 | 3) => 0.0,
+        _ => value,
+    }
+}
+
 /// The own value of the target of automation clip `key` while the screens show another (`automated`,
 /// [`HoneydewApp::show_automation`]): the automation editor's init line.
 pub(super) fn automated_init(automated: &[Automated], song: &Song, key: ClipKey) -> Option<f32> {
@@ -211,6 +222,7 @@ impl HoneydewApp {
                     param: strip_param(t.instance_id, t.param),
                     ..t
                 };
+                let value = shown(target, value);
                 match (automated.iter_mut()).find(|a| (a.channel, a.target) == (ch.id, target)) {
                     Some(a) if a.at > at => {}
                     Some(a) => (a.at, a.value) = (at, value),
@@ -232,14 +244,15 @@ impl HoneydewApp {
                 instance_id: m.key.instance_id,
                 param: m.index,
             };
+            let value = shown(target, m.value);
             match (automated.iter_mut()).find(|a| (a.channel, a.target) == (ch.id, target)) {
-                Some(a) => a.value = m.value,
+                Some(a) => a.value = value,
                 None => automated.push(Automated {
                     channel: ch.id,
                     target,
                     at: 0,
-                    value: m.value,
-                    saved: m.value,
+                    value,
+                    saved: value,
                 }),
             }
         }
@@ -496,5 +509,31 @@ impl HoneydewApp {
         if let Some(message) = preset_picker::skipped_message(skipped) {
             self.navigate(Nav::Open(message));
         }
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    /// Mute and Solo show on exactly while the engine plays them on: above 0.5 (#17 of 0.0.25).
+    #[test]
+    fn mute_and_solo_show_what_the_mix_plays_while_their_curve_passes_between_points() {
+        let channel = |param| AutomationTarget {
+            instance_id: 0,
+            param,
+        };
+        for param in [2, 3] {
+            assert_eq!(shown(channel(param), 0.3), 0.0);
+            assert_eq!(shown(channel(param), 0.5), 0.0);
+            assert_eq!(shown(channel(param), 0.51), 1.0);
+            assert_eq!(shown(channel(param), 1.0), 1.0);
+        }
+        assert_eq!(shown(channel(0), 0.3), 0.3);
+        let module = AutomationTarget {
+            instance_id: 4,
+            param: 2,
+        };
+        assert_eq!(shown(module, 0.3), 0.3);
     }
 }

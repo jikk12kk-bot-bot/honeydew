@@ -12,6 +12,18 @@
 - **The first drum hit keeps its full length** with a Randomizer and Note Echo on the pad: each hit's note-off now ends that same hit.
 - **Pads Honeydew names are numbered when names repeat** ("Kick", "Kick 2"). Names you type are never changed.
 
+## Editing
+- **Snap matches the grid lines you see**, at every zoom, in Auto and every fixed grid size: piano roll, drum grid, automation, audio editor and playlist.
+- **A drag anywhere inside the selection moves it**, even after a move, in the piano roll and the drum grid.
+- **Dragging near the edge scrolls**: moving notes or drum hits, drawing a selection box, and dragging playlist clips.
+- **The selection box stays as you drew it** (snapped to the grid), and **Duplicate places the copy right after the box**, in the piano roll and the drum grid.
+
+## Pickers
+- **HONEYDEW and ORIGINAL CONTENT have their own sections** in every picker that lists both, and folders of the same name now show in each.
+
+## Mixer
+- **The Mute and Solo buttons follow automation while playing**, like the fader and the pan knob.
+
 ## Displayer
 - The window **stays in front of the keyboard at the same size** when the keyboard opens.
 - **Minimized / Maximized** shows only for Display: Window, and a maximized window has no border. **Hidden** is gone: songs that used it open with source None.

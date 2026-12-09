@@ -18,7 +18,7 @@ use crate::ui::automation;
 use crate::ui::drum_grid::edit::marks;
 use crate::ui::main_screen::Regions;
 use crate::ui::offscreen::{Offscreen, SCREEN, metrics};
-use crate::ui::piano_roll::notes::auto_grid;
+use crate::ui::piano_roll::notes::{GridSize, auto_grid};
 use crate::ui::views::{self, AppCtx, SongEdit};
 
 /// The editor's rect in the rig: its ruler from a little above the screen's top down to y 48 (so that all below it
@@ -70,7 +70,7 @@ fn sample(rate: u32, left: Vec<f32>, right: Option<Vec<f32>>) -> SampleData {
 /// The snap grid at the initial 4 U a beat (Snap on, Auto).
 fn snap() -> Option<f64> {
     Snap::default().active(
-        auto_grid(128.0, 32.0, TimeSig::default()),
+        auto_grid(128.0, 32.0, TimeSig::default(), GridSize::Auto),
         TimeSig::default(),
     )
 }
