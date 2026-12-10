@@ -6,8 +6,8 @@ use super::{AppCtx, Nav, Overlay, preset_picker};
 use crate::plugins;
 use crate::song::ModuleInstance;
 use crate::ui::modules_browser::{
-    BrowserAction, DropdownRow, InsertAt, Marks, ModulesBrowser, add_module, add_plugin, dropdown,
-    Takes, dropdown_entries, dropdown_list, dropdown_pick,
+    BrowserAction, DropdownRow, InsertAt, Marks, ModulesBrowser, Takes, add_module, add_plugin,
+    dropdown, dropdown_entries, dropdown_list, dropdown_pick,
 };
 use crate::ui::popup;
 use crate::ui::rack::{Held, Outcome, PresetTarget, hold_removal, key_layout, paste, takes};

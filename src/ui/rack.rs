@@ -2711,7 +2711,13 @@ impl RackPanel {
     /// `Clear all`, then a clear for each target ([`clear_items`]). Each pick asks first, in a popup over the dropdown
     /// ([`clear_question`]): its `Clear` clears (a final edit) and closes both; its `Cancel`, a tap outside or Escape
     /// goes back to the dropdown. A tap outside the dropdown, or Escape, closes it; so does its last target going.
-    fn clear_menu(&mut self, ui: &Ui, cx: &UiCtx, channel: &mut Channel, actions: &mut RackActions) {
+    fn clear_menu(
+        &mut self,
+        ui: &Ui,
+        cx: &UiCtx,
+        channel: &mut Channel,
+        actions: &mut RackActions,
+    ) {
         let Some((id, at)) = self.clear_menu else {
             self.clear_ask = None;
             return;

@@ -2240,11 +2240,7 @@ impl MainScreen {
         }
         // 0.0.25: `Select` starts a multi-select with the channel, or adds it (`Deselect` takes it out); the master's
         // too (0.0.30).
-        if let Some(ch) = song
-            .channels
-            .get(channel)
-            .filter(|_| !items.is_empty())
-        {
+        if let Some(ch) = song.channels.get(channel).filter(|_| !items.is_empty()) {
             let row = items.iter().filter(|i| i.col == 0).count();
             let label = match self.multi.contains(&ch.id) {
                 true => "Deselect",

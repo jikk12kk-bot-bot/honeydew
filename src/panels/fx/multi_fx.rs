@@ -60,9 +60,18 @@ pub fn panel() -> Option<Panel> {
         list(1, KINDS, Bar::Bottom).p(1).h(Size::U(1.25)),
         hstack([
             vstack([spinner(2, "LFO Rate").p(4), spinner(3, "LFO Shape").p(6)]).mb(X_ROW),
-            vstack([pad, h_slider(6, "Feedback").p(2).label_fn(x_axis).h(Size::U(X_ROW))])
-                .w(Size::Flex(5.0)),
-            v_slider(7, "Filter").p(3).label_fn(y_axis).margins(0.5, 0.0, X_ROW, 0.0),
+            vstack([
+                pad,
+                h_slider(6, "Feedback")
+                    .p(2)
+                    .label_fn(x_axis)
+                    .h(Size::U(X_ROW)),
+            ])
+            .w(Size::Flex(5.0)),
+            v_slider(7, "Filter")
+                .p(3)
+                .label_fn(y_axis)
+                .margins(0.5, 0.0, X_ROW, 0.0),
             v_slider(5, "LFO Amnt").p(5),
         ]),
     ])))
