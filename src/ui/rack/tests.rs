@@ -16,7 +16,7 @@ use honeydew_audio::instrument::KEY_LEARN;
 /// One heading per module: its name, type id and card height (UIHeight).
 const HEADINGS: [&str; 39] = [
     r#"### 2.1 Equalizer (ID 3, effect) — UIHeight 10 U"#,
-    r#"### 2.2 MultiFX (ID 4, effect) — UIHeight 9 U"#,
+    r#"### 2.2 MultiFX (ID 4, effect) — UIHeight 10.5 U"#,
     r#"### 2.3 Limiter (legacy) (ID 5, effect) — UIHeight 6 U"#,
     r#"### 2.4 Distortion (ID 6, effect) — UIHeight 5.5 U"#,
     r#"### 2.5 Graphic EQ (ID 7, effect) — UIHeight 10 U"#,
@@ -4652,7 +4652,8 @@ fn a_moved_rack_tab_keeps_to_its_bounds() {
 }
 
 /// A Modulator drives several targets (0.0.25): `Modulate recent control` adds one (not one it drives already), and
-/// each target's `Clear` removes that one alone; the menu has a `Clear` for each, or a dimmed `Clear target`.
+/// each target's `Clear` removes that one alone. The menu's `Clear` (0.0.30, dimmed with no target) opens a dropdown of
+/// `Clear all` and a `Clear` for each target, each asking first.
 #[test]
 fn a_modulator_adds_targets_and_clears_each_alone() {
     let mut modulations = Vec::new();
@@ -4683,7 +4684,7 @@ fn a_modulator_adds_targets_and_clears_each_alone() {
         labels(&[]),
         [
             ("Modulate recent control".to_owned(), false),
-            ("Clear target".to_owned(), true)
+            ("Clear".to_owned(), true)
         ]
     );
     let two = ["» Bass · Pan".to_owned(), "» Lead · Level".to_owned()];
@@ -4691,8 +4692,27 @@ fn a_modulator_adds_targets_and_clears_each_alone() {
         labels(&two),
         [
             ("Modulate recent control".to_owned(), false),
-            ("Clear Bass · Pan".to_owned(), false),
-            ("Clear Lead · Level".to_owned(), false)
+            ("Clear".to_owned(), false)
         ]
     );
+    let dropdown: Vec<(String, Option<ClearPick>)> = (clear_items(&two).into_iter())
+        .map(|i| (i.label.to_string(), i.id))
+        .collect();
+    assert_eq!(
+        dropdown,
+        [
+            ("Clear all".to_owned(), Some(ClearPick::All)),
+            ("Clear Bass · Pan".to_owned(), Some(ClearPick::One(0))),
+            ("Clear Lead · Level".to_owned(), Some(ClearPick::One(1))),
+        ]
+    );
+    let question: Vec<String> = (clear_question(ClearPick::One(1), &two).iter())
+        .map(|i| i.label.to_string())
+        .collect();
+    assert_eq!(question, ["Clear Lead · Level?", "Clear", "Cancel"]);
+    assert!(add_target(&mut modulations, 5, b));
+    assert!(clear_all(&mut modulations, 5));
+    assert_eq!(of(&modulations, 5), []);
+    assert_eq!(of(&modulations, 6), [a], "another Modulator's stays");
+    assert!(!clear_all(&mut modulations, 5));
 }

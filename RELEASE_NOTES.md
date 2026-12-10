@@ -1,17 +1,17 @@
-# Honeydew 0.0.29: free order and a collapse tab in the group rack, floating window fixes
+# Honeydew 0.0.30: master in multi-select, modules found again, fitting floating windows, MultiFX X/Y sliders, Modulator Clear menu
 
-## Multi-select group rack
-- **Reorder everything freely**: note effects are no longer pushed to the top. Every added module, note effects included, and the "Modules (n)" line can go anywhere.
-- **Cards shrink while you drag**: long-press a card's name and every card shrinks to its header bar, like in the single rack, then opens again when you let go.
-- **Collapse tab**: the group rack has the same ">" tab on its left edge as the single rack. It closes the rack; your selection stays.
-- **No "n selected" header** in the group rack any more. The "n selected ✕" pill over the playlist stays.
-
-## Displayer
-- **The Displayer panel stays in front of browsers and pickers** as soon as they open, not only after you touch the panel.
-- **The playlist ruler is see-through in Background mode** even when the side pages squeeze it, and so is the thin playlist strip left by a tall keyboard.
+## Multi-select
+- **The group rack takes the current channel's colour**, the same as the "n selected" pill and the Displayer sliders.
+- **Master can be selected too**: with Select in its long-press menu, a two-finger long-press range, or a tap while selecting. While master is in the group, Add Module lists effects only (master has no notes). Dragging a group never moves master off the top.
+- **Added modules come back**: when you select tracks, modules that every track has in the same place, with the same settings, show as shared cards again. They're read from the top down and from the bottom up, stopping at the first difference.
 
 ## Floating windows
-- **Drag a window by its buttons too**: the ✕, the minimize button and the mouse button move the window when dragged (a tap still works as before), so a window pushed to the side can be brought back.
-- **One minimize button**: `–` turns into `□` in the same place when the window is minimized.
-- **Lemon plugins fit the window**: resizing a floating Lemon window scales the whole plugin to fit inside it, keeping its shape, instead of cutting it off.
-- **The virtual mouse cursor stays inside the window.**
+- **Every module fits its window**: resizing a floating window scales the whole card down to fit, keeping its shape, for built-in modules as well as Lemon plugins. No more cut-off cards or scrolling.
+- **No more flickering preset names** ("default" ↔ "defa…") on Lemon plugins at some window sizes.
+- **Float is dimmed again** in the side rack while that module already has a floating window.
+
+## MultiFX
+- **X and Y sliders**: X is a horizontal slider under the pad and Y a vertical slider beside it, named after the FX Kind's axes. Long-press them for automation clips, MIDI CC and the Modulator's "Modulate recent control". The card is 1.5 U taller.
+
+## Modulator
+- **"Clear" in the ≡ menu** opens a dropdown, like Sidechain: "Clear all", then one Clear per linked control. Each asks to confirm first: Clear clears it and closes the menu; Cancel goes back to the dropdown.

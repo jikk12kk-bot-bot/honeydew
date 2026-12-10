@@ -807,6 +807,8 @@ impl Slots {
                     .map(|c| c.rack.modules.iter().map(|m| m.instance_id).collect())
                     .unwrap_or_default();
                 let split = app.song.split_rack(*channel, pad);
+                self.modules_browser.group = (self.rack.multi_add)
+                    .map(|_| crate::ui::multi_select::takes(&self.rack.multi, app.song));
                 let nav = modules_browser::show(
                     &mut self.modules_browser,
                     &mut self.preset_picker,

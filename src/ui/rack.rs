@@ -159,7 +159,9 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         52 => 8.5,
         // Effects and note effects.
         3 | 7 | 26 | 30 | 51 => 10.0,
-        4 | 35 | 36 | 43 | 46 => 9.0,
+        35 | 36 | 43 | 46 => 9.0,
+        // MultiFX: 1.5 U more for its X slider (0.0.30).
+        4 => 10.5,
         5 | 9 | 28 | 48 | 49 => 6.0,
         6 | 10 | 11 | 15 | 18 => 5.5,
         8 => 7.5,
@@ -515,10 +517,10 @@ pub enum CardAction {
     SetFullRange,
     /// `Sidechain`: a module that takes a key; opens its source menu ([`RackPanel::key_menu`]).
     Sidechain,
-    /// A Modulator's `Modulate recent control` (a controller's `Link recent control`), which adds a target, and the
-    /// `Clear` of its `k`th target ([`modulator_menu`]).
+    /// A Modulator's `Modulate recent control` (a controller's `Link recent control`), which adds a target, and its
+    /// `Clear`, which opens the dropdown of its clears ([`modulator_menu`], [`RackPanel::clear_menu`]).
     Modulate,
-    ClearTarget(usize),
+    ClearMenu,
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
     /// `Float`: the module in a floating window of its own, over any view (0.0.25).
@@ -595,7 +597,7 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         CardAction::SetRange
         | CardAction::Sidechain
         | CardAction::Modulate
-        | CardAction::ClearTarget(_)
+        | CardAction::ClearMenu
         | CardAction::NewFromSamples
         | CardAction::Float => Outcome::Nothing,
         // The engine reads the key range at build.
@@ -918,16 +920,16 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
 }
 
 /// A Modulator's ≡ menu items after [`card_menu`]'s, under `Sidechain`: `Modulate recent control`, enabled while there
-/// is a recent control, which adds it to the targets (0.0.25: several, all at the one Amount), then a `Clear` for each
-/// of its `targets` ([`modulation_names`]), or a dimmed `Clear target` while it has none. A `controller` plugin's
-/// (0.4.9: its output drives the param, `audio_engine::modulation`), which has no `Sidechain`, are `Link recent
-/// control` and the `Clear`s there.
+/// is a recent control, which adds it to the targets (0.0.25: several, all at the one Amount), then `Clear` (0.0.30),
+/// enabled while it has `targets` ([`modulation_names`]), which opens their dropdown in the menu's place, as `Sidechain`
+/// does ([`RackPanel::clear_menu`]). A `controller` plugin's (0.4.9: its output drives the param,
+/// `audio_engine::modulation`), which has no `Sidechain`, are `Link recent control` and the `Clear` there.
 fn modulator_menu(
     recent: bool,
     targets: &[String],
     controller: bool,
 ) -> Vec<PopupItem<CardAction>> {
-    let item = |action, row, label: String, enabled: bool| PopupItem {
+    let item = |action, row, label: &'static str, enabled: bool| PopupItem {
         disabled: !enabled,
         ..PopupItem::new(action, 0, row, label)
     };
@@ -935,23 +937,58 @@ fn modulator_menu(
         true => (4, "Link recent control"),
         false => (5, "Modulate recent control"),
     };
-    let mut items = vec![item(CardAction::Modulate, row, link.to_owned(), recent)];
-    if targets.is_empty() {
-        items.push(item(
-            CardAction::ClearTarget(0),
-            row + 1,
-            "Clear target".to_owned(),
-            false,
-        ));
-    }
-    for (k, name) in targets.iter().enumerate() {
-        let label = match name.strip_prefix("» ") {
+    vec![
+        item(CardAction::Modulate, row, link, recent),
+        item(CardAction::ClearMenu, row + 1, "Clear", !targets.is_empty()),
+    ]
+}
+
+/// What a Modulator's `Clear` dropdown clears ([`RackPanel::clear_menu`]): every target, or its `k`th.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearPick {
+    All,
+    One(usize),
+}
+
+/// What a `Clear` dropdown's item of `pick` reads, for `targets` ([`modulation_names`]): `Clear all`, or `Clear
+/// <channel> · <param>` (`Clear target` for one whose param is gone).
+fn clear_label(pick: ClearPick, targets: &[String]) -> String {
+    match pick {
+        ClearPick::All => "Clear all".to_owned(),
+        ClearPick::One(k) => match targets.get(k).and_then(|n| n.strip_prefix("» ")) {
             Some(name) => format!("Clear {name}"),
             None => "Clear target".to_owned(),
-        };
-        items.push(item(CardAction::ClearTarget(k), row + 1 + k, label, true));
+        },
     }
-    items
+}
+
+/// A Modulator's `Clear` dropdown (0.0.30): `Clear all`, then a clear for each of its `targets`, in their order.
+fn clear_items(targets: &[String]) -> Vec<PopupItem<ClearPick>> {
+    let picks = std::iter::once(ClearPick::All).chain((0..targets.len()).map(ClearPick::One));
+    (picks.enumerate())
+        .map(|(row, pick)| PopupItem::new(pick, 0, row, clear_label(pick, targets)))
+        .collect()
+}
+
+/// The question a `Clear` dropdown's pick asks first: its line, then `Clear` (`true`) and `Cancel`.
+fn clear_question(pick: ClearPick, targets: &[String]) -> Vec<PopupItem<bool>> {
+    let line = match pick {
+        ClearPick::All => "Clear all targets?".to_owned(),
+        ClearPick::One(_) => format!("{}?", clear_label(pick, targets)),
+    };
+    vec![
+        PopupItem::header(0, 0, line),
+        PopupItem::new(true, 0, 1, "Clear"),
+        PopupItem::new(false, 0, 2, "Cancel"),
+    ]
+}
+
+/// The Modulator `modulator` of a channel whose targets are `modulations` stops driving all of them (0.0.30); whether
+/// it drove any.
+pub fn clear_all(modulations: &mut Vec<Modulation>, modulator: i32) -> bool {
+    let before = modulations.len();
+    modulations.retain(|m| m.modulator != modulator);
+    modulations.len() != before
 }
 
 /// A DW Sampler's ≡ menu item after [`card_menu`]'s, under `Set Range` (and `Set Full Range` while it shows):
@@ -1589,6 +1626,9 @@ pub struct RackPanel {
     out_menu: Option<Pos2>,
     /// The open sidechain menu: its card and its centre ([`Self::key_menu`]).
     key_menu: Option<(i32, Pos2)>,
+    /// A Modulator's open `Clear` dropdown: its card and its centre, and the pick it asks about ([`Self::clear_menu`]).
+    clear_menu: Option<(i32, Pos2)>,
+    clear_ask: Option<ClearPick>,
     /// The drum channel (its id) whose pads dropdown the open sidechain menu shows.
     key_drum: Option<i32>,
     /// The sidechain menu's row last tapped: a double tap closes the menu only on that same row.
@@ -2667,6 +2707,65 @@ impl RackPanel {
         }
     }
 
+    /// A Modulator's (or a controller's) open `Clear` dropdown (0.0.30), in its ≡ menu's place as `Sidechain`'s:
+    /// `Clear all`, then a clear for each target ([`clear_items`]). Each pick asks first, in a popup over the dropdown
+    /// ([`clear_question`]): its `Clear` clears (a final edit) and closes both; its `Cancel`, a tap outside or Escape
+    /// goes back to the dropdown. A tap outside the dropdown, or Escape, closes it; so does its last target going.
+    fn clear_menu(
+        &mut self,
+        ui: &Ui,
+        cx: &UiCtx,
+        channel: &mut Channel,
+        actions: &mut RackActions,
+    ) {
+        let Some((id, at)) = self.clear_menu else {
+            self.clear_ask = None;
+            return;
+        };
+        let targets: Vec<String> = (self.modulations.iter())
+            .filter(|(m, _)| *m == id)
+            .map(|(_, name)| name.clone())
+            .collect();
+        if channel.rack.get(id).is_none() || targets.is_empty() {
+            (self.clear_menu, self.clear_ask) = (None, None);
+            return;
+        }
+        let ctx = ui.ctx();
+        let bounds = ctx.content_rect();
+        let menu = ui.id().with(("clear menu", id));
+        let items = clear_items(&targets);
+        // The question first (it takes Escape), over the dropdown, which waits under it.
+        if let Some(pick) = self.clear_ask {
+            let ask = menu.with("ask");
+            let r = popup::show(ctx, ask, at, bounds, &clear_question(pick, &targets), cx);
+            popup::show(ctx, menu, at, bounds, &items, cx);
+            popup::raise(ctx, ask);
+            match r.selected {
+                Some(true) => {
+                    let modulations = &mut channel.file.modulations;
+                    actions.replace_song |= match pick {
+                        ClearPick::All => clear_all(modulations, id),
+                        ClearPick::One(k) => clear_target(modulations, id, k),
+                    };
+                    (self.clear_menu, self.clear_ask) = (None, None);
+                }
+                Some(false) => self.clear_ask = None,
+                None if r.close => self.clear_ask = None,
+                None => return,
+            }
+            ctx.request_repaint();
+            return;
+        }
+        let r = popup::show(ctx, menu, at, bounds, &items, cx);
+        if let Some(pick) = r.selected {
+            self.clear_ask = Some(pick);
+            ctx.request_repaint();
+        } else if r.close {
+            self.clear_menu = None;
+            ctx.request_repaint();
+        }
+    }
+
     /// The open sidechain menu of a card's module: `Off`, then each channel that may key it ([`SendTarget::key`]) by
     /// name, and each drum channel whose pads may key it alone ([`ModuleInstance::key_pad`]; the rack's own channel's
     /// first, and those are only that). Every row is a pick ([`popup::picks`]): a tap picks and keeps the menu open, a
@@ -3400,6 +3499,7 @@ impl RackPanel {
         self.midi_menu(ui, cx, channel, actions);
         self.out_menu(ui, cx, channel, actions);
         self.key_menu(ui, cx, channel, actions);
+        self.clear_menu(ui, cx, channel, actions);
         let ctx = ui.ctx();
         let screen = ctx.content_rect();
         if let Some((id, at)) = self.card_menu {
@@ -3409,9 +3509,9 @@ impl RackPanel {
             };
             let keyed = module.takes_key();
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
-            // A module floats once (0.0.26): its window's own `Float` is dimmed; the side rack's brings the open window in
-            // front (0.0.27).
-            if self.floating {
+            // A module floats once (0.0.26): its `Float` is dimmed while it has a window, the window's own and the side
+            // rack's (0.0.30).
+            if self.floating || self.floated.contains(&(channel.id, id)) {
                 for item in (items.iter_mut()).filter(|i| i.id == Some(CardAction::Float)) {
                     item.disabled = true;
                 }
@@ -3460,9 +3560,12 @@ impl RackPanel {
                 Some(CardAction::Modulate) => self
                     .recent
                     .is_some_and(|to| add_target(modulations, id, to)),
-                Some(CardAction::ClearTarget(k)) => clear_target(modulations, id, k),
                 _ => false,
             };
+            if selected == Some(CardAction::ClearMenu) {
+                (self.clear_menu, self.clear_ask) = (Some((id, at)), None);
+                self.card_menu = None;
+            }
             if selected == Some(CardAction::SetRange) {
                 // One key-learn at a time: another card's ends.
                 if let Some((other, _)) = self.learning.replace((id, None)) {
