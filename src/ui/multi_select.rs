@@ -82,6 +82,16 @@ pub fn adds(type_id: u16) -> bool {
         && module_spec(type_id).is_some_and(|s| matches!(s.role, Role::Effect | Role::NoteEffect))
 }
 
+/// What a group view's `Add Module` lists (0.0.30): what every member's rack takes, note effects at most (an
+/// instrument is never added, [`adds`]). With the master (or an audio channel) among them, effects only.
+pub fn takes(members: &[Member], song: &Song) -> crate::ui::modules_browser::Takes {
+    use crate::ui::modules_browser::Takes;
+    (members.iter())
+        .filter_map(|m| song.channels.iter().find(|c| c.id == m.0))
+        .map(crate::ui::rack::takes)
+        .fold(Takes::NoteEffects, std::cmp::min)
+}
+
 /// Where a group view's add goes (0.0.26): `Add Module`'s at the bottom, after everything; the line's `Insert above` /
 /// `Insert below` before or after every member's existing modules. A note effect goes there too (0.0.29), as any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,15 +127,15 @@ fn is_note(m: &ModuleInstance) -> bool {
 }
 
 impl Group {
-    /// The group of `members`: a new one (the line alone) once they changed; added lines whose copies are all gone
-    /// (deleted elsewhere, an undo) go.
+    /// The group of `members`: a new one once they changed, its lines what their racks share ([`Self::found`]); added
+    /// lines whose copies are all gone (deleted elsewhere, an undo) go.
     pub fn sync(&mut self, members: &[Member], song: &Song) {
         let same =
             members.len() == self.members.len() && members.iter().all(|m| self.members.contains(m));
         if !same || self.items.is_empty() {
             *self = Group {
                 members: members.to_vec(),
-                items: vec![GroupItem::Line],
+                items: Self::found(members, song),
             };
             return;
         }
@@ -142,6 +152,71 @@ impl Group {
         if !self.items.contains(&GroupItem::Line) {
             self.items.insert(0, GroupItem::Line);
         }
+    }
+
+    /// The lines of a new group of `members` (0.0.30): what every member's rack has in the same place, read from the
+    /// top and then from the bottom of their effects (instruments aside), each module an added line of its own, the
+    /// line standing for what lies between. Each read stops at the first place where a member has none, or a module
+    /// of another type, with other settings, or one the group view does not add ([`adds`]): so a group's adds come
+    /// back once its channels are selected again.
+    fn found(members: &[Member], song: &Song) -> Vec<GroupItem> {
+        let mut chains: Vec<(Member, Vec<&ModuleInstance>)> = Vec::new();
+        for &member in members {
+            let (channel_id, pad) = member;
+            let Some(ch) = song.channels.iter().find(|c| c.id == channel_id) else {
+                continue;
+            };
+            let chain = (ch.rack.modules.iter())
+                .filter(|m| m.pad == pad && !crate::ui::rack::is_instrument_type(m.type_id))
+                .collect();
+            chains.push((member, chain));
+        }
+        let same = |a: &ModuleInstance, b: &ModuleInstance| {
+            a.type_id == b.type_id
+                && a.params == b.params
+                && a.common == b.common
+                && a.file.custom_data == b.file.custom_data
+        };
+        // The modules at `at` (an index into each chain) when they all match, as an added line.
+        let line_at = |at: &dyn Fn(usize) -> Option<usize>| -> Option<GroupItem> {
+            let (_, first) = chains.first()?;
+            let m = *first.get(at(first.len())?)?;
+            let mut ids = Vec::new();
+            for (member, chain) in &chains {
+                let other = *chain.get(at(chain.len())?)?;
+                if !adds(other.type_id) || !same(m, other) {
+                    return None;
+                }
+                ids.push((*member, other.instance_id));
+            }
+            Some(GroupItem::Added {
+                title: m.title().to_owned(),
+                note: is_note(m),
+                ids,
+            })
+        };
+        let shortest = chains.iter().map(|(_, c)| c.len()).min().unwrap_or(0);
+        let mut top = Vec::new();
+        while top.len() < shortest {
+            let k = top.len();
+            match line_at(&|_| Some(k)) {
+                Some(item) => top.push(item),
+                None => break,
+            }
+        }
+        let mut bottom = Vec::new();
+        while top.len() + bottom.len() < shortest {
+            let k = bottom.len();
+            match line_at(&|len| len.checked_sub(k + 1)) {
+                Some(item) => bottom.push(item),
+                None => break,
+            }
+        }
+        bottom.reverse();
+        top.into_iter()
+            .chain([GroupItem::Line])
+            .chain(bottom)
+            .collect()
     }
 
     /// The line's index in [`Self::items`].
@@ -476,8 +551,25 @@ mod tests {
         song.channels[2].rack.remove(fx_ids[1]);
         group.sync(&members, &song);
         assert_eq!(group.items.len(), 3);
-        // Other members: a new group.
+        // Other members: a new group, of what their racks share from the top (0.0.30): one rack, all of it.
         group.sync(&members[..1], &song);
-        assert_eq!(group.items, [GroupItem::Line]);
+        assert_eq!(group.line(), 3);
+        // Selected again: the adds come back. Channel 1 is fx2 note old, channel 2 fx2 note.
+        group.sync(&members, &song);
+        assert_eq!(group.line(), 2);
+        assert!(matches!(&group.items[0], GroupItem::Added { ids, .. } if ids.len() == 2));
+        // Other settings stop the read from the top; the one from the bottom goes on.
+        let old_id = (song.channels[1].rack.modules.iter())
+            .find(|m| m.type_id == old)
+            .map(|m| m.instance_id)
+            .unwrap();
+        song.channels[1].rack.remove(old_id);
+        let first = &mut song.channels[2].rack.modules[0];
+        assert_eq!(first.type_id, fx2);
+        first.params[0] = if first.params[0] > 0.5 { 0.0 } else { 1.0 };
+        group.sync(&members[..1], &song);
+        group.sync(&members, &song);
+        assert_eq!(group.line(), 0);
+        assert_eq!(group.items.len(), 2, "{:?}", group.items);
     }
 }

@@ -1,11 +1,11 @@
 //! Floating module windows (0.0.25): a card's `Float` puts its module in a window of its own, in front of any view.
 //! Any number can be open, each once per module (its `Float` is dimmed meanwhile). A window's title bar (channel and
 //! module name) moves it, a drag on its buttons too (0.0.29); its edges resize it (0.0.26): the left or right one the
-//! width, which zooms the card (its look kept), the bottom one the height, which shows less or more of the card (a
-//! wheel or the bar at its right scrolls it), a bottom corner both; a Lemon editor's picture fits the window instead,
-//! whole and in its proportions (0.0.29). Its ✕, at the bar's left, far from the card's ≡, closes it; its `–` collapses
-//! it to the title bar, and in the same place its `□` brings it back (0.0.29). It closes by itself once its module or channel is gone. It
-//! draws the song's module each frame, so an edit from anywhere (the rack, automation, MCP) shows at once. Windows are
+//! width, which zooms the card (its look kept), the bottom one the height, a bottom corner both. The card fits the
+//! window, whole and in its proportions, smaller where the window is (0.0.29 a Lemon editor's, 0.0.30 every one). Its
+//! ✕, at the bar's left, far from the card's ≡, closes it; its `–` collapses it to the title bar, and in the same
+//! place its `□` brings it back (0.0.29). It closes by itself once its module or channel is gone. It draws the song's
+//! module each frame, so an edit from anywhere (the rack, automation, MCP) shows at once. Windows are
 //! the app's, not the song's: a song that opens starts with none.
 //!
 //! They draw in the views' layer, after the views, the side rack and the corner buttons, before every other overlay
@@ -37,8 +37,6 @@ const TITLE: f32 = 1.25;
 const FOOT: f32 = 0.75;
 /// The side edges' grab, in U, half inside the window.
 const EDGE: f32 = 0.5;
-/// The scroll bar's width, in U, while the card is taller than the window shows.
-const SCROLL: f32 = 0.35;
 /// The least card height shown, in U.
 const LEAST: f32 = 2.0;
 /// The most of the room above the keyboard a window's card takes as it opens.
@@ -60,8 +58,8 @@ pub struct Window {
     zoom: f32,
     /// The card's shown height in points, once a bottom edge set it (0.0.26); else the card's own.
     body: Option<f32>,
-    /// How far the card is scrolled up in it, in points.
-    scroll: f32,
+    /// The card's scale, in device pixels per U, while it fits a window smaller than it (0.0.30, [`show`]).
+    fit_px: Option<f32>,
     /// Collapsed to its title bar (0.0.26).
     minimized: bool,
     /// A Lemon editor's virtual mouse is on, and where its Left and Right buttons were moved to (their centre as a
@@ -100,7 +98,7 @@ impl State {
             at,
             zoom: 1.0,
             body: None,
-            scroll: 0.0,
+            fit_px: None,
             minimized: false,
             mouse: false,
             buttons: None,
@@ -209,7 +207,8 @@ pub fn show(
         let Some(module) = app.song.channels[channel].rack.get(w.instance_id) else {
             continue;
         };
-        let natural = (w.rack.card_units(module) * wm.u_px()).round() / ppp;
+        let units = w.rack.card_units(module);
+        let natural = (units * wm.u_px()).round() / ppp;
         let lemon = crate::ui::rack::lemon_plugin(module).is_some();
         let title = format!("{} · {}", app.song.channels[channel].name, module.title());
         let hue = app.song.channels[channel].hue;
@@ -270,31 +269,24 @@ pub fn show(
         }
         let mut nav = None;
         if !w.minimized {
-            // The card, scrolled in the room it has; a Lemon editor's fits it instead (0.0.29): the whole card at
-            // most the view's height, smaller in its proportions and centred, never cut or scrolled.
+            // The card fits the room it has (0.0.29 a Lemon editor's, 0.0.30 every one): whole, at most its own size,
+            // smaller in its proportions and centred, never cut or scrolled. Its scale is whole pixels per U and moves
+            // only once the room has a pixel more or less for it, so a card whose height follows its scale (a Lemon
+            // editor's) settles instead of going back and forth between two (its preset name with it).
             let view = Rect::from_min_size(pos2(rect.left(), bar.bottom()), vec2(width, shown_h));
-            let fit = match lemon {
-                true => (shown_h / natural.max(1e-3)).min(1.0),
-                false => 1.0,
+            let full = wm.u_px();
+            let target = full * shown_h / natural.max(1e-3);
+            let fit_px = match w.fit_px {
+                _ if target >= full => full,
+                Some(px) if px <= target + 0.5 && px >= target - 1.5 => px,
+                _ => target.floor().max(1.0),
             };
-            let cm = wm.scaled(fit);
-            let over = match lemon {
-                true => 0.0,
-                false => (natural - shown_h).max(0.0),
-            };
-            w.scroll = w.scroll.clamp(0.0, over);
-            let scroll_w = if over > 0.0 { wm.u(SCROLL) } else { 0.0 };
-            if over > 0.0 && ui.rect_contains_pointer(view) {
-                let wheel = ctx.input(|i| i.smooth_scroll_delta.y);
-                w.scroll = (w.scroll - wheel).clamp(0.0, over);
-            }
-            let card = match lemon {
-                true => Rect::from_min_size(
-                    pos2(view.center().x - width * fit / 2.0, view.top()),
-                    vec2(width * fit, natural * fit),
-                ),
-                false => Rect::from_min_size(view.min - vec2(0.0, w.scroll), vec2(width, natural)),
-            };
+            w.fit_px = Some(fit_px);
+            let cm = wm.scaled(fit_px / full);
+            let card_w = (COLUMN * cm.u_px()).round() / ppp;
+            let card_h = (units * cm.u_px()).round() / ppp;
+            let left = ((view.center().x - card_w / 2.0) * ppp).round() / ppp;
+            let card = Rect::from_min_size(pos2(left, view.top()), vec2(card_w, card_h));
             w.rack.recent = main.recent;
             // Full screen, the editor is driven there: the window paints its last frame, as the side rack does.
             w.rack.full = main.full;
@@ -336,19 +328,6 @@ pub fn show(
                     let r = super::lemon_editor::buttons_rect(view, Some(at), &wm);
                     w.buttons = Some(super::lemon_editor::fraction(view, r.center()));
                 }
-            }
-            if over > 0.0 {
-                let track = Rect::from_min_max(pos2(view.right() - scroll_w, view.top()), view.max);
-                let r = ui.interact(track, id.with("scroll"), Sense::drag());
-                if r.dragged() {
-                    w.scroll = (w.scroll + r.drag_delta().y * natural / shown_h).clamp(0.0, over);
-                }
-                let thumb_h = (track.height() * shown_h / natural).max(wm.u(1.0));
-                let top = track.top() + (track.height() - thumb_h) * w.scroll / over;
-                let thumb = Rect::from_min_size(pos2(track.left(), top), vec2(scroll_w, thumb_h));
-                let text = colors.text.to_color32();
-                painter.rect_filled(track, 0.0, text.gamma_multiply(0.1));
-                painter.rect_filled(thumb.shrink(1.0), scroll_w / 2.0, text.gamma_multiply(0.5));
             }
             // The bottom bar: its corners resize both ways, the rest the height.
             let foot = Rect::from_min_size(pos2(rect.left(), view.bottom()), vec2(width, foot_h));

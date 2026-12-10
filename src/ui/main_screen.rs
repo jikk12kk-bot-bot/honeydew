@@ -894,7 +894,7 @@ impl MainScreen {
                 for &(i, _) in placed.iter().filter(|p| p.1 >= lo && p.1 <= hi) {
                     let t = &tracks[i];
                     let id = (app.song.channels.get(t.channel))
-                        .filter(|_| t.folder_row.is_none() && t.channel != 0)
+                        .filter(|_| t.folder_row.is_none())
                         .map(|c| c.id);
                     if let Some(id) = id.filter(|id| !ids.contains(id)) {
                         ids.push(id);
@@ -1382,6 +1382,7 @@ impl MainScreen {
                     // A channel selected with others brings them along (0.0.25), folders as they are.
                     let selected: Vec<usize> = (self.multi.iter())
                         .filter_map(|id| app.song.channels.iter().position(|c| c.id == *id))
+                        .filter(|&c| c != 0)
                         .collect();
                     if !whole && selected.len() > 1 && selected.contains(&channel) {
                         actions.folder_drop = None;
@@ -1419,7 +1420,8 @@ impl MainScreen {
         }
     }
 
-    /// While a selected channel's header drags (not a folder row's), the selected channels (0.0.26): they move with it.
+    /// While a selected channel's header drags (not a folder row's), the selected channels (0.0.26): they move with it;
+    /// not the master, which stays on top (0.0.30).
     fn group_keys(&self, song: &Song, tracks: &[TrackRow]) -> Vec<usize> {
         let Some(t) = (self.hold.as_ref())
             .filter(|h| h.dragging)
@@ -1435,7 +1437,7 @@ impl MainScreen {
         let mut keys = Vec::new();
         for t in tracks
             .iter()
-            .filter(|t| t.folder_row.is_none() && selected(t.channel))
+            .filter(|t| t.folder_row.is_none() && t.channel != 0 && selected(t.channel))
         {
             if !keys.contains(&t.channel) {
                 keys.push(t.channel);
@@ -1444,10 +1446,10 @@ impl MainScreen {
         keys
     }
 
-    /// A header tap while channels are selected together: it adds or takes out its channel (not the master's, not a
-    /// folder row's). Whether it did.
+    /// A header tap while channels are selected together: it adds or takes out its channel (the master's too, 0.0.30;
+    /// not a folder row's). Whether it did.
     fn multi_tap(&mut self, song: &Song, channel: usize, folder: bool) -> bool {
-        if self.multi.is_empty() || folder || channel == 0 {
+        if self.multi.is_empty() || folder {
             return false;
         }
         let Some(id) = song.channels.get(channel).map(|c| c.id) else {
@@ -2236,11 +2238,12 @@ impl MainScreen {
             let col = items.iter().map(|i| i.col + 1).max().unwrap_or(0);
             items.extend(folder_items(song, channel, col));
         }
-        // 0.0.25: `Select` starts a multi-select with the channel, or adds it (`Deselect` takes it out).
+        // 0.0.25: `Select` starts a multi-select with the channel, or adds it (`Deselect` takes it out); the master's
+        // too (0.0.30).
         if let Some(ch) = song
             .channels
             .get(channel)
-            .filter(|_| channel != 0 && !items.is_empty())
+            .filter(|_| !items.is_empty())
         {
             let row = items.iter().filter(|i| i.col == 0).count();
             let label = match self.multi.contains(&ch.id) {

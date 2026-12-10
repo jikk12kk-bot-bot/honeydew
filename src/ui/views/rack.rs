@@ -293,7 +293,8 @@ pub fn show_in(
     let group = (place.solo.is_none() && !state.multi.is_empty()).then(|| {
         state.group.sync(&state.multi, app.song);
         crate::ui::rack::GroupShown {
-            hue: crate::ui::rack::group::top_hue(&state.multi, app.song),
+            // The current channel's colour, as the "n selected" pill's and the Displayer's sliders' (0.0.30).
+            hue: app.song.channels[channel].hue,
             lines: crate::ui::rack::group::lines(&state.group, app.song),
         }
     });

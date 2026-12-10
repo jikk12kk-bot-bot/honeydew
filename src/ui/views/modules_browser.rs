@@ -7,7 +7,7 @@ use crate::plugins;
 use crate::song::ModuleInstance;
 use crate::ui::modules_browser::{
     BrowserAction, DropdownRow, InsertAt, Marks, ModulesBrowser, add_module, add_plugin, dropdown,
-    dropdown_entries, dropdown_list, dropdown_pick,
+    Takes, dropdown_entries, dropdown_list, dropdown_pick,
 };
 use crate::ui::popup;
 use crate::ui::rack::{Held, Outcome, PresetTarget, hold_removal, key_layout, paste, takes};
@@ -36,6 +36,9 @@ pub struct State {
     /// The module dropdown's open category, by name: kept when it closes, so the next opening shows it open again
     /// (where the channel has it).
     dropdown_open: Option<String>,
+    /// A multi-select's group view adds (0.0.30): what every selected rack takes
+    /// ([`crate::ui::multi_select::takes`]), listed instead of the channel's. The views set it each frame.
+    pub(crate) group: Option<Takes>,
 }
 
 /// Draws the browser, modal, over the left of the screen. A pick adds the module to `channel`'s rack at `at` (an
@@ -87,7 +90,7 @@ pub fn show(
     state.pass = pass;
     let action = match app.song.channels.get(channel) {
         Some(ch) => {
-            let action = state.browser.show(ui.ctx(), &app.cx, takes(ch));
+            let action = (state.browser).show(ui.ctx(), &app.cx, state.group.unwrap_or(takes(ch)));
             // Where it is scrolled, for the next opening: kept as it draws, so any close keeps it.
             if let Some(scroll) = state.browser.scroll() {
                 let (first, moved) = state.first.get_or_insert((scroll, false));
@@ -146,7 +149,7 @@ fn show_dropdown(
         pinned: app.settings.pinned_modules.clone(),
         recent: app.settings.recent_modules.clone(),
     };
-    let (actions, categories) = dropdown(takes(ch), &marks);
+    let (actions, categories) = dropdown(state.group.unwrap_or(takes(ch)), &marks);
     let open =
         (state.dropdown_open.as_ref()).and_then(|o| categories.iter().position(|c| c.0 == *o));
     let items = dropdown_list(&actions, &categories, open);

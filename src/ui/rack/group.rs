@@ -24,7 +24,7 @@ const LINE: f32 = 1.75;
 const GAP: f32 = 0.25;
 const INSET: f32 = 0.5;
 
-/// What the group view shows: the top selected channel's hue and its lines in order.
+/// What the group view shows: the current channel's hue (0.0.30) and its lines in order.
 #[derive(Clone, Debug, Default)]
 pub struct GroupShown {
     pub hue: f32,
@@ -413,12 +413,4 @@ pub fn lines(group: &crate::ui::multi_select::Group, song: &crate::song::Song) -
             }
         })
         .collect()
-}
-
-/// The colour a group view header takes is the top selected channel's: of `members`, the one first in `song`'s
-/// channels.
-pub fn top_hue(members: &[crate::ui::multi_select::Member], song: &crate::song::Song) -> f32 {
-    (song.channels.iter())
-        .find(|c| members.iter().any(|m| m.0 == c.id))
-        .map_or(0.0, |c| c.hue)
 }
