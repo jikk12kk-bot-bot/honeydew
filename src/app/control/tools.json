@@ -32,7 +32,7 @@
  {
   "name": "set_song",
   "title": "Set song settings",
-  "description": "Set the title, the tempo, the time signature (beats per bar, steps per beat), the project key and scale (the piano roll's scale lock and the chord keyboard follow it) and the play loop, as one undoable step. Give only what changes.",
+  "description": "Set the title, the tempo, the time signature (beats per bar, steps per beat), the project key and scale (the piano roll's scale lock and the chord keyboard follow it), the play loop and the sections (named parts on the ruler: Intro, Verse, Drop…; get_song lists them), as one undoable step. Give only what changes.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -77,6 +77,34 @@
     },
     "clear_loop": {
      "type": "boolean"
+    },
+    "sections": {
+     "type": "array",
+     "maxItems": 256,
+     "description": "All the song's sections, replacing the ones there ([] removes them). Bars are zero-based, end exclusive; a section named as one there keeps its colour.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "start_bar": {
+        "type": "number",
+        "minimum": 0
+       },
+       "end_bar": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 4096
+       }
+      },
+      "required": [
+       "name",
+       "start_bar",
+       "end_bar"
+      ],
+      "additionalProperties": false
+     }
     }
    },
    "additionalProperties": false
@@ -848,7 +876,7 @@
           },
           "slide": {
            "type": "boolean",
-           "description": "Pitched tracks: a slide note, which the notes sounding glide to."
+           "description": "Pitched tracks: a slide note. It makes no sound of its own (no new note starts): the highest non-slide note already sounding when it starts glides to its key (pan and velocity too) over the slide note's length, and stays there. Overlap it with a held note; with nothing sounding it does nothing."
           },
           "pitch_semitones": {
            "type": "number",
@@ -1014,7 +1042,7 @@
        },
        "slide": {
         "type": "boolean",
-        "description": "Pitched tracks: a slide note, which the notes sounding glide to."
+        "description": "Pitched tracks: a slide note. It makes no sound of its own (no new note starts): the highest non-slide note already sounding when it starts glides to its key (pan and velocity too) over the slide note's length, and stays there. Overlap it with a held note; with nothing sounding it does nothing."
        },
        "pitch_semitones": {
         "type": "number",
@@ -1070,7 +1098,7 @@
        },
        "slide": {
         "type": "boolean",
-        "description": "Pitched tracks: a slide note, which the notes sounding glide to."
+        "description": "Pitched tracks: a slide note. It makes no sound of its own (no new note starts): the highest non-slide note already sounding when it starts glides to its key (pan and velocity too) over the slide note's length, and stays there. Overlap it with a held note; with nothing sounding it does nothing."
        },
        "pitch_semitones": {
         "type": "number",
@@ -1396,6 +1424,68 @@
   },
   "annotations": {
    "title": "List samples",
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "analyze_audio",
+  "title": "Analyze audio",
+  "description": "Measure what you cannot hear: renders offline (as an export does; nothing changes) and reads back loudness per bar (LUFS, RMS, peak; integrated LUFS), the low end (30-80 Hz against 80-200 Hz), the tone (spectrum tilt; the 200-500 Hz and 2-5 kHz bands against the whole), what rings on in the gaps between hits, stereo correlation and width per section, onsets per bar, and a spectrogram (about 24 log bands x a column a bar or time slice, as dB numbers, and/or as a PNG image). Targets: bars of the song (start_bar and bars, zero-based; by default the play loop, else the song's first 64 bars), the mix or one channel alone (channel_id) with its rack and what it sends to; one note (note, a MIDI key) of a synth channel or one hit (pad) of a Drums channel's pad (channel_id, held note_beats, then 4 beats of tail); or a sample file (sample, a path or name from list_samples). At most 64 bars or 120 seconds a call. how_to_read in the answer explains the numbers.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "channel_id": {
+     "type": "integer",
+     "description": "A channel alone (with its rack and sends); with note or pad, the channel that plays it. Omit (or 0) for the mix."
+    },
+    "start_bar": {
+     "type": "number",
+     "minimum": 0,
+     "description": "The first bar, zero-based."
+    },
+    "bars": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "maximum": 64,
+     "description": "How many bars."
+    },
+    "note": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 127,
+     "description": "A MIDI key the channel's instrument plays alone (60 = middle C)."
+    },
+    "pad": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "A Drums channel's pad (get_drum_pads) hit alone."
+    },
+    "note_beats": {
+     "type": "number",
+     "minimum": 0.05,
+     "maximum": 16,
+     "description": "How long the note or hit is held (default 2 beats)."
+    },
+    "sample": {
+     "type": "string",
+     "description": "A sample file, as list_samples shows it."
+    },
+    "format": {
+     "type": "string",
+     "enum": [
+      "both",
+      "numbers",
+      "image"
+     ],
+     "description": "The spectrogram as dB numbers, as an image, or both (default)."
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Analyze audio",
    "readOnlyHint": true,
    "openWorldHint": false
   }

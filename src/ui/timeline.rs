@@ -631,7 +631,9 @@ impl RangeSelect {
             c.control_fill
         };
         let painter = ui.painter_at(at.strip);
-        painter.rect_filled(rect, 0.0, fill.to_color32());
+        // See-through over the Displayer's background as the ruler under it is, at every zoom (0.0.31).
+        let under = crate::ui::views::displayer::backdrop_alpha(ui.ctx());
+        painter.rect_filled(rect, 0.0, fill.to_color32().gamma_multiply(under));
         let over = painter.with_clip_rect(painter.clip_rect().intersect(rect));
         let (x0, beat_w) = (at.axis.origin, at.axis.beat_w);
         ruler_marks(&over, at.strip, at.strip, x0, beat_w, at.sig, cx);

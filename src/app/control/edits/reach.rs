@@ -233,7 +233,7 @@ fn matching(paths: Vec<PathBuf>, query: Option<&str>) -> Vec<PathBuf> {
 }
 
 /// The one of `all` that `wanted` names: its whole path, or its name without the extension (any case).
-fn pick<'a>(all: &'a [PathBuf], wanted: &str, what: &str, list: &str) -> Result<&'a Path, String> {
+pub(super) fn pick<'a>(all: &'a [PathBuf], wanted: &str, what: &str, list: &str) -> Result<&'a Path, String> {
     let stem = |p: &Path| {
         (p.file_stem().unwrap_or_default())
             .to_string_lossy()

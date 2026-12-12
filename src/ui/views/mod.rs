@@ -976,12 +976,92 @@ pub fn busy_progress(ctx: &egui::Context, progress: Option<f32>) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(BUSY_PROGRESS), (pass, progress)));
 }
 
+/// The temp-data key of [`busy_look`].
+const BUSY_LOOK: &str = "busy look";
+
+/// Shows an export's look (0.0.31) on the busy screen this frame: the song's volume wave under the bar, and an MP4's
+/// picture over the title. Call it before the screens draw, each frame it applies.
+pub fn busy_look(ctx: &egui::Context, look: crate::project_files::export::Look) {
+    let pass = ctx.cumulative_pass_nr();
+    let look = std::sync::Arc::new(look);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(BUSY_LOOK), (pass, look)));
+}
+
+/// The busy screen's volume wave in `rect`: a bar a column, mirrored about the middle, its height the column's peak
+/// on a 48 dB scale; the part not rendered yet a dim baseline, and the encoding's place a line across.
+fn busy_wave(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    look: &crate::project_files::export::Look,
+    ink: egui::Color32,
+    t: f32,
+) {
+    let n = look.wave.len();
+    if n == 0 || !rect.is_positive() {
+        return;
+    }
+    let mid = rect.center().y;
+    painter.hline(rect.x_range(), mid, egui::Stroke::new(t, ink.gamma_multiply(0.25)));
+    let w = rect.width() / n as f32;
+    for (i, &peak) in look.wave.iter().enumerate() {
+        if (i as f32 + 0.5) / n as f32 > look.filled {
+            break;
+        }
+        let db = 20.0 * peak.max(1e-6).log10();
+        let level = ((db + 48.0) / 48.0).clamp(0.0, 1.0);
+        let half = (level * rect.height() / 2.0).max(t / 2.0);
+        let x = rect.left() + (i as f32 + 0.5) * w;
+        let bar = egui::Rect::from_x_y_ranges(x - w * 0.4..=x + w * 0.4, mid - half..=mid + half);
+        let past = look.cursor.is_some_and(|c| (i as f32 + 0.5) / n as f32 <= c);
+        let fill = if look.cursor.is_none() || past {
+            ink
+        } else {
+            ink.gamma_multiply(0.5)
+        };
+        painter.rect_filled(bar, 0.0, fill);
+    }
+    if let Some(c) = look.cursor {
+        let x = rect.left() + rect.width() * c.clamp(0.0, 1.0);
+        painter.vline(x, rect.y_range(), egui::Stroke::new(2.0 * t, ink));
+    }
+}
+
+/// An MP4's picture for the busy screen, as a texture: made again only when the picture changes.
+fn busy_picture(
+    ctx: &egui::Context,
+    thumb: &std::sync::Arc<crate::displayer::mp4::Thumb>,
+) -> egui::TextureHandle {
+    let key = egui::Id::new("busy picture");
+    let at = std::sync::Arc::as_ptr(thumb) as usize;
+    let kept = ctx.data(|d| d.get_temp::<(usize, egui::TextureHandle)>(key));
+    if let Some((was, handle)) = &kept
+        && *was == at
+    {
+        return handle.clone();
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied(thumb.size, &thumb.rgba);
+    let handle = match kept {
+        Some((_, mut handle)) => {
+            handle.set(image, egui::TextureOptions::LINEAR);
+            handle
+        }
+        None => ctx.load_texture("busy picture", image, egui::TextureOptions::LINEAR),
+    };
+    ctx.data_mut(|d| d.insert_temp(key, (at, handle.clone())));
+    handle
+}
+
 fn busy_screen(ctx: &egui::Context, cx: &UiCtx, title: &str, abort: bool) -> bool {
     let pass = ctx.cumulative_pass_nr();
     let progress = ctx
         .data(|d| d.get_temp::<(u64, Option<f32>)>(egui::Id::new(BUSY_PROGRESS)))
         .filter(|&(at, _)| at == pass)
         .and_then(|(_, p)| p);
+    type Looked = (u64, std::sync::Arc<crate::project_files::export::Look>);
+    let look = ctx
+        .data(|d| d.get_temp::<Looked>(egui::Id::new(BUSY_LOOK)))
+        .filter(|(at, _)| *at == pass)
+        .map(|(_, look)| look);
     let screen = ctx.content_rect();
     let mut aborted = false;
     let c = &cx.theme.colors;
@@ -1005,7 +1085,39 @@ fn busy_screen(ctx: &egui::Context, cx: &UiCtx, title: &str, abort: bool) -> boo
             let galley = painter.layout_job(job);
             let at = screen.center() - egui::vec2(0.0, galley.size().y / 2.0);
             let below = at.y + galley.size().y;
+            // An MP4's picture over the title, as wide as the bar at most and under a third of the screen high.
+            if let Some(thumb) = look.as_ref().and_then(|l| l.picture.clone()) {
+                let m = cx.m;
+                let [w, h] = thumb.size.map(|v| v.max(1) as f32);
+                let room = egui::vec2(m.u(16.0).min(screen.width() * 0.7), screen.height() * 0.3);
+                let scale = (room.x / w).min(room.y / h);
+                let size = egui::vec2(w, h) * scale;
+                let rect = egui::Rect::from_center_size(
+                    egui::pos2(screen.center().x, at.y - m.u(1.0) - size.y / 2.0),
+                    size,
+                );
+                let texture = busy_picture(ctx, &thumb);
+                let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
+                painter.rect_stroke(
+                    rect,
+                    0.0,
+                    egui::Stroke::new(m.t(), ink.gamma_multiply(0.4)),
+                    egui::StrokeKind::Outside,
+                );
+            }
             painter.galley(at, galley, ink);
+            // The song's volume wave under the bar and its percentage (0.0.31).
+            if let Some(look) = &look {
+                let m = cx.m;
+                let w = m.u(16.0).min(screen.width() * 0.7);
+                let top = below + m.u(3.0);
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(screen.center().x - w / 2.0, top),
+                    egui::vec2(w, m.u(3.0)),
+                );
+                busy_wave(&painter, rect, look, ink, m.t());
+            }
             // The bar: a `text` fill over a dim track, the percentage under it.
             if let Some(p) = progress {
                 let m = cx.m;

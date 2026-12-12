@@ -82,10 +82,11 @@ error, fix it and retry once before telling the user.
 /// Honeydew's guide to its tools, always after the user's instructions.
 const TOOL_GUIDE: &str = "Read get_song before edits; channels, modules and clips are named by their IDs. \
 Notes: apply_arrangement adds or replaces clips (one undo step, up to 256 bars); get_clip reads one, edit_notes edits \
-its notes (pan, slide, a drum hit's pitch and repeat too), edit_clip moves, duplicates, resizes, offsets or mutes it, \
+its notes (pan, slide, a drum hit's pitch and repeat too; a slide note starts no sound of its own: the note already \
+sounding glides to its key over its length, so overlap it with a held note), edit_clip moves, duplicates, resizes, offsets or mutes it, \
 split_clip slices it, delete_clip removes it; add_automation draws automation (channel, send, module, drum pad or \
 tempo), edit_automation edits its points, delete_automation_track removes a track. set_song sets title, tempo, time \
-signature, key, scale and loop; edit_channel renames, recolours and reorders channels. undo and redo are Honeydew's \
+signature, key, scale, loop and the sections (named parts on the ruler); edit_channel renames, recolours and reorders channels. undo and redo are Honeydew's \
 own Undo and Redo buttons. Drums: get_drum_pads, list_samples and edit_drum_pads add, clone, remove, move and set \
 pads. Files: save_song, list_songs, open_song, new_song, export_song (audio, video, MIDI, archives) and save_preset \
 (a module, rack or drum kit), only while the user allows files; opening or starting a song and replacing a preset \
@@ -93,14 +94,15 @@ ask the user first, and so do unsaved changes and a file that is there. \
 Sound design: list_modules shows what a rack can take; add_module, remove_module and move_module build a channel's \
 rack (the signal runs top to bottom: note effects, the instrument, then effects; a drum pad has its own rack too), so \
 you can make your own synth or effect chain; get_module_params then set_module_params dial each module in, by \
-parameter name or index (Mix, Post Gain and Wet Pan too); list_presets and load_preset load presets, samples, \
+parameter name or index (Mix, Post Gain and Wet Pan too; a parameter's "controls" says what it does where its name \
+does not, as MultiFX's Axis X and Axis Y, whose meaning follows its FX Kind); list_presets and load_preset load presets, samples, \
 SoundFonts and drum kits; set_sidechain keys a Modulator or Ducker from another channel or a drum pad. Mixing: \
 get_mixer, set_mixer, and set_routing for sends to effect channels (a shared reverb) and the master. create_channel \
 makes a synth, Drums or Effect channel; channel 0 is the master, whose rack takes effects. Racks, knobs, presets and \
 mixer moves are not on Honeydew's undo: revert_sound_edit takes back your last one, unless the user changed it since. \
-The user may turn edits off; while Honeydew is in the background, exporting and removing drum pads wait for the \
-user to open it. play, stop and seek drive the transport. You cannot hear the result: do not claim to have auditioned it; ask the user to listen \
-and give feedback.";
+The user may turn edits off. Everything works while Honeydew is in the background too, exports included. play, stop and seek drive the transport. You cannot hear the result: analyze_audio measures it (loudness, low end, \
+tone, tails, stereo, onsets, a spectrogram) for a section, a channel, a note or pad, or a sample; still do not claim \
+to have auditioned it; ask the user to listen and give feedback.";
 
 /// [`Request::state`]: the client waits.
 const WAITING: u8 = 0;
@@ -223,6 +225,29 @@ fn background() {
     }
 }
 
+/// Android: an export that rendered on a thread while the app is away is written once it is over, without waiting
+/// for the user to come back: shortly after its thread ends, unless frames run (they write it themselves).
+#[cfg(target_os = "android")]
+pub(super) fn finish_away_export(ctx: egui::Context) {
+    std::thread::spawn(move || {
+        // The render thread hands its job back as it ends.
+        std::thread::sleep(Duration::from_millis(250));
+        let idle = now_ms().saturating_sub(LAST_FRAME.load(Ordering::Acquire));
+        if idle < NO_FRAMES.as_millis() as u64 {
+            return;
+        }
+        let held = match APP.try_lock() {
+            Ok(held) => held,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if let Some(app) = held.as_ref() {
+            // SAFETY: as in [`background`].
+            unsafe { (*app.0).export_away_done(&ctx) };
+        }
+    });
+}
+
 /// Android's background notification's Stop, on Java's thread: the transport stops at once, as a frame would
 /// ([`HoneydewApp::notification_stop`]); while a frame runs, that frame stops it at its start instead.
 #[cfg(target_os = "android")]
@@ -339,6 +364,11 @@ impl Drop for Slot {
 }
 
 impl Bridge {
+    /// The app's egui context, for work done off the frames ([`HoneydewApp::control_background`]).
+    pub(super) fn ctx(&self) -> egui::Context {
+        self.ctx.clone()
+    }
+
     /// Listens on `port` (every network with `wifi`, else this device only) with `token` (at least 24 characters).
     /// The error is SETTINGS' `Status`: why it could not start.
     fn start(ctx: egui::Context, port: u16, wifi: bool, token: &str) -> Result<Self, String> {
@@ -933,9 +963,16 @@ fn tool_result(response: Value) -> Value {
             .map_or_else(|| error.to_string(), str::to_owned);
         return json!({"content": [{"type": "text", "text": text}], "isError": true});
     }
-    let result = response.get("result").cloned().unwrap_or(Value::Null);
+    let mut result = response.get("result").cloned().unwrap_or(Value::Null);
+    // `analyze_audio`'s spectrogram (0.0.31): an image of its own beside the text.
+    let image = (result.as_object_mut()).and_then(|o| o.remove("_image"));
     let text = result.to_string();
-    let mut answer = json!({"content": [{"type": "text", "text": text}], "isError": false});
+    let mut content = vec![json!({"type": "text", "text": text})];
+    if let Some(image) = image {
+        let (data, mime) = (&image["data"], &image["mime"]);
+        content.push(json!({"type": "image", "data": data, "mimeType": mime}));
+    }
+    let mut answer = json!({"content": content, "isError": false});
     if result.is_object() {
         answer["structuredContent"] = result;
     }
@@ -1018,7 +1055,7 @@ mod tests {
     }
 
     /// The tools listed: `get_instrument_params` and `set_instrument_params` are only kept for older adapters.
-    const TOOL_COUNT: usize = 45;
+    const TOOL_COUNT: usize = 46;
 
     #[test]
     fn every_tool_has_a_schema_annotations_and_an_action() {

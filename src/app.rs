@@ -3183,7 +3183,7 @@ impl HoneydewApp {
                 self.settings.screen_on(self.main_screen.playing || busy),
             );
             if paused {
-                self.export_leave();
+                self.export_leave(ctx);
             }
         }
         let leaving = paused | leaving;

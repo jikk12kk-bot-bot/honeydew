@@ -392,6 +392,7 @@ impl DrumGridView {
             view.x = axes[X].pos;
         }
         step_seq::take_rows(&mut view.rows, was[Y], axes[Y], u);
+        step_seq::hold_edge_scroll(ui, id(), body, &mut view.rows, rows, u);
         let grid = ui.interact(laid.grid(), id().with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
         let (l, place) = self.place(rect, rows, m, d, &view);

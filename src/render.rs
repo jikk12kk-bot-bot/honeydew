@@ -144,7 +144,13 @@ struct Kept {
     /// `Wrap`: the range's first `overlap` frames (as many as the tail has, up to the range's), the tail added on.
     head: [Vec<f32>; 2],
     overlap: usize,
+    /// The busy screen's volume wave (0.0.31): the peak of each of [`WAVE_COLUMNS`] stretches of the `total` frames.
+    wave: Vec<f32>,
+    total: usize,
 }
+
+/// How many columns the export's volume wave has ([`Render::wave`]).
+pub const WAVE_COLUMNS: usize = 480;
 
 impl Kept {
     fn new(range: usize, tail: usize, remainder: Remainder) -> Self {
@@ -158,12 +164,19 @@ impl Kept {
             last: None,
             head: [Vec::with_capacity(overlap), Vec::with_capacity(overlap)],
             overlap,
+            wave: vec![0.0; WAVE_COLUMNS],
+            total: (range + tail).max(1),
         }
     }
 
     /// Frame `f` as pass 1 renders it, processed.
     fn frame(&mut self, f: usize, frame: &[f32]) {
-        self.peak = frame.iter().fold(self.peak, |m, x| m.max(x.abs()));
+        let loud = frame.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let column = (f as u64 * WAVE_COLUMNS as u64 / self.total as u64) as usize;
+        if let Some(w) = self.wave.get_mut(column.min(WAVE_COLUMNS - 1)) {
+            *w = w.max(loud);
+        }
+        self.peak = self.peak.max(loud);
         if self.first.is_none() && frame.iter().any(|&x| x != 0.0) {
             self.first = Some(f);
         }
@@ -295,6 +308,12 @@ impl Render {
         self.pass.progress()
     }
 
+    /// The volume wave rendered so far (0.0.31): each column's peak over the whole render (its tail too), 0 where it
+    /// is still to come ([`WAVE_COLUMNS`]).
+    pub fn wave(&self) -> &[f32] {
+        &self.kept.wave
+    }
+
     /// Renders what is left of pass 1 and starts pass 2: `Silent` when no frame the stream would hand out is audible.
     /// `Leave` hands out the frames up to the last audible one (a selection at least its range), from the first with
     /// a sample ≠ 0 with `TrimSilence`; `Cut` and `Wrap` the range.
@@ -379,6 +398,43 @@ impl Stream {
     pub fn done(&self) -> bool {
         self.pass.ended() && self.out[0].len() == self.handed
     }
+}
+
+/// MCP's `analyze_audio` (0.0.31): the song's sound from tick `start` to `end` (no tail), in float, at `rate` Hz;
+/// `solo`: that channel alone (its sends' effect channels and the master's effects too, as a stem renders). At most
+/// `max_secs` long. The left and right samples.
+pub fn render_range(
+    song: &Song,
+    samples: &SampleCache,
+    rate: u32,
+    (start, end): (f64, f64),
+    solo: Option<usize>,
+    max_secs: f64,
+) -> Result<[Vec<f32>; 2], RenderError> {
+    let mut song = song.clone();
+    if let Some(stem) = solo {
+        for (index, channel) in song.channels.iter_mut().enumerate() {
+            channel.params.0[3] = if index == stem { 1.0 } else { 0.0 };
+        }
+    }
+    let engine = engine(&song, samples, rate, start)?;
+    let frames = engine.frames_to_tick(end as u64).ceil();
+    if frames.is_nan() || frames > max_secs * f64::from(rate) {
+        return Err(RenderError::TooLong);
+    }
+    let frames = frames.max(0.0) as usize;
+    let mut pass = Pass::new(engine, frames, 0, frames, true);
+    let mut out = [Vec::with_capacity(frames), Vec::with_capacity(frames)];
+    while let Some((_, block)) = pass.next() {
+        for frame in block.as_chunks::<2>().0 {
+            out[0].push(frame[0]);
+            out[1].push(frame[1]);
+        }
+    }
+    for side in &mut out {
+        side.truncate(frames);
+    }
+    Ok(out)
 }
 
 /// The engine for `song` (the render's copy) at `rate` Hz, seeked to tick `start` and playing straight through: no

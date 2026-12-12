@@ -56,6 +56,35 @@ pub fn blit(
     }
 }
 
+/// The busy screen's look at an MP4 being written (0.0.31): its picture, small, as RGBA, and its `size` (w, h).
+pub struct Thumb {
+    pub rgba: Vec<u8>,
+    pub size: [usize; 2],
+}
+
+/// How wide a [`Thumb`] is at most, in pixels.
+const THUMB_W: u32 = 320;
+
+/// `frame` (RGBA, `w × h`) made a [`Thumb`]: every pixel nearest its place, at most [`THUMB_W`] wide.
+pub fn thumb(frame: &[u8], (w, h): (u32, u32)) -> Thumb {
+    let (w, h) = (w.max(1), h.max(1));
+    let tw = THUMB_W.min(w);
+    let th = ((u64::from(h) * u64::from(tw) / u64::from(w)) as u32).max(1);
+    let mut rgba = Vec::with_capacity((tw * th * 4) as usize);
+    for y in 0..th {
+        let sy = (u64::from(y) * u64::from(h) / u64::from(th)) as usize;
+        for x in 0..tw {
+            let sx = (u64::from(x) * u64::from(w) / u64::from(tw)) as usize;
+            let i = (sy * w as usize + sx) * 4;
+            rgba.extend_from_slice(frame.get(i..i + 4).unwrap_or(&[0, 0, 0, 255]));
+        }
+    }
+    Thumb {
+        rgba,
+        size: [tw as usize, th as usize],
+    }
+}
+
 /// A black RGBA frame.
 pub fn black((w, h): (u32, u32)) -> Vec<u8> {
     let mut v = vec![0; (w * h * 4) as usize];
@@ -82,6 +111,10 @@ mod none {
         }
 
         pub fn finish(self) -> Result<(), String> {
+            match self.0 {}
+        }
+
+        pub fn preview(&self) -> Option<std::sync::Arc<super::Thumb>> {
             match self.0 {}
         }
     }
@@ -113,6 +146,8 @@ mod real {
         left: Vec<f32>,
         right: Vec<f32>,
         error: Option<String>,
+        /// The busy screen's look at the picture last written (0.0.31), two a second of video.
+        preview: Option<std::sync::Arc<super::Thumb>>,
     }
 
     impl Video {
@@ -123,7 +158,7 @@ mod real {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            let picture = match (s.source, s.file()) {
+            let mut picture = match (s.source, s.file()) {
                 (Source::Image, Some(file)) => {
                     match super::super::media::decode_image(file, 4096) {
                         Ok(img) => Pictures::still(&img, size, o.fit),
@@ -152,6 +187,8 @@ mod real {
                 _ => None,
             };
             let encoder = Encoder::create(path, size.0, size.1, o.fps(), rate)?;
+            // The busy screen shows the first picture while the sound's first pass renders.
+            let preview = Some(std::sync::Arc::new(super::thumb(picture.at(0.0, size), size)));
             Ok(Self {
                 encoder: Some(encoder),
                 path: path.to_owned(),
@@ -165,6 +202,7 @@ mod real {
                 left: Vec::new(),
                 right: Vec::new(),
                 error: None,
+                preview,
             })
         }
 
@@ -207,11 +245,20 @@ mod real {
                 let Some(encoder) = &mut self.encoder else {
                     return;
                 };
+                let shown = self.pictures % u64::from((self.fps / 2).max(1)) == 0;
+                if shown {
+                    self.preview = Some(std::sync::Arc::new(super::thumb(frame, self.size)));
+                }
                 if let Err(e) = encoder.picture(frame) {
                     self.error = Some(e);
                 }
                 self.pictures += 1;
             }
+        }
+
+        /// The picture last shown on the busy screen ([`super::Thumb`]); none before the first is written.
+        pub fn preview(&self) -> Option<std::sync::Arc<super::Thumb>> {
+            self.preview.clone()
         }
 
         /// The last pictures, and the file's end.

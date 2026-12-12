@@ -31,4 +31,23 @@ impl Song {
         });
         n - 1
     }
+
+    /// The sections replaced by `list` (song ticks `start..end` and a name each), in start order (MCP, 0.0.31): one
+    /// named as one there keeps its colour, a new one takes the next hue.
+    pub fn set_sections(&mut self, mut list: Vec<(u32, u32, String)>) {
+        list.sort_by_key(|s| (s.0, s.1));
+        let old = std::mem::take(&mut self.sections);
+        for (i, (start, end, name)) in list.into_iter().enumerate() {
+            let hue = (old.iter().find(|s| s.name == name)).map_or_else(
+                || (HUE_START + (i + 1) as f64 * HUE_STEP).fract() as f32,
+                |s| s.hue,
+            );
+            self.sections.push(Section {
+                start,
+                end,
+                name,
+                hue,
+            });
+        }
+    }
 }
