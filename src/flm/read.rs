@@ -912,7 +912,9 @@ impl Reader {
                             honeydew_audio::half_time::upgrade(&mut module.params, saved);
                         }
                         // Spectral Ceiling's and Ducker's Attack goes below 0 ms (0.0.31): a param of its own.
-                        use honeydew_audio::{spectral_ceiling as ceiling, spectral_ducker as ducker};
+                        use honeydew_audio::{
+                            spectral_ceiling as ceiling, spectral_ducker as ducker,
+                        };
                         match type_id {
                             ceiling::SPECTRAL_CEILING => {
                                 let (old, new) = (ceiling::OLD_ATTACK, ceiling::ATTACK);

@@ -521,7 +521,9 @@ impl SpectralCeilingState {
         }
         self.fast_im.fill(0.0);
         fft(&mut self.fast_re, &mut self.fast_im);
-        let bins = self.fast_re[1..FAST_BINS].iter_mut().zip(&self.fast_im[1..FAST_BINS]);
+        let bins = self.fast_re[1..FAST_BINS]
+            .iter_mut()
+            .zip(&self.fast_im[1..FAST_BINS]);
         for ((re, im), &octave) in bins.zip(&self.fast_octaves[1..]) {
             let magnitude = (re.hypot(*im) * self.fast_norm).max(1e-6);
             let db = (20.0 * magnitude.log10()) as f32;
@@ -538,7 +540,8 @@ impl SpectralCeilingState {
             *asked = ask(level - self.threshold, self.ratio, self.clip, self.depth);
         }
         for k in 0..BANDS {
-            let fast = (GIVE_BACK.mul_add(-shared(&self.fast_asked, k), self.fast_asked[k])).max(0.0);
+            let fast =
+                (GIVE_BACK.mul_add(-shared(&self.fast_asked, k), self.fast_asked[k])).max(0.0);
             let band = &mut self.bands[k];
             band.target = band.target.max(fast);
         }
@@ -600,7 +603,9 @@ impl SpectralCeilingState {
             };
         }
         for (k, band) in self.bands.iter_mut().enumerate() {
-            band.target = GIVE_BACK.mul_add(-shared(&self.asked, k), self.asked[k]).max(0.0);
+            band.target = GIVE_BACK
+                .mul_add(-shared(&self.asked, k), self.asked[k])
+                .max(0.0);
         }
     }
 }

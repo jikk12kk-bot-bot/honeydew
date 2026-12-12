@@ -3,8 +3,7 @@
 
 use honeydew_audio::spectral_ceiling::{
     self as d, ATTACK, CLIP, DEFAULTS, DELTA, DEPTH, HIGH, LOW, OLD_ATTACK, PARAMS, RATIO, RELEASE,
-    THRESHOLD,
-    TILT,
+    THRESHOLD, TILT,
 };
 
 use super::{At, Display, Fmt, ModuleSpec, ParamSpec as P, Sign};

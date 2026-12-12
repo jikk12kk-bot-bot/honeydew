@@ -1001,7 +1001,11 @@ fn busy_wave(
         return;
     }
     let mid = rect.center().y;
-    painter.hline(rect.x_range(), mid, egui::Stroke::new(t, ink.gamma_multiply(0.25)));
+    painter.hline(
+        rect.x_range(),
+        mid,
+        egui::Stroke::new(t, ink.gamma_multiply(0.25)),
+    );
     let w = rect.width() / n as f32;
     for (i, &peak) in look.wave.iter().enumerate() {
         if (i as f32 + 0.5) / n as f32 > look.filled {
@@ -1012,7 +1016,9 @@ fn busy_wave(
         let half = (level * rect.height() / 2.0).max(t / 2.0);
         let x = rect.left() + (i as f32 + 0.5) * w;
         let bar = egui::Rect::from_x_y_ranges(x - w * 0.4..=x + w * 0.4, mid - half..=mid + half);
-        let past = look.cursor.is_some_and(|c| (i as f32 + 0.5) / n as f32 <= c);
+        let past = look
+            .cursor
+            .is_some_and(|c| (i as f32 + 0.5) / n as f32 <= c);
         let fill = if look.cursor.is_none() || past {
             ink
         } else {

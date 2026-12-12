@@ -99,10 +99,16 @@ impl HoneydewApp {
             "both" => (true, true),
             "numbers" => (true, false),
             "image" => (false, true),
-            other => return Err(format!("format must be numbers, image or both, not {other:?}")),
+            other => {
+                return Err(format!(
+                    "format must be numbers, image or both, not {other:?}"
+                ));
+            }
         };
         let sound = match (&a.sample, a.note.is_some() || a.pad.is_some()) {
-            (Some(_), true) => return Err("give sample, or note/pad with channel_id, not both".into()),
+            (Some(_), true) => {
+                return Err("give sample, or note/pad with channel_id, not both".into());
+            }
             (Some(name), false) => self.analyze_sample(name)?,
             (None, true) => self.analyze_note(&a)?,
             (None, false) => self.analyze_song(&a)?,
@@ -116,7 +122,8 @@ impl HoneydewApp {
     /// The sample `wanted` (a path or name from `list_samples`), decoded at its own rate, its first [`MAX_SECS`].
     fn analyze_sample(&mut self, wanted: &str) -> Result<Sound, String> {
         let known = sample_files(&mut self.files, 20_000);
-        let path: PathBuf = super::reach::pick(&known, wanted, "sample", "list_samples")?.to_owned();
+        let path: PathBuf =
+            super::reach::pick(&known, wanted, "sample", "list_samples")?.to_owned();
         let unreadable = || format!("the sample {wanted:?} cannot be read");
         let content = self.files.shorthand(&path).ok_or_else(unreadable)?;
         let bytes = crate::sample_cache::reader(&self.files)(&content).ok_or_else(unreadable)?;
@@ -151,7 +158,9 @@ impl HoneydewApp {
             (Some(pad), None) => {
                 let pads = ch.drum_kit.as_ref().map_or(0, |k| k.slots.len());
                 if usize::from(pad) >= pads {
-                    return Err(format!("channel {id} has no drum pad {pad}: see get_drum_pads"));
+                    return Err(format!(
+                        "channel {id} has no drum pad {pad}: see get_drum_pads"
+                    ));
                 }
                 let hit = Event::Drum {
                     pos: 0,
@@ -162,7 +171,11 @@ impl HoneydewApp {
                     value: Event::DEFAULT_PITCH,
                     repeat: 0,
                 };
-                (LaneKind::Drums, hit, format!("a hit of pad {pad} on channel {id}"))
+                (
+                    LaneKind::Drums,
+                    hit,
+                    format!("a hit of pad {pad} on channel {id}"),
+                )
             }
             (None, Some(key)) => {
                 if ch.drum_kit.is_some() {
@@ -184,7 +197,10 @@ impl HoneydewApp {
             (None, None) => return Err("give note or pad".into()),
         };
         for lane in &mut ch.lanes {
-            if matches!(lane.kind, LaneKind::Notes | LaneKind::Drums | LaneKind::Audio) {
+            if matches!(
+                lane.kind,
+                LaneKind::Notes | LaneKind::Drums | LaneKind::Audio
+            ) {
                 lane.clips.clear();
             }
         }
@@ -251,7 +267,13 @@ impl HoneydewApp {
             .collect();
         let end = start + bars;
         let mut sections: Vec<(String, f64, f64, usize, usize)> = (song.sections.iter())
-            .map(|s| (s.name.clone(), f64::from(s.start) / bar_ticks, f64::from(s.end) / bar_ticks))
+            .map(|s| {
+                (
+                    s.name.clone(),
+                    f64::from(s.start) / bar_ticks,
+                    f64::from(s.end) / bar_ticks,
+                )
+            })
             .filter(|&(_, a, b)| a < end && b > start)
             .map(|(name, a, b)| {
                 let (a, b) = (a.max(start), b.min(end));
@@ -262,7 +284,13 @@ impl HoneydewApp {
             let mut bar = start;
             while bar < end {
                 let next = (bar + 4.0).min(end);
-                sections.push((format!("bars {bar}–{next}"), bar, next, frame(bar), frame(next)));
+                sections.push((
+                    format!("bars {bar}–{next}"),
+                    bar,
+                    next,
+                    frame(bar),
+                    frame(next),
+                ));
                 bar = next;
             }
         }
@@ -272,7 +300,9 @@ impl HoneydewApp {
         };
         let mut what = format!("{who}, bars {start}–{end} (zero-based, end exclusive)");
         if cut {
-            what.push_str(&format!("; the song is longer: only its first {MAX_BARS} bars"));
+            what.push_str(&format!(
+                "; the song is longer: only its first {MAX_BARS} bars"
+            ));
         }
         Ok(Sound {
             l,
@@ -296,7 +326,8 @@ impl HoneydewApp {
         let read = crate::sample_cache::reader(&self.files);
         self.audio.samples.load_keeping(song, &self.song, &read);
         let samples = &self.audio.samples;
-        crate::render::render_range(song, samples, RATE, range, solo, MAX_SECS).map_err(|e| match e {
+        crate::render::render_range(song, samples, RATE, range, solo, MAX_SECS).map_err(|e| match e
+        {
             RenderError::TooLong => format!("too long to analyze: at most {MAX_SECS} s at a time"),
             e => format!("the render failed: {e:?}"),
         })
@@ -361,7 +392,14 @@ impl Biquad {
             a * ((a + 1.0) + (a - 1.0) * cos - s),
         ];
         let a0 = (a + 1.0) - (a - 1.0) * cos + s;
-        Self::new(b, a0, [2.0 * ((a - 1.0) - (a + 1.0) * cos), (a + 1.0) - (a - 1.0) * cos - s])
+        Self::new(
+            b,
+            a0,
+            [
+                2.0 * ((a - 1.0) - (a + 1.0) * cos),
+                (a + 1.0) - (a - 1.0) * cos - s,
+            ],
+        )
     }
 
     fn run(&mut self, x: f64) -> f64 {
@@ -526,7 +564,10 @@ fn tilt(levels: &[(f64, f64)]) -> f64 {
         return 0.0;
     }
     let xs: Vec<f64> = levels.iter().map(|(f, _)| f.log2()).collect();
-    let (mx, my) = (xs.iter().sum::<f64>() / n, levels.iter().map(|l| l.1).sum::<f64>() / n);
+    let (mx, my) = (
+        xs.iter().sum::<f64>() / n,
+        levels.iter().map(|l| l.1).sum::<f64>() / n,
+    );
     let (mut sxy, mut sxx) = (0.0, 0.0);
     for (x, (_, y)) in xs.iter().zip(levels) {
         sxy += (x - mx) * (y - my);
@@ -546,7 +587,12 @@ fn report(sound: &Sound, numbers: bool, picture: bool) -> Value {
     // Loudness: K-weighted power a frame (left² + right²), its running sum for the gated whole.
     let k_filters = || {
         [
-            Biquad::high_shelf(1681.974450955533, 0.7071752369554196, 3.999843853973347, rate_f),
+            Biquad::high_shelf(
+                1681.974450955533,
+                0.7071752369554196,
+                3.999843853973347,
+                rate_f,
+            ),
             Biquad::high_pass(38.13547087602444, 0.5003270373238773, rate_f),
         ]
     };
@@ -554,7 +600,12 @@ fn report(sound: &Sound, numbers: bool, picture: bool) -> Value {
     let mut k_sum = Vec::with_capacity(len + 1);
     k_sum.push(0.0f64);
     // The bands, on the mono sum.
-    let ranges = [(30.0, 80.0), (80.0, 200.0), (200.0, 500.0), (2000.0, 5000.0)];
+    let ranges = [
+        (30.0, 80.0),
+        (80.0, 200.0),
+        (200.0, 500.0),
+        (2000.0, 5000.0),
+    ];
     let mut filters: Vec<[Biquad; 4]> = ranges.iter().map(|&(a, b)| band(a, b, rate_f)).collect();
     let units = &sound.units;
     let mut unit_k = vec![0.0f64; units.len()];
@@ -598,7 +649,11 @@ fn report(sound: &Sound, numbers: bool, picture: bool) -> Value {
     if blocks.is_empty() {
         blocks.push(k_sum[len] / len.max(1) as f64);
     }
-    let loud: Vec<f64> = blocks.iter().copied().filter(|&p| lufs(p) > -70.0).collect();
+    let loud: Vec<f64> = blocks
+        .iter()
+        .copied()
+        .filter(|&p| lufs(p) > -70.0)
+        .collect();
     let integrated = match loud.is_empty() {
         true => FLOOR,
         false => {
@@ -683,7 +738,8 @@ fn report(sound: &Sound, numbers: bool, picture: bool) -> Value {
     let whole_levels = grouped(&whole, spec.bands.len());
 
     let per = |f: &dyn Fn(usize) -> f64| (0..units.len()).map(|u| r1(f(u))).collect::<Vec<f64>>();
-    let rel = |u: usize, b: usize| db(unit_bands[u][b] / frames_of(u)) - db(unit_mono[u] / frames_of(u));
+    let rel =
+        |u: usize, b: usize| db(unit_bands[u][b] / frames_of(u)) - db(unit_mono[u] / frames_of(u));
     let band_total = |b: usize| unit_bands.iter().map(|x| x[b]).sum::<f64>() / len.max(1) as f64;
     let mono_total = unit_mono.iter().sum::<f64>() / len.max(1) as f64;
     let labels: Vec<f64> = units.iter().map(|u| r1(u.0 * 100.0) / 100.0).collect();
@@ -766,14 +822,14 @@ fn report(sound: &Sound, numbers: bool, picture: bool) -> Value {
                 .collect::<Vec<f64>>(),
         },
         "how_to_read": "Levels are dB with a full-scale sine at 0 (RMS), floor -90. lufs is K-weighted loudness a \
-unit (ungated), integrated_lufs the whole, gated (EBU R128; streaming targets about -14, loud club masters -9 to -6). \
-low_end: the 30-80 Hz (sub) and 80-200 Hz (bass) band levels; sub_minus_bass near 0 means the sub is as strong as \
-the bass, well under -6 a thin low end. tone: tilt is the slope of the band levels over 50 Hz-16 kHz in dB an octave \
-(pink noise 0; under 0 more lows, around -3 or less dark, above 0 bright); the bands against the whole show mud \
-(200-500 Hz high) and harshness or presence (2-5 kHz). gaps: what rings on in the last 40 % of each gap between two \
-onsets against the hit itself: -30 dB or less is dry and tight, -12 dB or more washy (long reverb, echo, tails). \
-stereo: correlation 1 mono, 0 very wide, under 0 phase trouble (vanishes in mono); side_vs_mid_db how wide. \
-onsets: detected hits/notes a unit. The spectrogram: bands from low to high, a column a unit of time.",
+    unit (ungated), integrated_lufs the whole, gated (EBU R128; streaming targets about -14, loud club masters -9 to -6). \
+    low_end: the 30-80 Hz (sub) and 80-200 Hz (bass) band levels; sub_minus_bass near 0 means the sub is as strong as \
+    the bass, well under -6 a thin low end. tone: tilt is the slope of the band levels over 50 Hz-16 kHz in dB an octave \
+    (pink noise 0; under 0 more lows, around -3 or less dark, above 0 bright); the bands against the whole show mud \
+    (200-500 Hz high) and harshness or presence (2-5 kHz). gaps: what rings on in the last 40 % of each gap between two \
+    onsets against the hit itself: -30 dB or less is dry and tight, -12 dB or more washy (long reverb, echo, tails). \
+    stereo: correlation 1 mono, 0 very wide, under 0 phase trouble (vanishes in mono); side_vs_mid_db how wide. \
+    onsets: detected hits/notes a unit. The spectrogram: bands from low to high, a column a unit of time.",
     });
     let grid_columns = match sound.unit == "bar" && units.len() <= GRID_COLUMNS {
         true => units.len(),
@@ -785,7 +841,10 @@ onsets: detected hits/notes a unit. The spectrogram: bands from low to high, a c
             let (a, b) = (units[c].1 / HOP, units[c].2 / HOP);
             return (a.min(n), b.max(a + 1).min(n));
         }
-        let (a, b) = (c * n / columns, ((c + 1) * n / columns).max(c * n / columns + 1));
+        let (a, b) = (
+            c * n / columns,
+            ((c + 1) * n / columns).max(c * n / columns + 1),
+        );
         (a.min(n), b.min(n))
     };
     let level_at = |c: usize, columns: usize, from: usize, to: usize| -> f64 {
@@ -831,12 +890,17 @@ onsets: detected hits/notes a unit. The spectrogram: bands from low to high, a c
             .iter()
             .filter_map(|&hz| (0..BANDS).find(|&b| centre(b) >= hz))
             .collect();
-        let png = picture_png(columns, &|c, b| level_at(c, columns, b, b + 1), &boundaries, &guides);
+        let png = picture_png(
+            columns,
+            &|c, b| level_at(c, columns, b, b + 1),
+            &boundaries,
+            &guides,
+        );
         if let Some(png) = png {
             answer["image"] = json!({
                 "x": format!("time, left to right: {}", sound.what),
                 "y": "frequency, log scale: 20 Hz at the bottom to 20 kHz at the top; faint lines at 100 Hz, 1 kHz \
-and 10 kHz",
+            and 10 kHz",
                 "colour": "level, -90 dB black, then purple, red, orange, to 0 dB pale yellow",
                 "lines": "faint vertical lines: unit (bar) boundaries",
             });

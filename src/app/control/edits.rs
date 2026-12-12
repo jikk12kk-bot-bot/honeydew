@@ -990,7 +990,8 @@ fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>
             let mut out = Vec::new();
             for s in list {
                 let (a, b) = (s.start_bar * bar_ticks, s.end_bar * bar_ticks);
-                if !(a.is_finite() && b.is_finite() && 0.0 <= a && a < b && b <= 4096.0 * bar_ticks) {
+                if !(a.is_finite() && b.is_finite() && 0.0 <= a && a < b && b <= 4096.0 * bar_ticks)
+                {
                     return Err(format!(
                         "section {:?} must start before it ends, within 4096 bars",
                         s.name

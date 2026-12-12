@@ -171,7 +171,10 @@ impl AudioPlayback {
     pub fn channel_latency(&self, channel: usize) -> usize {
         self.channels.get(channel).map_or(0, |c| {
             let own = c.chain.min(c.effects.len());
-            c.effects[..own].iter().map(|e| e.effect.running_latency()).sum()
+            c.effects[..own]
+                .iter()
+                .map(|e| e.effect.running_latency())
+                .sum()
         })
     }
 

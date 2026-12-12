@@ -429,8 +429,16 @@ pub fn attack_text(v: f32) -> String {
 
 /// An Attack saved before 0.0.31 (`100^v` ms, 0 ms at the bottom) in the 0.0.31 law, the same time.
 pub fn upgrade_attack(old: f32) -> f32 {
-    let old = if old.is_finite() { old.clamp(0.0, 1.0) } else { 0.349_485 };
-    if old <= 0.0 { 0.225 } else { 0.75f32.mul_add(old, 0.25) }
+    let old = if old.is_finite() {
+        old.clamp(0.0, 1.0)
+    } else {
+        0.349_485
+    };
+    if old <= 0.0 {
+        0.225
+    } else {
+        0.75f32.mul_add(old, 0.25)
+    }
 }
 
 /// Brings `params` read from a save that held `saved` of them up to date: one from before 0.0.31 had its Attack at
@@ -464,7 +472,11 @@ impl Lookahead {
 
     /// `frames` of wait (rounded; none for 0 or less).
     pub(crate) fn set(&mut self, frames: f64) {
-        self.delay = if frames > 0.0 { (frames.round() as usize).min(LOOK_FRAMES - 1) } else { 0 };
+        self.delay = if frames > 0.0 {
+            (frames.round() as usize).min(LOOK_FRAMES - 1)
+        } else {
+            0
+        };
     }
 
     pub(crate) fn clear(&mut self) {

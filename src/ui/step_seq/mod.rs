@@ -2682,7 +2682,14 @@ pub(crate) fn rows_axis(view: RowView, rows: usize, body: Rect, u: f32) -> Axis 
 /// `rows` of them, `u` points a U) as a hit's drag does ([`gesture::edge_scroll`]), one pad or several selected
 /// together; the hold's touch-down moves with the content, so the dragged pads stay under the finger and their drop
 /// row counts the rows scrolled past. `id` is the one [`row_headers`] gets.
-pub(crate) fn hold_edge_scroll(ui: &Ui, id: Id, body: Rect, view: &mut RowView, rows: usize, u: f32) {
+pub(crate) fn hold_edge_scroll(
+    ui: &Ui,
+    id: Id,
+    body: Rect,
+    view: &mut RowView,
+    rows: usize,
+    u: f32,
+) {
     let hold_id = id.with("row hold");
     let hold = ui
         .data(|d| d.get_temp::<Option<RowHold>>(hold_id))

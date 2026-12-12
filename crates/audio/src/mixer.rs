@@ -357,7 +357,14 @@ struct SendDelay {
 
 impl SendDelay {
     /// The source, `delay` frames late, into the target at `gain`.
-    fn add(&mut self, left: &[f32], right: &[f32], to_left: &mut [f32], to_right: &mut [f32], gain: f32) {
+    fn add(
+        &mut self,
+        left: &[f32],
+        right: &[f32],
+        to_left: &mut [f32],
+        to_right: &mut [f32],
+        gain: f32,
+    ) {
         let into = to_left.iter_mut().zip(to_right.iter_mut());
         for ((&l, &r), (to_l, to_r)) in left.iter().zip(right).zip(into) {
             self.left[self.at] = l;
@@ -450,7 +457,9 @@ impl Compensation {
             let out = self.arrive[c] + self.latency[c];
             for (send, delay) in mixer.channels[c].sends.iter().zip(&mut self.sends[c]) {
                 let want = match send.target < n {
-                    true => self.arrive[send.target].saturating_sub(out).min(MAX_DELAY - 1),
+                    true => self.arrive[send.target]
+                        .saturating_sub(out)
+                        .min(MAX_DELAY - 1),
                     false => 0,
                 };
                 changed |= delay.delay != want;

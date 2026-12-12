@@ -188,7 +188,10 @@ mod real {
             };
             let encoder = Encoder::create(path, size.0, size.1, o.fps(), rate)?;
             // The busy screen shows the first picture while the sound's first pass renders.
-            let preview = Some(std::sync::Arc::new(super::thumb(picture.at(0.0, size), size)));
+            let preview = Some(std::sync::Arc::new(super::thumb(
+                picture.at(0.0, size),
+                size,
+            )));
             Ok(Self {
                 encoder: Some(encoder),
                 path: path.to_owned(),

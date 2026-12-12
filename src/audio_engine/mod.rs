@@ -884,7 +884,8 @@ impl SongAudioEngine {
             monitor.add(&mut self.buffers, frames);
         }
         let audio = &self.audio;
-        self.pdc.plan(&self.mixer, |channel| audio.channel_latency(channel));
+        self.pdc
+            .plan(&self.mixer, |channel| audio.channel_latency(channel));
         if !self.process_racks(context, frames) {
             return;
         }
@@ -1337,8 +1338,8 @@ impl AudioRenderer for SongAudioEngine {
             return 0;
         }
         let frames = self.pdc.latency() as f64;
-        (frames * f64::from(self.tempo_bpm) * f64::from(PPQ) / (60.0 * f64::from(self.sample_rate))).round()
-            as u64
+        (frames * f64::from(self.tempo_bpm) * f64::from(PPQ) / (60.0 * f64::from(self.sample_rate)))
+            .round() as u64
     }
 
     fn meter_count(&self) -> usize {
@@ -1494,7 +1495,8 @@ impl SongAudioEngine {
     /// export trims off its start. Works it out now.
     pub fn latency_frames(&mut self) -> usize {
         let audio = &self.audio;
-        self.pdc.plan(&self.mixer, |channel| audio.channel_latency(channel));
+        self.pdc
+            .plan(&self.mixer, |channel| audio.channel_latency(channel));
         self.pdc.latency()
     }
 
