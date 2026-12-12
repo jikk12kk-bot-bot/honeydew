@@ -166,6 +166,15 @@ impl AudioPlayback {
         }
     }
 
+    /// How late channel `channel`'s own rack makes its sound now, frames: the running effects' latencies added
+    /// (delay compensation, [`crate::mixer::Compensation`]). Its drum pads' own racks are not counted.
+    pub fn channel_latency(&self, channel: usize) -> usize {
+        self.channels.get(channel).map_or(0, |c| {
+            let own = c.chain.min(c.effects.len());
+            c.effects[..own].iter().map(|e| e.effect.running_latency()).sum()
+        })
+    }
+
     pub fn channel_parameter(&self, channel: usize, index: usize) -> Option<f32> {
         self.channels.get(channel)?.parameters.get(index).copied()
     }

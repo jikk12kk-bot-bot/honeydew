@@ -2,7 +2,8 @@
 //! engine's order and laws.
 
 use honeydew_audio::spectral_ceiling::{
-    self as d, ATTACK, CLIP, DEFAULTS, DELTA, DEPTH, HIGH, LOW, PARAMS, RATIO, RELEASE, THRESHOLD,
+    self as d, ATTACK, CLIP, DEFAULTS, DELTA, DEPTH, HIGH, LOW, OLD_ATTACK, PARAMS, RATIO, RELEASE,
+    THRESHOLD,
     TILT,
 };
 
@@ -22,8 +23,11 @@ const CLIP_TEXT: Display = Display::Special {
     text: "Off",
 };
 
-/// Attack: `100^v` ms, and "0 ms" (at once) at the knob's bottom (`honeydew_audio::spectral_ducker::attack_ms`).
-const ATTACK_TEXT: Display = Display::Special {
+/// Attack (0.0.31): −20 to 100 ms (`honeydew_audio::spectral_ducker::attack_ms`).
+const ATTACK_TEXT: Display = Display::Custom(honeydew_audio::spectral_ducker::attack_text);
+
+/// Attack before 0.0.31, which only an older save's upgrade reads (`flm::read`): no name, so no control or automation.
+const OLD_ATTACK_TEXT: Display = Display::Special {
     inner: &Display::exp(1.0, 100.0, 1, " ms"),
     at: At::Min,
     text: "0 ms",
@@ -52,6 +56,7 @@ static PARAM_SPECS: [P; PARAMS] = {
         DEFAULTS[DEPTH],
         Display::linear(0.0, 30.0, 1, " dB"),
     );
+    p[OLD_ATTACK] = P::cont("", DEFAULTS[OLD_ATTACK], OLD_ATTACK_TEXT);
     p[ATTACK] = P::cont("Attack", DEFAULTS[ATTACK], ATTACK_TEXT);
     p[RELEASE] = P::cont(
         "Release",

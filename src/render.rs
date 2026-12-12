@@ -267,9 +267,11 @@ impl Render {
             }
         }
         let (start, end) = ticks(&song, spec.range);
-        let engine = engine(&song, samples, spec.rate, start)?;
-        // As long as playback plays it, at the tempo automation's tempos (Honeydew change, #126).
-        let range = engine.frames_to_tick(end as u64).ceil();
+        let mut engine = engine(&song, samples, spec.rate, start)?;
+        // As long as playback plays it, at the tempo automation's tempos (Honeydew change, #126); the transport is
+        // ahead by the frames the delay compensation trimmed.
+        let late = engine.latency_frames() as f64;
+        let range = engine.frames_to_tick(end as u64).ceil() + late;
         if range.is_nan() || range > f64::from(MAX_SECS) * f64::from(spec.rate) {
             return Err(RenderError::TooLong);
         }
@@ -417,8 +419,8 @@ pub fn render_range(
             channel.params.0[3] = if index == stem { 1.0 } else { 0.0 };
         }
     }
-    let engine = engine(&song, samples, rate, start)?;
-    let frames = engine.frames_to_tick(end as u64).ceil();
+    let mut engine = engine(&song, samples, rate, start)?;
+    let frames = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
     if frames.is_nan() || frames > max_secs * f64::from(rate) {
         return Err(RenderError::TooLong);
     }
@@ -453,6 +455,14 @@ fn engine(
     engine.play_past_song_end();
     engine.seek(start as u64);
     engine.play();
+    // The racks' lookahead (delay compensation) makes the output late: those first frames go (0.0.31).
+    let mut late = engine.latency_frames();
+    let mut scratch = vec![0.0; 2 * BLOCK];
+    while late > 0 {
+        let frames = late.min(BLOCK);
+        engine.render(&mut scratch[..2 * frames], 2);
+        late -= frames;
+    }
     Ok(engine)
 }
 

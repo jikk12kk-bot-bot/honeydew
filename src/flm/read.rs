@@ -911,6 +911,19 @@ impl Reader {
                         if type_id == honeydew_audio::half_time::HALF_TIME {
                             honeydew_audio::half_time::upgrade(&mut module.params, saved);
                         }
+                        // Spectral Ceiling's and Ducker's Attack goes below 0 ms (0.0.31): a param of its own.
+                        use honeydew_audio::{spectral_ceiling as ceiling, spectral_ducker as ducker};
+                        match type_id {
+                            ceiling::SPECTRAL_CEILING => {
+                                let (old, new) = (ceiling::OLD_ATTACK, ceiling::ATTACK);
+                                ducker::upgrade(&mut module.params, saved, old, new);
+                            }
+                            ducker::SPECTRAL_DUCKER => {
+                                let (old, new) = (ducker::OLD_ATTACK, ducker::ATTACK);
+                                ducker::upgrade(&mut module.params, saved, old, new);
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 b"SMPR" => {

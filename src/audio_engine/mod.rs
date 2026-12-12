@@ -33,7 +33,7 @@ use honeydew_audio::automation::AutomationTarget;
 use honeydew_audio::device::{AudioRenderer, ModuleKey, PingReport};
 use honeydew_audio::instrument::{Instrument, InstrumentModule};
 use honeydew_audio::metronome::{self, Metronome};
-use honeydew_audio::mixer::{MixError, Mixer, OwnedStereoBuffer};
+use honeydew_audio::mixer::{Compensation, MixError, Mixer, OwnedStereoBuffer};
 use honeydew_audio::note_effects::{LiveNoteEvent, NoteEffectError, NoteEffectTrace};
 use honeydew_audio::playback::AudioPlayback;
 use honeydew_audio::playback::{PlaybackChannel, PlaybackError};
@@ -123,6 +123,9 @@ pub enum EngineError {
 pub struct SongAudioEngine {
     audio: AudioPlayback,
     mixer: Mixer,
+    /// Delay compensation (0.0.31): each send delayed so a bus hears its sources together, whatever their racks'
+    /// lookahead.
+    pdc: Compensation,
     /// Enabled by the audio command; the pool itself is prepared by the UI.
     multi_core: bool,
     /// Per channel, its instruments in rack order, by instance id.
@@ -289,6 +292,7 @@ impl SongAudioEngine {
         let (mixes, routing) = routing::build(song);
         let midi_sends = midi_sends::build(song);
         let mixer = Mixer::new(&mixes).map_err(EngineError::Mixer)?;
+        let pdc = Compensation::new(&mixer);
         for &(channel, instance_id, source) in &routing.keyed {
             // An effect that does not run here (a plugin's left out) keys nothing.
             let _ = bridge
@@ -490,6 +494,7 @@ impl SongAudioEngine {
         let mut engine = Self {
             audio: bridge.audio,
             mixer,
+            pdc,
             multi_core: false,
             instruments,
             kits,
@@ -878,6 +883,8 @@ impl SongAudioEngine {
         if let Some(monitor) = &mut self.monitor {
             monitor.add(&mut self.buffers, frames);
         }
+        let audio = &self.audio;
+        self.pdc.plan(&self.mixer, |channel| audio.channel_latency(channel));
         if !self.process_racks(context, frames) {
             return;
         }
@@ -920,11 +927,12 @@ impl SongAudioEngine {
             && self.mixer.has_parallel_stage()
             && let Some(pool) = parallel::pool()
         {
-            let (mixer, buffers, instruments, audio) = (
+            let (mixer, buffers, instruments, audio, pdc) = (
                 &self.mixer,
                 &mut self.buffers,
                 &mut self.instruments,
                 &mut self.audio,
+                &mut self.pdc,
             );
             let processors = audio.channels_mut();
             let stages = mixer.stage_of();
@@ -943,7 +951,7 @@ impl SongAudioEngine {
                         return false;
                     }
                     tap_keys(mixer, processors, buffers, *index);
-                    mixer.route_stage(buffers, stage);
+                    mixer.route_stage_compensated(buffers, stage, pdc);
                     continue;
                 }
                 let result: Result<(), PlaybackError> = pool.install(|| {
@@ -969,7 +977,7 @@ impl SongAudioEngine {
                 for &index in &mixer.stages()[stage] {
                     tap_keys(mixer, processors, buffers, index);
                 }
-                mixer.route_stage(buffers, stage);
+                mixer.route_stage_compensated(buffers, stage, pdc);
             }
             return true;
         }
@@ -991,7 +999,7 @@ impl SongAudioEngine {
                 return false;
             }
             tap_keys(&self.mixer, audio, buffers, index);
-            self.mixer.route_channel(buffers, index);
+            self.mixer.route_compensated(buffers, index, &mut self.pdc);
         }
         true
     }
@@ -1323,6 +1331,16 @@ impl AudioRenderer for SongAudioEngine {
             / (60.0 * f64::from(self.sample_rate))) as u64
     }
 
+    /// The delay compensation's latency at the live tempo, while the transport rolls.
+    fn lag_ticks(&self) -> u64 {
+        if !self.rolling() {
+            return 0;
+        }
+        let frames = self.pdc.latency() as f64;
+        (frames * f64::from(self.tempo_bpm) * f64::from(PPQ) / (60.0 * f64::from(self.sample_rate))).round()
+            as u64
+    }
+
     fn meter_count(&self) -> usize {
         self.meter_keys.len()
     }
@@ -1470,6 +1488,14 @@ impl SongAudioEngine {
         } else {
             0
         }
+    }
+
+    /// How late the output comes, frames, for the racks' lookahead (delay compensation, [`Compensation`]): what an
+    /// export trims off its start. Works it out now.
+    pub fn latency_frames(&mut self) -> usize {
+        let audio = &self.audio;
+        self.pdc.plan(&self.mixer, |channel| audio.channel_latency(channel));
+        self.pdc.latency()
     }
 
     /// Output frames until the transport, playing on from where it is, reaches tick `tick`: at the live tempo, then at

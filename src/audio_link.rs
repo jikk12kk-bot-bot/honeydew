@@ -276,6 +276,8 @@ pub struct AudioLink {
     /// #92: the last snapshot's tick heard now (`OutputSnapshot::heard_tick`), behind [`Self::tick`] by the output's
     /// latency: the playhead draws it while playing.
     heard: u64,
+    /// The last snapshot's `lag_ticks`: the sound behind the transport for the racks' lookahead (0.0.31).
+    lag: u64,
     /// The tick the last poll saw when `Play` went out with [`Self::count_in`] set: the transport is held there until
     /// the count-in ends. A poll that finds it moved with no count-in on has seen it end, whether or not a poll ever
     /// saw it run (one shorter than a frame, or a snapshot that missed it).
@@ -823,6 +825,7 @@ impl AudioLink {
             }
             (self.counting_in, self.tick, self.heard) =
                 (s.counting_in, s.transport_tick, s.heard_tick);
+            self.lag = s.lag_ticks;
         }
         snapshot
     }
@@ -844,6 +847,12 @@ impl AudioLink {
     /// editors' folding); edits, seeks and recording use the snapshot's tick.
     pub fn playhead_lead(&self) -> i64 {
         self.lead
+    }
+
+    /// How many ticks the sound is behind the transport for the racks' lookahead (delay compensation): live recording
+    /// files a key that much earlier, where what was heard as it was played is.
+    pub fn lag_ticks(&self) -> u64 {
+        self.lag
     }
 
     /// A count-in was sent and has not ended: armed for the next `Play`, or running. What the transport plays meanwhile

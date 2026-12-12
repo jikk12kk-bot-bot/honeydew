@@ -474,7 +474,8 @@ impl HoneydewApp {
             playing: screen.playing,
             counting_in: self.audio.counting_in(),
             jumped,
-            tick,
+            // Where what was heard as the key went down is: the racks' lookahead plays the song that much late.
+            tick: tick.saturating_sub(self.audio.lag_ticks()),
             monitors: self.monitor_channels(),
         };
         // An automation take that ended this frame closes in the same step ([`Self::auto_record`]).

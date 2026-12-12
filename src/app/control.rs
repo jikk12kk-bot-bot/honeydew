@@ -94,7 +94,7 @@ ask the user first, and so do unsaved changes and a file that is there. \
 Sound design: list_modules shows what a rack can take; add_module, remove_module and move_module build a channel's \
 rack (the signal runs top to bottom: note effects, the instrument, then effects; a drum pad has its own rack too), so \
 you can make your own synth or effect chain; get_module_params then set_module_params dial each module in, by \
-parameter name or index (Mix, Post Gain and Wet Pan too; a parameter's "controls" says what it does where its name \
+parameter name or index (Mix, Post Gain and Wet Pan too; a parameter's \"controls\" says what it does where its name \
 does not, as MultiFX's Axis X and Axis Y, whose meaning follows its FX Kind); list_presets and load_preset load presets, samples, \
 SoundFonts and drum kits; set_sidechain keys a Modulator or Ducker from another channel or a drum pad. Mixing: \
 get_mixer, set_mixer, and set_routing for sends to effect channels (a shared reverb) and the master. create_channel \
