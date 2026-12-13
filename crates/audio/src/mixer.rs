@@ -413,11 +413,11 @@ impl SendDelay {
     }
 }
 
-/// Delay compensation (0.0.31): a module that looks ahead (a limiter, Spectral Ceiling at a negative attack) delays its
-/// channel's sound; every other path into the same bus is delayed to match, through its send, so the bus hears them all
-/// together. Channels in parallel line up with the latest one, modules one after another add up, and the master's own
-/// latency adds to all of it: the output is [`Self::latency`] frames late, which an export trims. A channel out of the
-/// mix (muted, soloed out) and a send that is off count for nothing.
+/// Delay compensation (0.0.31): a module that looks ahead (a limiter, Spectral Ceiling at a negative attack or with its
+/// Clip on) delays its channel's sound; every other path into the same bus is delayed to match, through its send, so
+/// the bus hears them all together. Channels in parallel line up with the latest one, modules one after another add
+/// up, and the master's own latency adds to all of it: the output is [`Self::latency`] frames late, which an export
+/// trims. A channel out of the mix (muted, soloed out) and a send that is off count for nothing.
 ///
 /// [`Self::plan`] works the delays out again each block (no allocation); a send whose delay changes jumps (a tiny skip
 /// while it plays).
