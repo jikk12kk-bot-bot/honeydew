@@ -28,7 +28,7 @@ use crate::ui::modules_browser::{
 };
 use crate::ui::views::SongEdit;
 
-mod analyze;
+pub(super) mod analyze;
 mod more;
 mod reach;
 
@@ -46,8 +46,6 @@ const NOTE_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
-/// How many lines SETTINGS' `Recent activity` keeps.
-pub(super) const ACTIVITY: usize = 30;
 /// The answer to an edit while SETTINGS' `Allow edits` is off.
 const READ_ONLY: &str = "Edits are turned off in Honeydew (Settings, MCP: Allow edits): you can read the song and \
 drive the transport only";
@@ -1137,6 +1135,11 @@ impl HoneydewApp {
             if !request.take() {
                 continue;
             }
+            // It renders over frames, answered once it is over (0.0.32).
+            if request.value.get("action").and_then(Value::as_str) == Some("analyze_audio") {
+                self.analysis_start(&request.value, request.reply);
+                continue;
+            }
             let seeking = request.value.get("action").and_then(Value::as_str) == Some("seek");
             if seeking && let Ok(at) = self.control_seek(&request.value) {
                 seek = Some(at);
@@ -1144,6 +1147,7 @@ impl HoneydewApp {
             let response = self.control_call_as(request.value, tick, background);
             let _ = request.reply.send(response);
         }
+        self.analysis_step(background);
         seek
     }
 
@@ -1203,46 +1207,46 @@ impl HoneydewApp {
     }
 
     /// One action, answered. An edit is refused with `Allow edits` off (every edit works in the `background` too,
-    /// exports and drum pad removals included); one made is noted (SETTINGS' `Recent activity`, a flash, and the name of the undo
-    /// step it made).
+    /// exports and drum pad removals included). Every call, reads and refusals too, is noted ([`super::activity`]),
+    /// and the undo step an edit made is named for it.
     fn control_call_as(&mut self, value: Value, tick: u64, _background: bool) -> Value {
         let action = value
             .get("action")
             .and_then(Value::as_str)
-            .unwrap_or_default();
-        let edit = is_edit(action);
-        if edit && !self.settings.mcp_allow_edits {
-            return json!({"error": READ_ONLY});
-        }
-        if FILES.contains(&action) && !self.settings.mcp_allow_files {
-            return json!({"error": NO_FILES});
-        }
-        let pushed = self.history.pushed();
-        let action = action.to_owned();
-        let answer = self.control_answer(&value, tick);
-        if edit && let Ok(result) = &answer {
-            let done = result.get("done").and_then(Value::as_str);
-            let what = done.map_or_else(|| action.replace('_', " "), str::to_owned);
-            self.note_activity(what, pushed);
-        }
+            .unwrap_or_default()
+            .to_owned();
+        let none = json!({});
+        let args = value.get("args").unwrap_or(&none);
+        let id = self.control_state.activity.start(&action, args);
+        let edit = is_edit(&action);
+        let answer = if edit && !self.settings.mcp_allow_edits {
+            Err(READ_ONLY.to_owned())
+        } else if FILES.contains(&action.as_str()) && !self.settings.mcp_allow_files {
+            Err(NO_FILES.to_owned())
+        } else {
+            let pushed = self.history.pushed();
+            let answer = self.control_answer(&value, tick);
+            if edit && answer.is_ok() && self.history.pushed() != pushed {
+                let done = (answer.as_ref().ok())
+                    .and_then(|r| r.get("done"))
+                    .and_then(Value::as_str);
+                let what = done.map_or_else(|| action.replace('_', " "), str::to_owned);
+                self.history.label_current(format!("Assistant: {what}"));
+            }
+            answer
+        };
+        let outcome = match &answer {
+            Ok(result) => {
+                let done = result.get("done").and_then(Value::as_str);
+                Ok(done.unwrap_or_default().to_owned())
+            }
+            Err(error) => Err(error.clone()),
+        };
+        let user = self.files.disk_user_dir().map(std::path::Path::to_path_buf);
+        (self.control_state.activity).end(id, outcome, user.as_deref());
         match answer {
             Ok(result) => json!({"result": result}),
             Err(error) => json!({"error": error}),
-        }
-    }
-
-    /// An assistant's edit `what` was made: SETTINGS lists it, a flash shows it, and the undo step it made (one saved
-    /// since `pushed`) is named for it.
-    fn note_activity(&mut self, what: String, pushed: u64) {
-        let line = format!("Assistant: {what}");
-        if self.history.pushed() != pushed {
-            self.history.label_current(line.clone());
-        }
-        self.files.flash(line.clone());
-        let activity = &mut self.control_state.activity;
-        activity.push_back(line);
-        while activity.len() > ACTIVITY {
-            activity.pop_front();
         }
     }
 
@@ -1263,7 +1267,8 @@ impl HoneydewApp {
             Some("list_modules") => self.control_modules(&args),
             Some("get_rack") => self.control_rack(&args),
             Some("get_module_params") => self.control_module_params(&args),
-            Some("analyze_audio") => self.control_analyze(&args),
+            // Over frames instead ([`Self::analysis_start`]), but for a test's call.
+            Some("analyze_audio") => self.control_analyze_now(&args),
             Some("instrument_params") => {
                 arg_i32(&value, "channel_id").and_then(|id| self.control_instrument_params(id))
             }
@@ -2610,10 +2615,11 @@ mod tests {
         // Noted, and its undo step named for it.
         let line = app.control_activity()[0].clone();
         assert!(
-            line.starts_with("Assistant: set the song's tempo"),
+            line.contains("set_song (tempo_bpm=100.0) · ok: set the song's tempo"),
             "{line}"
         );
-        assert_eq!(app.history.undo_label(), Some(line.as_str()));
+        let label = app.history.undo_label();
+        assert_eq!(label, Some("Assistant: set the song's tempo bpm"));
     }
 
     #[test]

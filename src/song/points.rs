@@ -175,6 +175,29 @@ pub fn set_points(clip: &mut Clip, key: PointKey, pts: Vec<Point>) {
     clip.events.sort_by_key(Event::pos);
 }
 
+/// 0.0.32: automation clips whose points have no steps between them (MCP's `add_automation` made them so before) get
+/// their steps, so they play and draw the curve and not a staircase. A clip with any step is left as it is.
+pub fn repair_steps(song: &mut super::Song) {
+    for lane in song.channels.iter_mut().flat_map(|c| c.lanes.iter_mut()) {
+        for clip in &mut lane.clips {
+            let (mut controls, mut steps) = (0, 0);
+            for e in &clip.events {
+                if let Event::Automation { control, .. } = e {
+                    if *control {
+                        controls += 1;
+                    } else {
+                        steps += 1;
+                    }
+                }
+            }
+            if controls >= 2 && steps == 0 {
+                let pts = points(clip, PointKey::Automation);
+                set_points(clip, PointKey::Automation, pts);
+            }
+        }
+    }
+}
+
 /// A value's row, (1 − value/max)·126: 0 at max, 126 at 0 (an imported 65535 sits a little above row 0).
 pub fn row(value: u16, max: u16) -> f64 {
     (1.0 - f64::from(value) / f64::from(max)) * LAST_ROW

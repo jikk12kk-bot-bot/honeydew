@@ -2186,6 +2186,7 @@ impl eframe::App for HoneydewApp {
         crate::android_text::begin_frame(ctx);
         // Saved playback's memory, taken and given back here, off the audio thread (0.0.31).
         crate::audio_engine::saved::upkeep(self.settings.saved_playback_memory);
+        crate::audio_engine::saved::set_play(self.settings.play_from_saved);
         let sound_mode = self.settings.sound_mode;
         let low_latency = self.settings.low_latency;
         self.frame(ctx, |song, samples| {
@@ -2279,6 +2280,12 @@ impl HoneydewApp {
     fn exit(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         control::forget_app();
+        // A call to the assistant still running is logged as unfinished.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let user = self.files.disk_user_dir().map(std::path::Path::to_path_buf);
+            self.control_state.activity.close(user.as_deref());
+        }
         // The unsaved changes are kept for the next start, written before the app is gone.
         let _ = self.files.keep_session(&self.song, f64::INFINITY, true);
         self.files.finish_session();
@@ -2543,6 +2550,11 @@ impl HoneydewApp {
                 regions = regions.with_rack(open, &metrics);
                 // The keyboard settings strip takes its height off the top of the keys.
                 regions = regions.with_strip(strip, &metrics);
+                // The agent's alert strip goes under the transport bar (`app/control/activity.rs`).
+                #[cfg(not(target_arch = "wasm32"))]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new(control::activity::TRANSPORT_KEY), regions.transport)
+                });
                 // The whole keyboard panel (bar, strip, keys), for the pickers that keep it in front.
                 let panel = match front {
                     true => egui::Rect::from_min_max(regions.transport.min, regions.keyboard.max),
@@ -2803,6 +2815,10 @@ impl HoneydewApp {
                     Some(SongEdit::ChannelParam) => app.channel_param_edited(),
                     Some(edit) => app.song_edited(edit == SongEdit::Final),
                     None => {}
+                }
+                // The transport bar's play-from-saved button (0.0.32).
+                if std::mem::take(&mut actions.saved_play) {
+                    app.settings.play_from_saved = !app.settings.play_from_saved;
                 }
                 // The transport bar's GENERATE (the piano roll only) opens the roll's `Generate` panel.
                 let generate = std::mem::take(&mut actions.generate);
@@ -3141,6 +3157,8 @@ impl HoneydewApp {
         self.file_drop(ctx, &metrics, tick);
         self.quit(ctx);
         self.flash(ctx, &metrics);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.agent_alert(ctx, &metrics);
         if self.current_channel() != was_current {
             self.rack_follows(ctx);
         }

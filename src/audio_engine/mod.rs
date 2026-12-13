@@ -915,8 +915,11 @@ impl SongAudioEngine {
                 .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
             meter.gain_reduction_db = 0.0;
         }
-        if heard == saved::Heard::Engine {
-            self.saved_keep(frames);
+        match heard {
+            saved::Heard::Engine => self.saved_keep(frames),
+            // Rendered unheard: what the Analyzers took in is not kept.
+            saved::Heard::SavedOver => self.saved_taps(None, frames),
+            saved::Heard::Saved => {}
         }
         // The click and the sample preview go out past the master and its meter.
         let master = &mut self.buffers[0];
@@ -1991,7 +1994,8 @@ impl SongAudioEngine {
     /// Folds the segment just rendered into [`Self::held_meters`].
     fn hold_meters(&mut self) {
         for index in 0..self.meter_keys.len() {
-            let live = self.live_meter(index);
+            // Heard from what was saved, the meters read as saved with it.
+            let live = (self.saved_meter(index)).unwrap_or_else(|| self.live_meter(index));
             self.held_meters[index].hold(live);
         }
     }

@@ -296,6 +296,11 @@ pub struct AudioLink {
     /// Pitch Bend and channel pressure (`LiveParam`) are the engine's to keep through an edit. The Level or Pan written
     /// after CC #7, #8 or #10 (which set them) drops those.
     controllers: Vec<(i32, i32, f32)>,
+    /// Each param a `SetParam` changed since the last engine, as (channel, instance id, index, value): one sent again
+    /// at the same value changes no sound, and saved playback keeps what it saved ([`Self::sound_change`]).
+    sent_params: Vec<(usize, i32, i32, f32)>,
+    /// The screen-only settings go out again to a new engine ([`Self::resend_settings`]): they change no sound.
+    resending: bool,
     /// The song the last engine was built from, to tell what an edit's engine re-syncs ([`edits::edit`]).
     // ponytail: a whole copy of the song, which `edits::edit` diffs with the next one (a digest could not tell what
     // changed); share the undo history's snapshot instead if copying large songs ever shows.
@@ -383,16 +388,10 @@ impl AudioLink {
     // param behind a waiting engine keeps one engine per edit. Coalesce those per target, and remap them by channel id
     // to merge their engines, if a stalled device matters.
     pub fn send(&mut self, cmd: Command) {
-        // A knob or a module setting changes the sound from here on: saved playback forgets what it saved (0.0.31).
-        let tweak = match cmd {
-            AudioCommand::SetParam {
-                instance_id, index, ..
-            } => instance_id != 0 || !controller(index),
-            AudioCommand::SetSetting { .. } => true,
-            _ => false,
-        };
-        if tweak {
-            crate::audio_engine::saved::forget_all();
+        // A knob or a module setting may change the sound from here on: saved playback holds back what it saved where
+        // it may (0.0.32: one that changes nothing keeps it all).
+        if let Some(beats) = self.sound_change(&cmd) {
+            crate::audio_engine::saved::hold(beats.as_deref());
         }
         // A live controller (a CC, pitch bend, pressure) waits with the notes, in input order: a note-off then the
         // sustain pedal down stays unsustained.
@@ -545,6 +544,73 @@ impl AudioLink {
         self.waiting = hold.then(Vec::new);
     }
 
+    /// What `cmd` may change the sound of, for saved playback ([`crate::audio_engine::saved::hold`]): `None` for
+    /// nothing (no knob or setting, a controller, an Analyzer's or a disabled module's, a value as it was, a key-learn),
+    /// `Some(None)` for everywhere, else the beats of its channel's clips ([`crate::audio_engine::saved::scope`]).
+    #[allow(clippy::option_option)]
+    fn sound_change(&mut self, cmd: &Command) -> Option<Option<Vec<(f64, f64)>>> {
+        use crate::audio_engine::saved;
+        let (channel, instance_id, index, value, setting) = match *cmd {
+            AudioCommand::SetParam {
+                channel,
+                instance_id,
+                index,
+                value,
+            } => (channel, instance_id, index, value, false),
+            AudioCommand::SetSetting {
+                channel,
+                instance_id,
+                key,
+                value,
+            } => {
+                if self.resending || key == honeydew_audio::instrument::KEY_LEARN {
+                    return None;
+                }
+                (channel, instance_id, key as i32, value, true)
+            }
+            _ => return None,
+        };
+        if !setting && instance_id == 0 && controller(index) {
+            return None;
+        }
+        // A Solo silences every other channel.
+        let solo = !setting && instance_id == 0 && index == 3;
+        let Some(song) = self.song.as_ref() else {
+            return Some(None);
+        };
+        let module = (song.channels.get(channel)).and_then(|c| c.rack.get(instance_id));
+        if let Some(module) = module {
+            let enabled = module.params.first().is_none_or(|&on| on >= 0.5);
+            let enable = !setting && index == 0;
+            if saved::silent_module(module.type_id, enabled, enable) {
+                return None;
+            }
+        }
+        if !setting {
+            let at = (self.sent_params.iter())
+                .position(|p| (p.0, p.1, p.2) == (channel, instance_id, index));
+            let was = match at {
+                Some(at) => Some(self.sent_params[at].3),
+                None => (match instance_id {
+                    0 => (song.channels.get(channel)).map(|c| c.params.0.get(index as usize).copied()),
+                    _ => module.map(|m| m.param(index)),
+                })
+                .flatten(),
+            };
+            match at {
+                Some(at) => self.sent_params[at].3 = value,
+                None if self.sent_params.len() < 512 => {
+                    self.sent_params.push((channel, instance_id, index, value));
+                }
+                None => {}
+            }
+            if was == Some(value) {
+                return None;
+            }
+        }
+        Some(saved::scope(song, channel).filter(|_| !solo))
+    }
+
     /// The keys whose press waits for the next Play ([`Self::hold_notes`]), as (channel, key).
     pub fn waiting_presses(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
         (self.waiting.iter().flatten()).filter_map(|cmd| match *cmd {
@@ -647,6 +713,7 @@ impl AudioLink {
         // The song's plugins run before an engine is built for it.
         crate::plugins::sync(keep);
         (self.song, self.tempo) = (Some(song.clone()), None);
+        self.sent_params.clear();
         self.controllers.clear();
         let mode = self.buffer_mode();
         let Some(sink) = &mut self.sink else {
@@ -804,12 +871,14 @@ impl AudioLink {
             if let (Some(channel), Some(module)) = (channel, module)
                 && settings::screen_only(module.type_id, key)
             {
+                self.resending = true;
                 self.send(AudioCommand::SetSetting {
                     channel,
                     instance_id,
                     key,
                     value,
                 });
+                self.resending = false;
             }
         }
     }
@@ -946,6 +1015,7 @@ impl AudioLink {
                 // The new engine takes over the playing one, its transport and state included. Play keeps the
                 // output's own Play/Stop record.
                 (self.song, self.tempo) = (Some(song.clone()), None);
+                self.sent_params.clear();
                 let resync = (edit.resync || how == Handover::Undo) && how != Handover::Quiet;
                 // Re-sync step 1 puts params back to the saved or live one, so the live controllers stay through it
                 // too.
@@ -966,6 +1036,7 @@ impl AudioLink {
                 engine.set_multi_core(self.multi_core);
                 engine.save_playback(generation);
                 (self.song, self.tempo) = (Some(song.clone()), None);
+                self.sent_params.clear();
                 self.controllers.clear();
                 self.send(AudioCommand::ReplaceSong(Box::new(engine)));
                 // The arm before Play: a recording's engine does not wrap at the song end.

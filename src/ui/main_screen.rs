@@ -91,6 +91,8 @@ const CTRL_SLOT: f32 = 4.0;
 const DIVIDER_ALPHA: f32 = 0.18;
 const SCALE_ALPHA: f32 = 0.6;
 const DISABLED_ALPHA: f32 = 0.25;
+/// The play-from-saved button's icon while it is off (0.0.32).
+const SAVED_OFF_ALPHA: f32 = 0.35;
 /// The vertical dividers: fainter than the row line.
 const VERTICAL_DIVIDER_ALPHA: f32 = 0.12;
 /// The ring's radius (Play's, Mixer's, keyboard settings') and a lit button's disc radius, in slots (b).
@@ -420,6 +422,8 @@ pub struct ScreenActions {
     pub preview: bool,
     /// The transport bar's GENERATE was clicked (the piano roll only, PR #87): open its `Generate` panel.
     pub generate: bool,
+    /// The transport bar's play-from-saved button was clicked (0.0.32): toggle Settings' `play_from_saved`.
+    pub saved_play: bool,
     /// A ruler's tap this frame, in any view ([`AppCtx::set_playhead`]): the playhead's song tick.
     pub playhead: Option<u64>,
     /// A playhead knob's drag let go, the playlist's or an editor's ([`AppCtx::seek`]): seek to this song tick, playing
@@ -2394,6 +2398,22 @@ impl MainScreen {
         {
             nav = Some(Nav::Toggle(Overlay::Displayer));
         }
+        // Play-from-saved (0.0.32): on, the saved parts play from their saved copy; off (the default), everything plays
+        // live while saving goes on. Lit in the theme's `saved` colour while on, dim while off.
+        let on = input.settings.play_from_saved;
+        let ink = match on {
+            true => c.saved,
+            false => crate::theme::Rgba {
+                a: c.text.a * SAVED_OFF_ALPHA,
+                ..c.text
+            },
+        };
+        let saved = BarButton::icon(IconId::Download)
+            .caption("SAVED")
+            .ink(Some(ink));
+        if button(ui, "saved", slots.saved, saved).clicked() {
+            actions.saved_play = true;
+        }
         // PR #87: GENERATE (`IconId::Randomize`), in the piano roll only, at the scale room's right end: it opens the
         // roll's `Generate` panel.
         let generate = slots
@@ -2515,6 +2535,7 @@ fn transport_tips(ui: &egui::Ui, slots: &TransportSlots, shown: (bool, bool), pl
         (Some(slots.mixer), "Main mixer", Some("showMainMixer")),
         (Some(slots.keys), "Keyboard settings", Some("kbdSettings")),
         (displayer.then_some(slots.displayer), "Displayer", None),
+        (Some(slots.saved), "Play from saved", None),
         (Some(slots.rec), "Record", Some("armRecord")),
         (Some(slots.rewind), "Rewind", Some("rewind")),
         (Some(slots.play), play, Some("play")),
@@ -2708,7 +2729,10 @@ pub struct TransportSlots {
     pub keys: Rect,
     /// The Displayer (the image / video player), right of the keyboard settings.
     pub displayer: Rect,
-    /// The free space right of the Displayer button, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
+    /// Play-from-saved (0.0.32), right of the Displayer.
+    pub saved: Rect,
+    /// The free space right of the play-from-saved button, up to REC (one row) or SOLO CLIP's slot, shown or not
+    /// (two rows).
     pub scale: Rect,
     /// GENERATE (PR #87), one slot at the scale room's right end, drawn in the piano roll only; none when the room is
     /// narrower than a slot.
@@ -2771,6 +2795,8 @@ pub fn transport_slots(
     // The Displayer takes the scale room's first slot: the left group then needs 2 × (2.5 + 3) b = 11 b, still under
     // the right group's (7 + 2n) b + 1 U, so the row count is the same as without it.
     let displayer = slot(bar.left() + 2.0 * b);
+    // Play-from-saved after it: 2 × (3.5 + 3) b = 13 b, still under the right group's (7 + 2n) b + 1 U.
+    let saved = slot(bar.left() + 3.0 * b);
     let rec = centre(0.0);
     let scale_end = if two { solo_slot.left() } else { rec.left() };
     let px = 1.0 / m.ppp();
@@ -2779,7 +2805,7 @@ pub fn transport_slots(
         Rect::from_center_size(pos2(x, row.center().y), vec2(px, h))
     };
     let scale = Rect::from_x_y_ranges(
-        displayer.right()..=scale_end.max(displayer.right()),
+        saved.right()..=scale_end.max(saved.right()),
         row.y_range(),
     );
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
@@ -2800,6 +2826,7 @@ pub fn transport_slots(
         mixer,
         keys,
         displayer,
+        saved,
         scale,
         generate,
         rec,
