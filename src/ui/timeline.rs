@@ -221,12 +221,23 @@ pub fn ruler(
     let base = Rect::from_x_y_ranges(rect.x_range(), baseline_top(rect, cx.m)..=rect.bottom() - q);
     painter.rect_filled(base, 0.0, c.menu_fill.to_color32().gamma_multiply(under));
     ruler_marks(painter, rect, marks, x0, beat_w, sig, cx);
-    // Saved playback's bar (0.0.32): ⅓ U at the ruler's bottom × the theme's `savedBarThickness`, over the ticks.
+}
+
+/// Saved playback's bar (0.0.32) over the ruler `rect`'s bottom, ⅓ U × the theme's `savedBarThickness`, clipped to
+/// `marks`; song beat 0 is at `x0` (a clip editor's: the clip's place in the song, 0.0.33). Drawn after the ruler's
+/// range, over it.
+pub fn saved_bar(painter: &Painter, rect: Rect, marks: Rect, x0: f32, beat_w: f32, cx: &UiCtx) {
     let h = (cx.m.u(SAVED_BAR_U) * cx.theme.options.saved_bar_thickness).min(rect.height() / 2.0);
     if h > 0.0 {
         let bar = Rect::from_x_y_ranges(rect.x_range(), rect.bottom() - h..=rect.bottom());
         saved_strip(painter, bar, marks, x0, beat_w, cx);
     }
+}
+
+/// A clip editor's [`saved_bar`] x0: where song beat 0 is when its content tick 0 (at `origin_x`) is song tick
+/// `origin` ([`crate::ui::region::clip_origin`]).
+pub fn song_x0(origin_x: f32, origin: i64, beat_w: f32) -> f32 {
+    origin_x - origin as f32 / crate::song::PPQ as f32 * beat_w
 }
 
 /// The saved parts a change holds back: the `saved` colour at this alpha.
@@ -252,9 +263,12 @@ fn saved_strip(painter: &Painter, base: Rect, marks: Rect, x0: f32, beat_w: f32,
         let x = |beat: f64| x0 + beat as f32 * beat_w;
         Rect::from_x_y_ranges(x(from)..=x(to).max(x(from) + 1.0), base.y_range())
     };
-    let held = c.saved.to_color32().gamma_multiply(HELD_ALPHA);
-    let parts = (view.saved.iter().map(|&p| (p, c.saved.to_color32())))
-        .chain(view.early.iter().map(|&p| (p, c.saved_early.to_color32())))
+    // The theme's bar opacity over all three colours (0.0.33).
+    let alpha = cx.theme.options.saved_bar_opacity;
+    let ink = |col: crate::theme::Rgba| col.to_color32().gamma_multiply(alpha);
+    let held = ink(c.saved).gamma_multiply(HELD_ALPHA);
+    let parts = (view.saved.iter().map(|&p| (p, ink(c.saved))))
+        .chain(view.early.iter().map(|&p| (p, ink(c.saved_early))))
         .chain(view.held.iter().map(|&p| (p, held)));
     for (part, color) in parts {
         let rect = span(part);
@@ -263,7 +277,7 @@ fn saved_strip(painter: &Painter, base: Rect, marks: Rect, x0: f32, beat_w: f32,
         }
     }
     if let Some(part) = view.saving {
-        painter.rect_filled(span(part), 0.0, c.saving.to_color32());
+        painter.rect_filled(span(part), 0.0, ink(c.saving));
     }
 }
 

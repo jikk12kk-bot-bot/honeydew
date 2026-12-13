@@ -898,6 +898,8 @@ impl PianoRoll {
         }
         let out = self.region.show(ui, id.with("region"), &at, true, cx);
         timeline::scroll_thumb(&bars_painter, bars, at.axis, (0.0, loop_ticks), cx);
+        let x0 = timeline::song_x0(g.origin.x, origin, g.beat_w);
+        timeline::saved_bar(&bars_painter, bars, bars, x0, g.beat_w, cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();

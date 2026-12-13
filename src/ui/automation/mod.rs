@@ -631,6 +631,8 @@ impl AutomationEditor {
             .region
             .show(ui, id().with("region"), &ruler_at, false, cx);
         timeline::scroll_thumb(&ruler, f.time, ax, (0.0, loop_ticks), cx);
+        let x0 = timeline::song_x0(ax.origin, origin, ax.beat_w);
+        timeline::saved_bar(&ruler, f.time, f.time, x0, ax.beat_w, cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();

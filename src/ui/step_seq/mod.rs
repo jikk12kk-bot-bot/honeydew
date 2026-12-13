@@ -1527,6 +1527,8 @@ impl StepSeqView {
         let out = self.region.show(ui, id().with("region"), &at, false, cx);
         let content = (origin as f64, loop_beats * BEAT);
         timeline::scroll_thumb(&ruler_painter, ruler, at.axis, content, cx);
+        // Its ruler is in song ticks already.
+        timeline::saved_bar(&ruler_painter, ruler, ruler, axis.origin, bw, cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();

@@ -999,6 +999,8 @@ impl HoneydewApp {
         if solo.is_none() {
             self.preview = None;
         }
+        // Saved playback waits while SOLO CLIP plays (0.0.33), from this engine on.
+        crate::audio_engine::saved::set_paused(self.preview.is_some());
         // A take's clip stays out of playback while it records.
         let song = solo.or_else(|| self.note_record.without_take(&self.song));
         let song = song.as_ref().unwrap_or(&self.song);
@@ -2187,6 +2189,7 @@ impl eframe::App for HoneydewApp {
         // Saved playback's memory, taken and given back here, off the audio thread (0.0.31).
         crate::audio_engine::saved::upkeep(self.settings.saved_playback_memory);
         crate::audio_engine::saved::set_play(self.settings.play_from_saved);
+        crate::audio_engine::saved::set_paused(self.preview.is_some());
         let sound_mode = self.settings.sound_mode;
         let low_latency = self.settings.low_latency;
         self.frame(ctx, |song, samples| {

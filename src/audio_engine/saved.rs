@@ -134,6 +134,9 @@ static STORE: Mutex<Store> = Mutex::new(Store {
 static ON: AtomicBool = AtomicBool::new(false);
 /// The transport bar's play-from-saved button: the saved parts are played from.
 static PLAY: AtomicBool = AtomicBool::new(false);
+/// SOLO CLIP is on (0.0.33): nothing is saved or played from what was saved, and the ruler shows none of it; the song's
+/// saved parts wait for it to go off.
+static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// The store, for the audio thread: a short spin, as the app holds it only for a few µs; `None` if it stays busy.
 fn store_soon() -> Option<std::sync::MutexGuard<'static, Store>> {
@@ -315,6 +318,15 @@ pub fn set_play(on: bool) {
     PLAY.store(on, Ordering::Relaxed);
 }
 
+/// SOLO CLIP on or off ([`PAUSED`]). Takes effect at once.
+pub fn set_paused(paused: bool) {
+    PAUSED.store(paused, Ordering::Relaxed);
+}
+
+fn paused() -> bool {
+    PAUSED.load(Ordering::Relaxed)
+}
+
 impl SongAudioEngine {
     /// The engine plays saved chunks and saves them: the live one, for the store's generation `generation`
     /// ([`prepare`]). Takes its chunk buffers now, and has its Analyzers keep their input. Off the audio thread.
@@ -386,6 +398,7 @@ impl SongAudioEngine {
             && !self.armed
             && self.ping.is_none();
         let ok = on()
+            && !paused()
             && PLAY.load(Ordering::Relaxed)
             && self.rolling()
             && self.tempo_bpm == self.built_bpm
@@ -541,6 +554,7 @@ impl SongAudioEngine {
         let settled = self.saved.since == 0
             || chunk * CHUNK as u64 >= self.saved.since + (SETTLE_S * self.sample_rate) as u64;
         let ok = on()
+            && !paused()
             && self.rolling()
             && self.tempo_bpm == self.built_bpm
             && self.rendered >= self.saved.live_until
@@ -667,10 +681,12 @@ struct Changed {
 
 /// Before the live engine for `song` is built: forgets what the edit from `last` (the song the playing engine plays;
 /// `None`: a song opened) changes, holds what it may change, and returns the generation the new engine saves into.
-/// `rate`: the output's.
-pub fn prepare(last: Option<&Song>, song: &Song, rate: u32) -> u64 {
+/// `rate`: the output's. `preview`: SOLO CLIP went on, off or to another clip (0.0.33): the same song, played in part,
+/// so nothing is forgotten (saving waits meanwhile, [`set_paused`]).
+pub fn prepare(last: Option<&Song>, song: &Song, rate: u32, preview: bool) -> u64 {
     let beats_per_frame = song.tempo_bpm / (60.0 * f64::from(rate.max(1)));
     let changed = match last {
+        Some(_) if preview => Some(Changed::default()),
         Some(last) => changes(last, song),
         None => None,
     };
@@ -851,11 +867,12 @@ fn lane_spans(lane: &Lane) -> impl Iterator<Item = (f64, f64)> + '_ {
     lane.clips.iter().map(clip_span)
 }
 
-/// A clip's beats, with its tail.
+/// A clip's beats as the playlist draws it, repeats included (a visible length of 0 is its loop length, 0.0.33), with
+/// its tail.
 fn clip_span(clip: &crate::song::Clip) -> (f64, f64) {
     let ppq = f64::from(crate::song::PPQ);
     let start = f64::from(clip.start_tick) / ppq;
-    let end = start + clip.visible_len_beats.max(0.0);
+    let end = start + (clip.visible_ticks() / ppq).max(0.0);
     (start, end + TAIL_BEATS)
 }
 
@@ -970,8 +987,11 @@ pub struct View {
     pub saving: Option<(f64, f64)>,
 }
 
-/// [`View`] now (worked out again only after a change).
+/// [`View`] now (worked out again only after a change); none while SOLO CLIP is on ([`set_paused`]).
 pub fn view() -> View {
+    if paused() {
+        return View::default();
+    }
     static CACHE: Mutex<(u64, f64, View)> = Mutex::new((
         u64::MAX,
         0.0,

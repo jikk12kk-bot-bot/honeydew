@@ -115,6 +115,8 @@ pub struct ThemeColors {
 const SAVED: u32 = 0x4CAF50;
 const SAVING: u32 = 0xE5484D;
 const SAVED_EARLY: u32 = 0xE8C547;
+/// The saved playback bar's default opacity ([`ThemeOptions::saved_bar_opacity`]).
+pub const SAVED_BAR_OPACITY: f32 = 0.7;
 
 /// How far the theme's default grid colour is from `controlFill` toward `text`: the beat lines stand out on the rows
 /// (they were `background`, barely darker than the rows, in the built-in themes).
@@ -246,7 +248,7 @@ impl ThemeColors {
 /// dark text colour, so 0 (or less) would blow up.
 pub const MIN_NOTE_BRIGHTNESS: f32 = 0.01;
 
-/// The 7 float options of a theme.
+/// The 8 float options of a theme.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeOptions {
@@ -261,6 +263,8 @@ pub struct ThemeOptions {
     /// The ruler's saved playback bar's thickness, a multiple of the default ⅓ U ([`GRID_THICKNESS`]; our own key,
     /// 0.0.32): 0 hides it.
     pub saved_bar_thickness: f32,
+    /// The saved playback bar's opacity, 0–1, over its three colours (our own key, 0.0.33).
+    pub saved_bar_opacity: f32,
 }
 
 /// A fully resolved theme.
@@ -316,6 +320,7 @@ struct RawOptions {
     grid_thickness: Option<f32>,
     grid_horizontal_thickness: Option<f32>,
     saved_bar_thickness: Option<f32>,
+    saved_bar_opacity: Option<f32>,
 }
 
 /// A file may leave out anything: the id and name too (an imported file is named after itself, [`import`]).
@@ -381,6 +386,9 @@ impl RawTheme {
                 grid_thickness: thickness(o.grid_thickness),
                 grid_horizontal_thickness: thickness(o.grid_horizontal_thickness),
                 saved_bar_thickness: thickness(o.saved_bar_thickness),
+                saved_bar_opacity: (o.saved_bar_opacity)
+                    .filter(|v| v.is_finite())
+                    .map_or(SAVED_BAR_OPACITY, |v| v.clamp(0.0, 1.0)),
             },
         }
     }
@@ -428,6 +436,7 @@ pub fn builtin_themes() -> Vec<Theme> {
                 grid_thickness: None,
                 grid_horizontal_thickness: None,
                 saved_bar_thickness: None,
+                saved_bar_opacity: None,
             }),
         }
     };

@@ -124,12 +124,15 @@ const GROUPS: [(&str, &[(&str, f32)]); 4] = [
         "Grid",
         &[("Thickness", 0.25), ("Horizontal thickness", 0.25)],
     ),
-    ("Saved playback", &[("Saved playback bar", 0.25)]),
+    (
+        "Saved playback",
+        &[("Saved playback bar", 0.25), ("Bar opacity", 0.7)],
+    ),
 ];
 
 /// The group of the grid thickness sliders: ×0–×4 ([`crate::theme::GRID_THICKNESS`]) over the slider's 0–1.
 const THICKNESS_GROUP: usize = 2;
-/// The saved playback bar's thickness slider (0.0.32): ×0–×4 as the grid's.
+/// The saved playback bar's thickness slider (0.0.32): ×0–×4 as the grid's; then its opacity (0.0.33), 0–100 %.
 const SAVED_GROUP: usize = 3;
 
 fn option(o: &mut ThemeOptions, group: usize, i: usize) -> &mut f32 {
@@ -140,7 +143,8 @@ fn option(o: &mut ThemeOptions, group: usize, i: usize) -> &mut f32 {
         (1, _) => &mut o.playlist_track_note_brightness,
         (2, 0) => &mut o.grid_thickness,
         (2, _) => &mut o.grid_horizontal_thickness,
-        _ => &mut o.saved_bar_thickness,
+        (_, 0) => &mut o.saved_bar_thickness,
+        _ => &mut o.saved_bar_opacity,
     }
 }
 
@@ -382,7 +386,7 @@ impl ThemeCreator {
                 let (line, body) = row.split_top_bottom_at_y(row.top() + m.u(1.0));
                 let value = option(options, g, i);
                 // The grid's thickness shows and drags as ×0–×4 over the slider's 0–1, in steps of ×0.25.
-                let thickness = g == THICKNESS_GROUP || g == SAVED_GROUP;
+                let thickness = g == THICKNESS_GROUP || (g, i) == (SAVED_GROUP, 0);
                 let scale = if thickness {
                     *GRID_THICKNESS.end()
                 } else {
