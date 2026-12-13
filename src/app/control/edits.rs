@@ -2738,7 +2738,8 @@ mod tests {
         let track = &app.song.channels[index].lanes[lane];
         assert_eq!(track.kind, LaneKind::Automation);
         // The two points, and the steps drawn between them (0.0.32: smooth, as one drawn by hand).
-        let points = crate::song::points::points(&track.clips[0], crate::song::points::PointKey::Automation);
+        let points =
+            crate::song::points::points(&track.clips[0], crate::song::points::PointKey::Automation);
         assert_eq!(points.len(), 2);
         assert!(track.clips[0].events.len() > 2);
         let bad = call(
