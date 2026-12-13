@@ -142,7 +142,8 @@ impl HoneydewApp {
         } = self.importing.take().expect("importing");
         if shown {
             let busy = [IMPORTING, super::freeze::FREEZING];
-            let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if busy.contains(&&**title));
+            let screen =
+                |o: &Overlay| matches!(o, Overlay::Busy { title } if busy.contains(&&**title));
             self.nav.overlays.retain(|o| !screen(o));
         }
         self.place_clips(picks, place, tick, frozen);

@@ -103,7 +103,9 @@ fn store_soon() -> Option<std::sync::MutexGuard<'static, Store>> {
 }
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
-    STORE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    STORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Store {
@@ -356,7 +358,10 @@ impl SongAudioEngine {
             return;
         }
         let pairs = self.saved.keep[2 * offset..2 * (offset + frames)].chunks_exact_mut(2);
-        for ((pair, &l), &r) in pairs.zip(&master.left[..frames]).zip(&master.right[..frames]) {
+        for ((pair, &l), &r) in pairs
+            .zip(&master.left[..frames])
+            .zip(&master.right[..frames])
+        {
             (pair[0], pair[1]) = (l, r);
         }
         let done = offset + frames;
@@ -502,7 +507,9 @@ fn budget(choice: u8, held: usize) -> usize {
             (free + held) / 4
         }),
         OFF => 0,
-        choice => MEMORY.get(usize::from(choice)).map_or(0, |&(_, bytes)| bytes),
+        choice => MEMORY
+            .get(usize::from(choice))
+            .map_or(0, |&(_, bytes)| bytes),
     }
 }
 
@@ -516,7 +523,9 @@ pub fn upkeep(choice: u8) {
     }
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     {
-        let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut last = LAST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = std::time::Instant::now();
         if last.is_some_and(|at| now.duration_since(at).as_secs_f32() < 1.0) {
             return;
@@ -567,13 +576,19 @@ pub struct View {
 
 /// [`View`] now (worked out again only after a change).
 pub fn view() -> View {
-    static CACHE: Mutex<(u64, f64, View)> = Mutex::new((u64::MAX, 0.0, View {
-        saved: Vec::new(),
-        saving: None,
-    }));
+    static CACHE: Mutex<(u64, f64, View)> = Mutex::new((
+        u64::MAX,
+        0.0,
+        View {
+            saved: Vec::new(),
+            saving: None,
+        },
+    ));
     let (version, beats_per_frame, mut chunks, saving) = {
         let store = store();
-        let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if cache.0 == store.version && cache.1 == store.beats_per_frame {
             let now = store.saving.map(|c| span(c, c + 1, store.beats_per_frame));
             cache.2.saving = now;
@@ -605,7 +620,9 @@ pub fn view() -> View {
         saved,
         saving: saving.map(|c| span(c, c + 1, beats_per_frame)),
     };
-    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     *cache = (version, beats_per_frame, view.clone());
     view
 }
@@ -623,7 +640,10 @@ mod tests {
     #[test]
     fn the_memory_choices_are_auto_off_and_the_fixed_ones() {
         let labels: Vec<&str> = MEMORY.iter().map(|&(label, _)| label).collect();
-        assert_eq!(labels, ["Auto", "Off", "128 MB", "256 MB", "512 MB", "1 GB"]);
+        assert_eq!(
+            labels,
+            ["Auto", "Off", "128 MB", "256 MB", "512 MB", "1 GB"]
+        );
         assert_eq!(budget(OFF, 0), 0);
         assert_eq!(budget(2, 0), 128 << 20);
         assert!(budget(0, 0) > 0);

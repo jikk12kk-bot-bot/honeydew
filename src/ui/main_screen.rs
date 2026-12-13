@@ -2249,7 +2249,12 @@ impl MainScreen {
             items.push(popup::PopupItem::new(TrackOp::Select, 0, row, label));
             // 0.0.31: `Freeze Channel`, under it (not on the master).
             if channel > 0 {
-                items.push(popup::PopupItem::new(TrackOp::Freeze, 0, row + 1, "Freeze Channel"));
+                items.push(popup::PopupItem::new(
+                    TrackOp::Freeze,
+                    0,
+                    row + 1,
+                    "Freeze Channel",
+                ));
             }
         }
         let result = popup::show(ctx, Id::new("track_menu"), at, screen, &items, cx);
