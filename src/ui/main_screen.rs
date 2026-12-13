@@ -1077,7 +1077,8 @@ impl MainScreen {
             for (channel, first, last) in runs {
                 let hue = app.song.channels.get(channel).map_or(0.0, |ch| ch.hue);
                 let stroke = egui::Stroke::new(width, channel_color(hue, cx.theme).to_color32());
-                let r = Rect::from_x_y_ranges(column.x_range(), top_of(first)..=top_of(last) + row_h);
+                let r =
+                    Rect::from_x_y_ranges(column.x_range(), top_of(first)..=top_of(last) + row_h);
                 (ui.painter_at(track_area)).rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
             }
         }
@@ -2683,7 +2684,10 @@ fn paint_bar_button(
         ink = c.control_fill.to_color32();
     }
     if look.ring {
-        let ring = egui::Stroke::new(2.0 / m.ppp(), look.ink.map_or(text, |r| tone(r.to_color32())));
+        let ring = egui::Stroke::new(
+            2.0 / m.ppp(),
+            look.ink.map_or(text, |r| tone(r.to_color32())),
+        );
         (ui.painter()).circle_stroke(content.center(), PLAY_RING * slot.width(), ring);
     }
     if look.disabled {
