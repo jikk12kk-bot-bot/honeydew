@@ -125,6 +125,8 @@ pub(super) struct StemWrites {
     writing: Vec<PathBuf>,
     rendered: bool,
     failed: bool,
+    /// The export was cancelled (0.0.31): each stem goes, those still being written once their writes finish.
+    discard: bool,
 }
 
 /// An export waiting for the overwrite question, with the bytes of a ZIP or MIDI one.
@@ -334,6 +336,20 @@ impl ProjectFiles {
         self.provider.save(&path, false, bytes);
     }
 
+    /// The export under way was cancelled (0.0.31): the stems it wrote go (those still being written once they are),
+    /// and no `Render complete` shows.
+    pub fn export_cancelled(&mut self) {
+        let writes = &mut self.stem_writes;
+        writes.discard = true;
+        writes.rendered = false;
+        for path in &writes.files {
+            if !writes.writing.contains(path) {
+                discard_file(path);
+            }
+        }
+        writes.files.clear();
+    }
+
     /// A stem of the split export under way could not be written: the app ends the export (its message shows).
     pub fn stem_write_failed(&self) -> bool {
         self.stem_writes.failed
@@ -415,7 +431,12 @@ impl ProjectFiles {
     pub(super) fn export_done(&mut self, event: FileEvent) {
         let writing = &self.stem_writes.writing;
         if let Some(at) = writing.iter().position(|path| self.finishes(path, &event)) {
-            self.stem_writes.writing.remove(at);
+            let path = self.stem_writes.writing.remove(at);
+            // A cancelled export's stem goes once written.
+            if self.stem_writes.discard {
+                discard_file(&path);
+                return;
+            }
             if let FileEvent::Failed(_, detail) = event
                 && !std::mem::replace(&mut self.stem_writes.failed, true)
             {
@@ -541,6 +562,14 @@ impl ProjectFiles {
     }
 }
 
+/// Deletes a cancelled export's file (0.0.31); nothing on the web, whose files are downloads.
+fn discard_file(path: &Path) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = std::fs::remove_file(path);
+    #[cfg(target_arch = "wasm32")]
+    let _ = path;
+}
+
 /// An audio export under way: the render's pass 1, the start of pass 2, then pass 2 into the encoder, in slices
 /// ([`Job::step`]); with [`Split`] on, so for each stem in turn.
 pub struct Job {
@@ -554,6 +583,17 @@ pub struct Job {
     tags: Vec<(&'static str, String)>,
     /// An MP4 ([`Self::with_video`]): the video the sound goes into, until encoding starts.
     video: Option<Box<Video>>,
+    /// The volume wave pass 1 found, for the busy screen while pass 2 encodes (0.0.31).
+    wave: Vec<f32>,
+}
+
+/// What the busy screen shows of an export under way (0.0.31, [`Job::look`]): the volume wave (column peaks), how
+/// much of it is rendered (0 to 1), where the encoding is, and an MP4's picture.
+pub struct Look {
+    pub wave: Vec<f32>,
+    pub filled: f32,
+    pub cursor: Option<f32>,
+    pub picture: Option<std::sync::Arc<crate::displayer::mp4::Thumb>>,
 }
 
 /// What a [`Job::step`] ended with.
@@ -650,25 +690,38 @@ impl Job {
             split,
             tags: Vec::new(),
             video: None,
+            wave: Vec::new(),
         })
+    }
+
+    /// What the busy screen shows of the job (0.0.31): the volume wave as far as pass 1 rendered it, then whole with
+    /// the encoding's place on it; an MP4's last picture too.
+    pub fn look(&self) -> Look {
+        let (wave, filled, cursor) = match &self.stage {
+            Stage::Rendering(render) => (render.wave().to_vec(), render.progress(), None),
+            Stage::Processing(render) => (render.wave().to_vec(), 1.0, None),
+            Stage::Encoding { stream, .. } => (self.wave.clone(), 1.0, Some(stream.progress())),
+            Stage::Done => (self.wave.clone(), 1.0, None),
+        };
+        let picture = match &self.stage {
+            Stage::Encoding {
+                encoder: Encoder::Video(video),
+                ..
+            } => video.preview(),
+            _ => self.video.as_ref().and_then(|v| v.preview()),
+        };
+        Look {
+            wave,
+            filled,
+            cursor,
+            picture,
+        }
     }
 
     /// The job writes `video` ([`ExportFormat::Mp4`]): the sound into it, with its pictures, and no other file.
     pub fn with_video(mut self, video: Video) -> Self {
         self.video = Some(Box::new(video));
         self
-    }
-
-    /// An MP4: the busy screen offers Cancel, which drops the job (and its unfinished file).
-    pub fn is_video(&self) -> bool {
-        self.video.is_some()
-            || matches!(
-                self.stage,
-                Stage::Encoding {
-                    encoder: Encoder::Video(_),
-                    ..
-                }
-            )
     }
 
     /// The job tags each file it writes with `tags` ([`tags`]), but an FLP's stems: `flp::export` reads their plain
@@ -729,6 +782,7 @@ impl Job {
                     self.stage = Stage::Rendering(render);
                 }
                 Stage::Processing(render) => {
+                    self.wave = render.wave().to_vec();
                     let stream = match render.finish() {
                         Ok(stream) => stream,
                         Err(RenderError::Silent) if self.split.is_some() => {

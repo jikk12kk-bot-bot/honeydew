@@ -148,6 +148,21 @@ impl ProjectFiles {
         Some(kept)
     }
 
+    /// `Freeze Channel`'s render (0.0.31), the WAV `bytes`, kept in the user's [`RECORDINGS_FOLDER`] as `<name>
+    /// (Frozen).wav` or a free `(n)` of it, nothing overwritten. Returns where it is kept.
+    pub fn keep_frozen(&mut self, name: &str, bytes: Vec<u8>) -> Option<PathBuf> {
+        let dir = match self.recordings_dir() {
+            Some(Ok(dir)) => dir,
+            _ => self
+                .user_dir()
+                .unwrap_or(Path::new(""))
+                .join(RECORDINGS_FOLDER),
+        };
+        let base = name.trim().replace(['/', '\\', ':'], "-");
+        let file = format!("{base} (Frozen).wav");
+        self.keep_audio(&dir, Path::new(&file), bytes)
+    }
+
     /// An audio file dropped on the window (the web hands its bytes, the desktop its path), kept in the user's
     /// [`SAMPLES_FOLDER`] as `Import` keeps a picked one ([`Self::keep_audio`]), so that songs refer to the copy. Returns
     /// where it is kept; a file that does not read shows [`IMPORT_FAILED`] and gives `None`.

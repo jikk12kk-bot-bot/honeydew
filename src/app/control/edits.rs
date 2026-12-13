@@ -5,8 +5,8 @@
 //!   (the rack and presets never are), so each such MCP edit keeps what it changed, module by module, for
 //!   `revert_sound_edit` ([`SoundStep`]), which takes it back only while nothing changed it since.
 //!
-//! While the app is in the background (no frames) only reads and the transport are answered: the plugins and the
-//! automation live on the app's own thread. With SETTINGS' `Allow edits` off, only those ever are.
+//! While the app is in the background (no frames) every action is answered on the control thread, an export rendering
+//! on a thread of its own (Android). With SETTINGS' `Allow edits` off, only reads and the transport are.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,6 +28,7 @@ use crate::ui::modules_browser::{
 };
 use crate::ui::views::SongEdit;
 
+mod analyze;
 mod more;
 mod reach;
 
@@ -47,9 +48,6 @@ const NOTE_NAMES: [&str; 12] = [
 
 /// How many lines SETTINGS' `Recent activity` keeps.
 pub(super) const ACTIVITY: usize = 30;
-/// The answer to an edit that waits for the user while the app is in the background ([`waits_for_user`]).
-const BACKGROUND: &str = "Honeydew is in the background: exporting and removing drum pads wait until the user opens it \
-(every other edit works)";
 /// The answer to an edit while SETTINGS' `Allow edits` is off.
 const READ_ONLY: &str = "Edits are turned off in Honeydew (Settings, MCP: Allow edits): you can read the song and \
 drive the transport only";
@@ -64,9 +62,10 @@ const FILES: [&str; 5] = [
     "export_song",
     "save_preset",
 ];
-/// The actions that change nothing: answered in the background and with `Allow edits` off too.
-const READS: [&str; 16] = [
+/// The actions that change nothing: answered with `Allow edits` off too.
+const READS: [&str; 17] = [
     "song",
+    "analyze_audio",
     "get_transport",
     "instruments",
     "list_modules",
@@ -87,24 +86,6 @@ const READS: [&str; 16] = [
 /// Whether `action` changes the song (or the app's sound).
 fn is_edit(action: &str) -> bool {
     !READS.contains(&action)
-}
-
-/// The edits refused while the app is in the background, which the user should see happen: an export (its render
-/// runs with the frames) and removing drum pads (with their hits). Opening or starting a song and replacing a preset
-/// ask the user anyway, who answers on coming back.
-fn waits_for_user(value: &Value) -> bool {
-    let removes = |args: &Value| {
-        let changes = args.get("changes").and_then(Value::as_array);
-        changes.is_some_and(|c| {
-            c.iter()
-                .any(|c| c.get("action").and_then(Value::as_str) == Some("remove"))
-        })
-    };
-    match value.get("action").and_then(Value::as_str) {
-        Some("export_song") => true,
-        Some("edit_drum_pads") => value.get("args").is_some_and(removes),
-        _ => false,
-    }
 }
 
 /// What a param edit changes of a module: its params, common params and sidechain.
@@ -415,6 +396,12 @@ fn param_json(channel_id: i32, module: &ModuleInstance, index: usize) -> Option<
         "default": spec.default,
         "display": text(value),
     });
+    if let Some(meaning) = multi_fx_axis(module, index) {
+        param["controls"] = format!(
+            "{meaning}. X and Y are the XY pad's two axes; their meaning follows FX Kind; LFO Amount moves X."
+        )
+        .into();
+    }
     match spec.kind {
         ParamKind::Continuous { .. } => {
             param["min_display"] = text(0.0).into();
@@ -426,6 +413,54 @@ fn param_json(channel_id: i32, module: &ModuleInstance, index: usize) -> Option<
         ParamKind::Toggle => {}
     }
     Some(param)
+}
+
+/// What MultiFX's (4) `Axis X` and `Axis Y` (params 2 and 3, the XY pad's two sliders) control for each FX Kind, as
+/// the card labels them, for the assistant (0.0.31).
+const MULTI_FX_AXES: [[&str; 2]; 8] = [
+    [
+        "Feedback: how long the echoes repeat (0 one echo, 1 nearly endless)",
+        "Filter: darkens the echoes (0 bright, 1 dark)",
+    ],
+    [
+        "Decay: the reverb tail's length (0 short room, 1 long hall)",
+        "Filter: darkens the tail (0 bright, 1 dark)",
+    ],
+    [
+        "Frequency: the low-pass cutoff (0 dark/muffled, 1 open)",
+        "Resonance: the peak at the cutoff (0 flat, 1 ringing)",
+    ],
+    [
+        "Frequency: the high-pass cutoff (0 open, 1 thin)",
+        "Resonance: the peak at the cutoff (0 flat, 1 ringing)",
+    ],
+    [
+        "Frequency: where the flanger's comb sits",
+        "Feedback: the flanger's intensity (0 subtle, 1 metallic)",
+    ],
+    [
+        "Frequency: where the phaser's notches sit",
+        "Feedback: the phaser's intensity (0 subtle, 1 strong)",
+    ],
+    [
+        "Panning: left (0) to right (1), 0.5 centre",
+        "Distance: how far the sound seems (0 close, 1 far: quieter and duller)",
+    ],
+    [
+        "Vowel: the formant vowel, swept A-E-I-O-U from 0 to 1",
+        "Size: the formants' size (0 small/high voice, 1 big/low voice)",
+    ],
+];
+
+/// For MultiFX's `Axis X` (2) and `Axis Y` (3): what the axis controls under the module's current FX Kind.
+fn multi_fx_axis(module: &ModuleInstance, index: usize) -> Option<&'static str> {
+    if module.type_id != 4 || !(2..=3).contains(&index) {
+        return None;
+    }
+    let kind = module.params.get(1).map_or(0, |&v| {
+        module_spec(4).map_or(0, |spec| spec.params[1].kind.item(v))
+    });
+    Some(MULTI_FX_AXES.get(kind)?[index - 2])
 }
 
 fn params_json(channel_id: i32, module: &ModuleInstance) -> Vec<Value> {
@@ -889,6 +924,17 @@ struct SongSettings {
     loop_start_bar: Option<f64>,
     loop_end_bar: Option<f64>,
     clear_loop: Option<bool>,
+    /// The song's sections (named parts on the ruler: Intro, Verse…), all replaced; `[]` removes them.
+    sections: Option<Vec<SectionArg>>,
+}
+
+/// One section of `set_song`: its name and bars (zero-based, end exclusive).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SectionArg {
+    name: String,
+    start_bar: f64,
+    end_bar: f64,
 }
 
 /// Applies `settings` to `song` once all of them are valid; returns what it set.
@@ -938,6 +984,31 @@ fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>
             Some(Some((a.round() as u32, b.round() as u32)))
         }
     };
+    let sections = match &settings.sections {
+        None => None,
+        Some(list) => {
+            let mut out = Vec::new();
+            for s in list {
+                let (a, b) = (s.start_bar * bar_ticks, s.end_bar * bar_ticks);
+                if !(a.is_finite() && b.is_finite() && 0.0 <= a && a < b && b <= 4096.0 * bar_ticks)
+                {
+                    return Err(format!(
+                        "section {:?} must start before it ends, within 4096 bars",
+                        s.name
+                    ));
+                }
+                let name = s.name.trim();
+                if name.is_empty() || name.chars().count() > 64 {
+                    return Err("a section's name must be 1–64 characters".into());
+                }
+                out.push((a.round() as u32, b.round() as u32, name.to_owned()));
+            }
+            if out.len() > 256 {
+                return Err("at most 256 sections".into());
+            }
+            Some(out)
+        }
+    };
     let title = settings.title.as_deref().map(valid_name).transpose()?;
     let mut set = Vec::new();
     if let Some(title) = title {
@@ -968,9 +1039,13 @@ fn set_song(song: &mut Song, settings: SongSettings) -> Result<Vec<&'static str>
         song.play_loop = play_loop;
         set.push("loop");
     }
+    if let Some(sections) = sections {
+        song.set_sections(sections);
+        set.push("sections");
+    }
     if set.is_empty() {
         return Err(
-            "give title, tempo_bpm, beats_per_bar, steps_per_beat, key, scale, loop bars or clear_loop"
+            "give title, tempo_bpm, beats_per_bar, steps_per_beat, key, scale, loop bars, clear_loop or sections"
                 .into(),
         );
     }
@@ -1051,7 +1126,7 @@ impl HoneydewApp {
         self.control_requests(tick, false)
     }
 
-    /// [`Self::control_frame`]; `background`: no frame runs, and only reads and the transport are answered. A
+    /// [`Self::control_frame`]; `background`: no frame runs (every action is answered all the same). A
     /// request its client gave up on is dropped unanswered: it was told it failed, and may send it again.
     fn control_requests(&mut self, tick: u64, background: bool) -> Option<u64> {
         let requests = (self.control.as_ref())
@@ -1081,6 +1156,14 @@ impl HoneydewApp {
         let tick = self.audio.poll().map_or(0, |s| s.transport_tick);
         let was_playing = self.main_screen.playing;
         let seek = self.control_requests(tick, true);
+        // An export asked for here renders at once, on a thread of its own as when the app leaves the screen (no
+        // frame runs to render it), and is written once it is over.
+        #[cfg(target_os = "android")]
+        if let Some(ctx) = self.control.as_ref().map(super::Bridge::ctx) {
+            self.export_started(&ctx);
+            self.export_leave_with(Some(ctx.clone()));
+            self.export_away_done(&ctx);
+        }
         let _ = self.files.keep_session(&self.song, self.now, true);
         let playing = self.main_screen.playing;
         if playing != was_playing {
@@ -1119,18 +1202,15 @@ impl HoneydewApp {
         self.control_call_as(value, tick, false)
     }
 
-    /// One action, answered. An edit is refused with `Allow edits` off, and in the `background` one that waits for the
-    /// user ([`waits_for_user`]); one made is noted (SETTINGS' `Recent activity`, a flash, and the name of the undo
+    /// One action, answered. An edit is refused with `Allow edits` off (every edit works in the `background` too,
+    /// exports and drum pad removals included); one made is noted (SETTINGS' `Recent activity`, a flash, and the name of the undo
     /// step it made).
-    fn control_call_as(&mut self, value: Value, tick: u64, background: bool) -> Value {
+    fn control_call_as(&mut self, value: Value, tick: u64, _background: bool) -> Value {
         let action = value
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let edit = is_edit(action);
-        if background && waits_for_user(&value) {
-            return json!({"error": BACKGROUND});
-        }
         if edit && !self.settings.mcp_allow_edits {
             return json!({"error": READ_ONLY});
         }
@@ -1183,6 +1263,7 @@ impl HoneydewApp {
             Some("list_modules") => self.control_modules(&args),
             Some("get_rack") => self.control_rack(&args),
             Some("get_module_params") => self.control_module_params(&args),
+            Some("analyze_audio") => self.control_analyze(&args),
             Some("instrument_params") => {
                 arg_i32(&value, "channel_id").and_then(|id| self.control_instrument_params(id))
             }
@@ -1268,8 +1349,23 @@ impl HoneydewApp {
             "scale": SCALES[scale],
             "scale_lock": scale != CHROMATIC,
             "loop": self.control_loop(),
+            "sections": self.control_sections(),
             "transport": self.control_transport(tick),
         })
+    }
+
+    /// The song's sections (named parts on the ruler), in bars: zero-based start, end exclusive.
+    fn control_sections(&self) -> Vec<Value> {
+        let bar = f64::from(self.song.time_sig.bar_beats()) * f64::from(PPQ);
+        (self.song.sections.iter())
+            .map(|s| {
+                json!({
+                    "name": s.name,
+                    "start_bar": f64::from(s.start) / bar,
+                    "end_bar": f64::from(s.end) / bar,
+                })
+            })
+            .collect()
     }
 
     fn control_song(&self, tick: u64) -> Value {
@@ -2495,18 +2591,12 @@ mod tests {
     }
 
     #[test]
-    fn edits_work_in_the_background_but_exports_and_pad_removals_and_none_when_turned_off() {
+    fn edits_work_in_the_background_exports_and_pad_removals_too_and_none_when_turned_off() {
         let mut app = HoneydewApp::default();
         let edit = json!({"action": "set_song", "args": {"tempo_bpm": 90.0}});
         ok(app.control_call_as(edit, 0, true));
         assert_eq!(app.song.tempo_bpm, 90.0);
         let edit = json!({"action": "set_song", "args": {"tempo_bpm": 100.0}});
-        let export = json!({"action": "export_song", "args": {"format": "wav"}});
-        assert_eq!(app.control_call_as(export, 0, true)["error"], BACKGROUND);
-        let remove = json!({"action": "edit_drum_pads", "args": {"channel_id": 1, "changes": [{"action": "remove", "pad": 0}]}});
-        assert_eq!(app.control_call_as(remove, 0, true)["error"], BACKGROUND);
-        let add = json!({"action": "edit_drum_pads", "args": {"channel_id": 1, "changes": [{"action": "add"}]}});
-        assert_ne!(app.control_call_as(add, 0, true)["error"], BACKGROUND);
         let read = app.control_call_as(json!({"action": "song"}), 0, true);
         assert!(read.get("error").is_none(), "{read}");
         app.settings.mcp_allow_edits = false;

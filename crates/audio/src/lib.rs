@@ -620,9 +620,12 @@ impl AudioEffect {
         self.id
     }
 
-    /// No Spreader latency, no per-channel sum of enabled effects: nothing reads them.
+    /// How late its output comes, frames, while it runs. No Spreader latency. The engine's delay compensation sums the
+    /// running ones a channel ([`Self::running_latency`]).
     pub fn latency_samples(&self) -> usize {
         match &self.processor {
+            Processor::SpectralCeiling(state) => state.latency(),
+            Processor::SpectralDucker(state) => state.latency(),
             Processor::LookaheadLimiter(state) => state.delay_left.len(),
             Processor::Gate(_) => 255,
             Processor::Pitcher(state) => state.latency_samples(),
@@ -630,6 +633,15 @@ impl AudioEffect {
             Processor::LemonLimiter(state) => state.latency(),
             Processor::Denoise(state) => state.latency(),
             _ => 0,
+        }
+    }
+
+    /// [`Self::latency_samples`] while it is on; a bypassed module delays nothing.
+    pub fn running_latency(&self) -> usize {
+        if self.params.first().is_some_and(|&on| on >= 0.5) {
+            self.latency_samples()
+        } else {
+            0
         }
     }
 

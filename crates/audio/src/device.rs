@@ -59,8 +59,12 @@ pub struct OutputSnapshot {
     /// have reached the renderer.
     pub taken: u64,
     /// The transport tick at the frame heard now, on the output clock as the meters ([`AudioOutput::snapshot_at`]):
-    /// the drawn playhead's. Behind [`Self::transport_tick`] by the output's latency (most with Bluetooth).
+    /// the drawn playhead's. Behind [`Self::transport_tick`] by the output's latency (most with Bluetooth), and by
+    /// [`Self::lag_ticks`].
     pub heard_tick: u64,
+    /// How far the sound is behind the transport for the racks' lookahead, ticks (delay compensation,
+    /// [`AudioRenderer::lag_ticks`]): live recording files what it hears that much earlier.
+    pub lag_ticks: u64,
 }
 
 /// Why a latency calibration failed.
@@ -218,6 +222,11 @@ pub trait AudioRenderer: Send + 'static {
     /// ignores it.
     fn set_buffer_frames(&mut self, _frames: u32) {}
     fn transport_tick(&self) -> u64;
+    /// How far behind [`Self::transport_tick`] the output sounds for its own processing (delay compensation), ticks,
+    /// while the transport plays. The default: not at all.
+    fn lag_ticks(&self) -> u64 {
+        0
+    }
     fn meter_count(&self) -> usize;
     fn meter_key(&self, index: usize) -> ModuleKey;
     fn meter(&self, index: usize) -> MeterSnapshot;
@@ -724,6 +733,8 @@ struct Shared {
     taken: AtomicU64,
     /// Each sub-block's transport tick, as the meters' visual frames ([`OutputSnapshot::heard_tick`]).
     ticks: Box<[Visual]>,
+    /// [`AudioRenderer::lag_ticks`], as last published.
+    lag: AtomicU64,
 }
 
 /// The highest sample rate the default output device takes in any of its configurations; `None` without one.
@@ -1255,6 +1266,7 @@ impl<R: AudioRenderer> AudioOutput<R> {
             ping: self.shared.ping(),
             sounding,
             taken,
+            lag_ticks: self.shared.lag.load(Ordering::Acquire),
         }
     }
 }
@@ -1455,9 +1467,13 @@ impl<R: AudioRenderer> CallbackState<R> {
         self.shared.taken.store(self.taken, Ordering::Release);
         self.shared.publish(&*self.renderer);
         let frames = output.len() / channels.max(1);
+        let lag = self.renderer.lag_ticks();
+        self.shared.lag.store(lag, Ordering::Release);
         if frames > 0 {
             self.frames += frames as u64;
-            let (slot, tick) = (self.visuals % SLOTS, self.renderer.transport_tick());
+            // What the sub-block sounds is the transport `lag` ticks back.
+            let tick = self.renderer.transport_tick().saturating_sub(lag);
+            let slot = self.visuals % SLOTS;
             (self.meters).publish(&*self.renderer, slot, self.frames);
             let rest = MeterSnapshot::default();
             self.shared.ticks[slot].write(self.frames, tick, rest, &[]);

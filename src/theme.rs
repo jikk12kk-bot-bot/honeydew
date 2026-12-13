@@ -81,7 +81,7 @@ impl<'de> Deserialize<'de> for Rgba {
     }
 }
 
-/// The 13 colour roles of a theme.
+/// The 15 colour roles of a theme.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeColors {
@@ -103,7 +103,15 @@ pub struct ThemeColors {
     /// The horizontal grid: the lines between the rows of the playlist, the piano roll and the drum grid (our own
     /// key). By default `background`.
     pub grid_horizontal: Rgba,
+    /// Saved playback on the ruler (our own keys, 0.0.31): the parts saved (green by default) and the part being saved
+    /// (red).
+    pub saved: Rgba,
+    pub saving: Rgba,
 }
+
+/// The saved playback colours' defaults ([`ThemeColors::saved`], [`ThemeColors::saving`]).
+const SAVED: u32 = 0x4CAF50;
+const SAVING: u32 = 0xE5484D;
 
 /// How far the theme's default grid colour is from `controlFill` toward `text`: the beat lines stand out on the rows
 /// (they were `background`, barely darker than the rows, in the built-in themes).
@@ -287,6 +295,8 @@ struct RawColors {
     black_key_disabled: Option<Rgba>,
     grid: Option<Rgba>,
     grid_horizontal: Option<Rgba>,
+    saved: Option<Rgba>,
+    saving: Option<Rgba>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -346,6 +356,8 @@ impl RawTheme {
                 black_key_disabled: c.black_key_disabled.unwrap_or(Rgba::hex(0x717981)),
                 grid: c.grid.unwrap_or(default_grid(control_fill, text)),
                 grid_horizontal: c.grid_horizontal.unwrap_or(background),
+                saved: c.saved.unwrap_or(Rgba::hex(SAVED)),
+                saving: c.saving.unwrap_or(Rgba::hex(SAVING)),
             },
             options: ThemeOptions {
                 accent_saturation: o.accent_saturation.unwrap_or(0.9),
@@ -394,6 +406,8 @@ pub fn builtin_themes() -> Vec<Theme> {
                 black_key_disabled: key(3),
                 grid: None,
                 grid_horizontal: None,
+                saved: None,
+                saving: None,
             }),
             options: Some(RawOptions {
                 accent_saturation: opt(0),

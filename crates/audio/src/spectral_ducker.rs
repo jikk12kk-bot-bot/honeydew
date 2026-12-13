@@ -3,11 +3,13 @@
 //! by how loud the key is in that same band at that moment: a low bass note ducks only the lows, a higher one higher,
 //! low and mid content both. No band is fixed; the cut follows the key's frequencies as they move.
 //!
-//! **Params**, normalized, in this order (the saved one): 0 Enable, [`AMOUNT`], [`ATTACK`], [`RELEASE`], [`LOW`],
-//! [`HIGH`]. Post Gain, Mix and Wet Pan are the rack's (`CommonModule`). The laws from `v`:
+//! **Params**, normalized, in this order (the saved one): 0 Enable, [`AMOUNT`], [`OLD_ATTACK`], [`RELEASE`], [`LOW`],
+//! [`HIGH`], [`ATTACK`]. Post Gain, Mix and Wet Pan are the rack's (`CommonModule`). The laws from `v`:
 //! - Amount `60v` dB, the most a band comes down: where the key reads [`FULL_DB`] or more in a band, that band comes
 //!   down by all of it; under [`QUIET_DB`] not at all; in between in proportion (dB for dB).
-//! - Attack `100^v` ms (1–100), 0 ms (at once) at the knob's bottom ([`attack_ms`]), Release `10·100^v` ms (10–1000), each band's cut's ballistics.
+//! - Attack −20 to 100 ms ([`attack_ms`]), Release `10·100^v` ms (10–1000), each band's cut's ballistics. Below 0 ms
+//!   the cut is at once and the audio waits that long for the key (lookahead, which the engine's delay compensation
+//!   lines the rest of the song up with): the cut lands as the key does, or before.
 //! - Low and High `20·1000^v` Hz, the range it works in (by default the whole range); outside it nothing is touched.
 //!
 //! **No sidechain, no change.** Without a key ([`SpectralDuckerState::process_frame`] with `None`) the audio passes
@@ -20,7 +22,7 @@
 //! **No latency.** The audio itself never goes through the FFT: it runs through a cascade of minimum-phase peaking
 //! filters, one per band (RBJ bells 1/10 octave wide), each at minus its band's cut, a band's cut giving back half of
 //! what its neighbours' bells already cut there (as Spectral Ceiling's). A band at 0 dB is the identity, exactly, and
-//! skipped; so the output is not delayed, live or rendered.
+//! skipped; so the output is not delayed, live or rendered, unless Attack is negative (above).
 //!
 //! Nothing allocates while it runs: [`SpectralDuckerState::new`] makes every buffer.
 
@@ -31,15 +33,21 @@ use crate::slicer::fft;
 pub const SPECTRAL_DUCKER: u16 = 1010;
 
 pub const AMOUNT: usize = 1;
-pub const ATTACK: usize = 2;
+/// Attack before 0.0.31 (`100^v` ms, 0 at the bottom): only an older save's upgrade reads it ([`upgrade_attack`]).
+pub const OLD_ATTACK: usize = 2;
 pub const RELEASE: usize = 3;
 pub const LOW: usize = 4;
 pub const HIGH: usize = 5;
-/// Enable and the five above.
-pub const PARAMS: usize = 6;
+/// Attack since 0.0.31, down to −20 ms ([`attack_ms`]).
+pub const ATTACK: usize = 6;
+/// Enable and the six above.
+pub const PARAMS: usize = 7;
 
-/// A new module's params: Amount 15 dB, Attack 5 ms (`ln 5/ln 100`), Release 100 ms, Low 20 Hz, High 20 kHz.
-pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.25, 0.349_485, 0.5, 0.0, 1.0];
+/// A new module's params: Amount 15 dB, Attack 5 ms, Release 100 ms, Low 20 Hz, High 20 kHz.
+pub const DEFAULTS: [f32; PARAMS] = [1.0, 0.25, 0.349_485, 0.5, 0.0, 1.0, ATTACK_5_MS];
+
+/// Attack 5 ms in the 0.0.31 law: `¼ + ¾·ln 5/ln 100`.
+pub const ATTACK_5_MS: f32 = 0.512_114;
 
 /// A band's key level, dB, from which it is cut by all of Amount, and under which not at all.
 pub const FULL_DB: f32 = -12.0;
@@ -161,6 +169,8 @@ pub struct SpectralDuckerState {
     high: f32,
     /// Whether the last frame had a key: without one it rests, cleared.
     keyed: bool,
+    /// The audio's wait at a negative attack.
+    look: Lookahead,
 }
 
 impl SpectralDuckerState {
@@ -191,6 +201,7 @@ impl SpectralDuckerState {
             low: 20.0,
             high: 20_000.0,
             keyed: false,
+            look: Lookahead::new(),
         };
         state.refresh(params, sample_rate);
         state
@@ -209,7 +220,9 @@ impl SpectralDuckerState {
         self.amount = 60.0 * v(AMOUNT);
         let ms = |ms: f32| f64::from(ms) * 1e-3 * f64::from(sample_rate);
         let coefficient = |samples: f64| 1.0 - (-(TICK as f64) / samples.max(1.0)).exp();
-        self.attack = coefficient(ms(attack_ms(v(ATTACK))));
+        let attack = attack_ms(v(ATTACK));
+        self.attack = coefficient(ms(attack));
+        self.look.set(ms(-attack));
         self.release = coefficient(ms(10.0 * 100f32.powf(v(RELEASE))));
         self.low = 20.0 * 1000f32.powf(v(LOW));
         self.high = 20.0 * 1000f32.powf(v(HIGH));
@@ -253,8 +266,14 @@ impl SpectralDuckerState {
         }
     }
 
-    /// Silence: no cut, no filter memory.
+    /// Silence: no cut, no filter memory, no audio waiting.
     pub fn reset(&mut self) {
+        self.rest();
+        self.look.clear();
+    }
+
+    /// No cut and no filter memory; the audio waiting for a negative attack plays on.
+    fn rest(&mut self) {
         self.input.fill(0.0);
         (self.at, self.hop_count, self.tick_count) = (0, 0, 0);
         for band in self.bands.iter_mut() {
@@ -264,6 +283,11 @@ impl SpectralDuckerState {
         self.asked.fill(0.0);
         self.active_len = 0;
         self.shown.fill(FLOOR_DB);
+    }
+
+    /// How late the audio comes out, frames: the lookahead of a negative attack.
+    pub fn latency(&self) -> usize {
+        self.look.delay
     }
 
     /// The deepest band's cut now, dB (positive), for the meter.
@@ -282,10 +306,11 @@ impl SpectralDuckerState {
 
     /// One frame of `l` and `r` in, ducked where `key` (left, right) is loud; without a key, the frame unchanged.
     pub fn process_frame(&mut self, l: f32, r: f32, key: Option<(f32, f32)>) -> (f32, f32) {
+        let (l, r) = self.look.run(l, r);
         let Some((key_l, key_r)) = key else {
             if self.keyed {
                 self.keyed = false;
-                self.reset();
+                self.rest();
             }
             return (l, r);
         };
@@ -379,10 +404,102 @@ impl SpectralDuckerState {
     }
 }
 
-/// Attack in ms from its normalized value: `100^v` (1 to 100 ms), and 0 ms, at once, at the knob's bottom (v = 0).
-/// Spectral Ceiling's too.
+/// The longest lookahead, ms: Attack's bottom.
+pub const LOOKAHEAD_MS: f32 = 20.0;
+
+/// Attack in ms from its normalized value (0.0.31; Spectral Ceiling's too): −20 ms at the bottom up to 0 ms at a fifth
+/// (a negative attack: the cut is at once, the audio waits that long), 0 ms up to a quarter, then `100^((v − ¼)/¾)` (1
+/// to 100 ms).
 pub fn attack_ms(v: f32) -> f32 {
-    if v <= 0.0 { 0.0 } else { 100f32.powf(v) }
+    if v < 0.2 {
+        -LOOKAHEAD_MS * (1.0 - v / 0.2)
+    } else if v <= 0.25 {
+        0.0
+    } else {
+        100f32.powf((v - 0.25) / 0.75)
+    }
+}
+
+/// [`attack_ms`]'s text: "−12.5 ms", "0 ms", "5.0 ms".
+pub fn attack_text(v: f32) -> String {
+    let ms = attack_ms(v.clamp(0.0, 1.0));
+    if ms == 0.0 {
+        "0 ms".to_owned()
+    } else if ms < 0.0 {
+        format!("\u{2212}{:.1} ms", -ms)
+    } else {
+        format!("{ms:.1} ms")
+    }
+}
+
+/// An Attack saved before 0.0.31 (`100^v` ms, 0 ms at the bottom) in the 0.0.31 law, the same time.
+pub fn upgrade_attack(old: f32) -> f32 {
+    let old = if old.is_finite() {
+        old.clamp(0.0, 1.0)
+    } else {
+        0.349_485
+    };
+    if old <= 0.0 {
+        0.225
+    } else {
+        0.75f32.mul_add(old, 0.25)
+    }
+}
+
+/// Brings `params` read from a save that held `saved` of them up to date: one from before 0.0.31 had its Attack at
+/// `old` in the old law.
+pub fn upgrade(params: &mut [f32], saved: usize, old: usize, new: usize) {
+    if saved <= new && params.len() > new.max(old) {
+        params[new] = upgrade_attack(params[old]);
+    }
+}
+
+/// The most lookahead frames: 20 ms at 192 kHz.
+const LOOK_FRAMES: usize = 4096;
+
+/// A negative attack's wait: the audio `delay` frames late (Spectral Ceiling's too).
+pub(crate) struct Lookahead {
+    left: Box<[f32]>,
+    right: Box<[f32]>,
+    at: usize,
+    pub(crate) delay: usize,
+}
+
+impl Lookahead {
+    pub(crate) fn new() -> Self {
+        Self {
+            left: vec![0.0; LOOK_FRAMES].into(),
+            right: vec![0.0; LOOK_FRAMES].into(),
+            at: 0,
+            delay: 0,
+        }
+    }
+
+    /// `frames` of wait (rounded; none for 0 or less).
+    pub(crate) fn set(&mut self, frames: f64) {
+        self.delay = if frames > 0.0 {
+            (frames.round() as usize).min(LOOK_FRAMES - 1)
+        } else {
+            0
+        };
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.left.fill(0.0);
+        self.right.fill(0.0);
+    }
+
+    #[inline]
+    pub(crate) fn run(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if self.delay == 0 {
+            return (l, r);
+        }
+        self.left[self.at] = l;
+        self.right[self.at] = r;
+        let from = (self.at + LOOK_FRAMES - self.delay) % LOOK_FRAMES;
+        self.at = (self.at + 1) % LOOK_FRAMES;
+        (self.left[from], self.right[from])
+    }
 }
 
 #[cfg(test)]
@@ -502,5 +619,52 @@ mod tests {
         }
         let ducked = run(Some(&bass));
         assert!(change_db(&ducked, &input, 100.0) < -6.0);
+    }
+
+    #[test]
+    fn the_attack_law_reaches_twenty_ms_ahead() {
+        assert_eq!(attack_ms(0.0), -20.0);
+        assert!((attack_ms(0.1) + 10.0).abs() < 1e-4);
+        assert_eq!(attack_ms(0.22), 0.0);
+        assert!((attack_ms(1.0) - 100.0).abs() < 1e-3);
+        assert!((attack_ms(ATTACK_5_MS) - 5.0).abs() < 1e-3);
+        assert!((attack_ms(DEFAULTS[ATTACK]) - 5.0).abs() < 1e-3);
+        assert_eq!(attack_text(0.22), "0 ms");
+    }
+
+    #[test]
+    fn an_old_attack_keeps_its_time() {
+        assert_eq!(attack_ms(upgrade_attack(0.0)), 0.0);
+        for old in [0.1f32, 0.349_485, 0.8, 1.0] {
+            let was = 100f32.powf(old);
+            let now = attack_ms(upgrade_attack(old));
+            assert!(
+                (now - was).abs() < 1e-3 * was,
+                "{old}: {was} ms became {now} ms"
+            );
+        }
+        let mut params = DEFAULTS;
+        params[OLD_ATTACK] = 0.0;
+        upgrade(&mut params, OLD_ATTACK + 4, OLD_ATTACK, ATTACK);
+        assert_eq!(attack_ms(params[ATTACK]), 0.0);
+        // A save from 0.0.31 on keeps its own.
+        let mut params = DEFAULTS;
+        upgrade(&mut params, PARAMS, OLD_ATTACK, ATTACK);
+        assert_eq!(params, DEFAULTS);
+    }
+
+    #[test]
+    fn a_negative_attack_looks_ahead_and_says_how_far() {
+        let mut params = DEFAULTS;
+        params[ATTACK] = 0.0;
+        let state = SpectralDuckerState::new(&params, RATE);
+        assert_eq!(state.latency(), 960);
+        let input = piano();
+        let output = run(&params, &input, None);
+        assert!(output[..960].iter().all(|&x| x == 0.0));
+        assert_eq!(output[960..], input[..input.len() - 960]);
+        let mut effect = crate::AudioEffect::new(SPECTRAL_DUCKER, RATE).unwrap();
+        effect.set_parameter(ATTACK, 0.0).unwrap();
+        assert_eq!(effect.running_latency(), 960);
     }
 }

@@ -94,23 +94,25 @@ impl HoneydewApp {
         };
         self.main_screen.playing = false;
         ctx.request_repaint();
-        // An MP4's Cancel: the job goes, and its unfinished file with it.
-        if job.is_video() {
-            crate::ui::views::busy_abortable(ctx);
-            if crate::ui::views::take_busy_aborted(ctx) {
-                self.export = None;
-                self.nav
-                    .overlays
-                    .retain(|o| !matches!(o, Overlay::Busy { .. }));
-                return;
-            }
+        // Every export's Cancel (an MP4's since 0.0.30, every one's since 0.0.31): the job goes, and what it wrote with
+        // it (an MP4's unfinished file, a split export's stems).
+        crate::ui::views::busy_abortable(ctx);
+        if crate::ui::views::take_busy_aborted(ctx) {
+            self.export = None;
+            self.files.export_cancelled();
+            self.nav
+                .overlays
+                .retain(|o| !matches!(o, Overlay::Busy { .. }));
+            return;
         }
         // A stem that could not be written ends the export; its message is up.
         if !self.files.stem_write_failed() {
             let done = job.step(&mut slice());
             let (export, title) = (job.export().clone(), job.title());
-            // The bar under the title: how far the render or the encoding is.
+            // The bar under the title: how far the render or the encoding is; the song's volume wave under it, and an
+            // MP4's picture over the title (0.0.31).
             crate::ui::views::busy_progress(ctx, job.progress());
+            crate::ui::views::busy_look(ctx, job.look());
             if !self.export_done(done, &export, title) {
                 return;
             }
@@ -147,7 +149,14 @@ impl HoneydewApp {
     /// runs no frame for an app in the background (the foreground service keeps the process running,
     /// `HoneydewActivity.onPause`). It comes back when the app does ([`Self::export_back`]).
     #[cfg(target_os = "android")]
-    pub(super) fn export_leave(&mut self) {
+    pub(super) fn export_leave(&mut self, ctx: &egui::Context) {
+        self.export_leave_with(Some(ctx.clone()));
+    }
+
+    /// [`Self::export_leave`]; `wake`: once the thread is over, its file is written even with no frame running
+    /// ([`super::control::finish_away_export`]).
+    #[cfg(target_os = "android")]
+    pub(super) fn export_leave_with(&mut self, wake: Option<egui::Context>) {
         let Some(job) = self.export.take() else {
             return;
         };
@@ -168,9 +177,21 @@ impl HoneydewApp {
                     }
                 }
             }
+            if let Some(ctx) = wake {
+                super::control::finish_away_export(ctx);
+            }
             Moved((job, dones))
         });
         self.export_away = Some(Away { stop, thread });
+    }
+
+    /// Off the frames: the export that rendered away is written once its thread is over (the app stays away).
+    #[cfg(target_os = "android")]
+    pub(super) fn export_away_done(&mut self, ctx: &egui::Context) {
+        let over = (self.export_away.as_ref()).is_some_and(|a| a.thread.is_finished());
+        if over {
+            self.export_back(ctx);
+        }
     }
 
     /// The export that rendered away ([`Self::export_leave`]) comes back once the app is on the screen again, or

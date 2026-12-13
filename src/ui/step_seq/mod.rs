@@ -1258,6 +1258,7 @@ impl StepSeqView {
             view.x = axes[X].pos;
         }
         take_rows(&mut view.rows, was[Y], axes[Y], u);
+        hold_edge_scroll(ui, id(), body, &mut view.rows, rows, u);
         let grid = ui.interact(laid.grid(), id().with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
         let bw = beat_w(view.k);
@@ -2675,6 +2676,44 @@ pub(crate) fn rows_axis(view: RowView, rows: usize, body: Rect, u: f32) -> Axis 
         zoom_range: [PITCH_MAX, PITCH_MIN].map(|p| 1.0 / f64::from(p * u)),
         view: body.y_range(),
     }
+}
+
+/// 0.0.31: a pad's header held and dragged near the top or bottom of the rows' area `body` scrolls the rows (`view`,
+/// `rows` of them, `u` points a U) as a hit's drag does ([`gesture::edge_scroll`]), one pad or several selected
+/// together; the hold's touch-down moves with the content, so the dragged pads stay under the finger and their drop
+/// row counts the rows scrolled past. `id` is the one [`row_headers`] gets.
+pub(crate) fn hold_edge_scroll(
+    ui: &Ui,
+    id: Id,
+    body: Rect,
+    view: &mut RowView,
+    rows: usize,
+    u: f32,
+) {
+    let hold_id = id.with("row hold");
+    let hold = ui
+        .data(|d| d.get_temp::<Option<RowHold>>(hold_id))
+        .flatten();
+    let Some(mut hold) = hold.filter(|h| h.to.is_some()) else {
+        return;
+    };
+    let (pos, dt, down) =
+        ui.input(|i| (i.pointer.interact_pos(), i.stable_dt, i.pointer.any_down()));
+    let Some(p) = pos.filter(|_| down) else {
+        return;
+    };
+    let want = gesture::edge_scroll(body, p, u, dt).y;
+    if want == 0.0 || u <= 0.0 {
+        return;
+    }
+    ui.ctx().request_repaint();
+    let axis = rows_axis(*view, rows, body, u);
+    let y_max = ((axis.max() / axis.zoom) as f32 / u).max(view.scroll);
+    let y = (view.scroll + want / u).clamp(0.0, y_max.max(0.0));
+    let shift = (y - view.scroll) * u;
+    view.scroll = y;
+    hold.origin.y -= shift;
+    ui.data_mut(|d| d.insert_temp(hold_id, Some(hold)));
 }
 
 /// Takes the rows' axis back into `view` where it changed from `was` ([`rows_axis`]).

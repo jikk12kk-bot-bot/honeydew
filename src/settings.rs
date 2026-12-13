@@ -373,6 +373,10 @@ pub struct Settings {
     /// default.
     #[serde(rename = "sampleMemoryLimit")]
     pub sample_memory_limit: u8,
+    /// `Saved playback memory:` (our own key, 0.0.31): an index into [`crate::audio_engine::saved::MEMORY`], `Auto` (0)
+    /// by default; apart from the sample memory limit.
+    #[serde(rename = "savedPlaybackMemory")]
+    pub saved_playback_memory: u8,
     /// `Sample rate:` (our own key): the rate playback opens the output at and renders use, one of
     /// [`crate::song::SAMPLE_RATES`], or 0 (`Device`, the default): the output's own rate, which renders use too. A
     /// setting, not the project's: songs do not keep it.
@@ -595,6 +599,7 @@ impl Default for Settings {
             velocity_snap: ValueSnap::OFF,
             pan_snap: ValueSnap::OFF,
             sample_memory_limit: 0,
+            saved_playback_memory: 0,
             sample_rate: 0,
             screen_orientation: 0,
             keep_screen_on: 1,
@@ -776,6 +781,9 @@ impl Settings {
         }
         if usize::from(s.sample_memory_limit) >= crate::sample_cache::MEMORY_LIMITS.len() {
             s.sample_memory_limit = d.sample_memory_limit;
+        }
+        if usize::from(s.saved_playback_memory) >= crate::audio_engine::saved::MEMORY.len() {
+            s.saved_playback_memory = d.saved_playback_memory;
         }
         if s.sample_rate != 0 && !crate::song::SAMPLE_RATES.contains(&s.sample_rate) {
             s.sample_rate = d.sample_rate;
@@ -1156,6 +1164,7 @@ mod tests {
                 grid: crate::ui::automation::value::ValueGrid::Percent(25),
             },
             sample_memory_limit: 3,
+            saved_playback_memory: 4,
             sample_rate: 48_000,
             screen_orientation: 2,
             keep_screen_on: 0,

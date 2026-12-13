@@ -144,7 +144,13 @@ struct Kept {
     /// `Wrap`: the range's first `overlap` frames (as many as the tail has, up to the range's), the tail added on.
     head: [Vec<f32>; 2],
     overlap: usize,
+    /// The busy screen's volume wave (0.0.31): the peak of each of [`WAVE_COLUMNS`] stretches of the `total` frames.
+    wave: Vec<f32>,
+    total: usize,
 }
+
+/// How many columns the export's volume wave has ([`Render::wave`]).
+pub const WAVE_COLUMNS: usize = 480;
 
 impl Kept {
     fn new(range: usize, tail: usize, remainder: Remainder) -> Self {
@@ -158,12 +164,19 @@ impl Kept {
             last: None,
             head: [Vec::with_capacity(overlap), Vec::with_capacity(overlap)],
             overlap,
+            wave: vec![0.0; WAVE_COLUMNS],
+            total: (range + tail).max(1),
         }
     }
 
     /// Frame `f` as pass 1 renders it, processed.
     fn frame(&mut self, f: usize, frame: &[f32]) {
-        self.peak = frame.iter().fold(self.peak, |m, x| m.max(x.abs()));
+        let loud = frame.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let column = (f as u64 * WAVE_COLUMNS as u64 / self.total as u64) as usize;
+        if let Some(w) = self.wave.get_mut(column.min(WAVE_COLUMNS - 1)) {
+            *w = w.max(loud);
+        }
+        self.peak = self.peak.max(loud);
         if self.first.is_none() && frame.iter().any(|&x| x != 0.0) {
             self.first = Some(f);
         }
@@ -254,9 +267,11 @@ impl Render {
             }
         }
         let (start, end) = ticks(&song, spec.range);
-        let engine = engine(&song, samples, spec.rate, start)?;
-        // As long as playback plays it, at the tempo automation's tempos (Honeydew change, #126).
-        let range = engine.frames_to_tick(end as u64).ceil();
+        let mut engine = engine(&song, samples, spec.rate, start)?;
+        // As long as playback plays it, at the tempo automation's tempos (Honeydew change, #126); the transport is
+        // ahead by the frames the delay compensation trimmed.
+        let late = engine.latency_frames() as f64;
+        let range = engine.frames_to_tick(end as u64).ceil() + late;
         if range.is_nan() || range > f64::from(MAX_SECS) * f64::from(spec.rate) {
             return Err(RenderError::TooLong);
         }
@@ -293,6 +308,12 @@ impl Render {
     /// How far pass 1 is, 0 to 1 (the busy screen's bar).
     pub fn progress(&self) -> f32 {
         self.pass.progress()
+    }
+
+    /// The volume wave rendered so far (0.0.31): each column's peak over the whole render (its tail too), 0 where it
+    /// is still to come ([`WAVE_COLUMNS`]).
+    pub fn wave(&self) -> &[f32] {
+        &self.kept.wave
     }
 
     /// Renders what is left of pass 1 and starts pass 2: `Silent` when no frame the stream would hand out is audible.
@@ -381,6 +402,120 @@ impl Stream {
     }
 }
 
+/// MCP's `analyze_audio` (0.0.31): the song's sound from tick `start` to `end` (no tail), in float, at `rate` Hz;
+/// `solo`: that channel alone (its sends' effect channels and the master's effects too, as a stem renders). At most
+/// `max_secs` long. The left and right samples.
+pub fn render_range(
+    song: &Song,
+    samples: &SampleCache,
+    rate: u32,
+    (start, end): (f64, f64),
+    solo: Option<usize>,
+    max_secs: f64,
+) -> Result<[Vec<f32>; 2], RenderError> {
+    let mut song = song.clone();
+    if let Some(stem) = solo {
+        for (index, channel) in song.channels.iter_mut().enumerate() {
+            channel.params.0[3] = if index == stem { 1.0 } else { 0.0 };
+        }
+    }
+    let mut engine = engine(&song, samples, rate, start)?;
+    let frames = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
+    if frames.is_nan() || frames > max_secs * f64::from(rate) {
+        return Err(RenderError::TooLong);
+    }
+    let frames = frames.max(0.0) as usize;
+    let mut pass = Pass::new(engine, frames, 0, frames, true);
+    let mut out = [Vec::with_capacity(frames), Vec::with_capacity(frames)];
+    while let Some((_, block)) = pass.next() {
+        for frame in block.as_chunks::<2>().0 {
+            out[0].push(frame[0]);
+            out[1].push(frame[1]);
+        }
+    }
+    for side in &mut out {
+        side.truncate(frames);
+    }
+    Ok(out)
+}
+
+/// `Freeze Channel` (0.0.31): channel `channel` alone as it sounds (soloed, its sends' effect channels too, as a stem),
+/// without the master's effects, which still play on what it is frozen into, from the song start to its end and the
+/// tail that rings past it (at most [`FREEZE_TAIL_SECS`], cut after its last audible frame). Rendered a few blocks a
+/// frame ([`Self::step`]), so the window keeps drawing.
+pub struct Freeze {
+    pass: Pass,
+    out: [Vec<f32>; 2],
+}
+
+/// The most of a frozen channel's tail past the song end, in seconds.
+pub const FREEZE_TAIL_SECS: usize = 10;
+
+impl Freeze {
+    pub fn new(
+        song: &Song,
+        samples: &SampleCache,
+        channel: usize,
+        rate: u32,
+    ) -> Result<Self, RenderError> {
+        let mut song = song.clone();
+        if let Some(master) = song.channels.first_mut() {
+            master.rack.modules.clear();
+        }
+        for (index, ch) in song.channels.iter_mut().enumerate() {
+            ch.params.0[3] = if index == channel { 1.0 } else { 0.0 };
+        }
+        let (start, end) = ticks(&song, RenderRange::Full);
+        let mut engine = engine(&song, samples, rate, start)?;
+        let range = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
+        if range.is_nan() || range > f64::from(MAX_SECS) * f64::from(rate) {
+            return Err(RenderError::TooLong);
+        }
+        let range = range.max(0.0) as usize;
+        let tail = FREEZE_TAIL_SECS * rate as usize;
+        Ok(Self {
+            pass: Pass::new(engine, range, tail, range + tail, true),
+            out: [Vec::with_capacity(range), Vec::with_capacity(range)],
+        })
+    }
+
+    /// Renders whole blocks while `max_frames` lasts (one at least). Whether it is over.
+    pub fn step(&mut self, max_frames: usize) -> bool {
+        let mut budget = max_frames.max(1);
+        while budget > 0
+            && let Some((_, block)) = self.pass.next()
+        {
+            budget = budget.saturating_sub(block.len() / 2);
+            for frame in block.as_chunks::<2>().0 {
+                self.out[0].push(frame[0]);
+                self.out[1].push(frame[1]);
+            }
+        }
+        self.pass.ended()
+    }
+
+    /// How far it is, 0 to 1.
+    pub fn progress(&self) -> f32 {
+        self.pass.progress()
+    }
+
+    /// What it rendered: the range, then the tail up to its last audible frame. `Silent` when no frame is audible.
+    pub fn finish(mut self) -> Result<[Vec<f32>; 2], RenderError> {
+        self.step(usize::MAX);
+        let mut out = self.out;
+        let total = out[0].len().min(out[1].len());
+        let last = (0..total).rev().find(|&i| audible(&out, i));
+        let Some(last) = last else {
+            return Err(RenderError::Silent);
+        };
+        let keep = (last + 1).max(self.pass.range.min(total));
+        for side in &mut out {
+            side.truncate(keep);
+        }
+        Ok(out)
+    }
+}
+
 /// The engine for `song` (the render's copy) at `rate` Hz, seeked to tick `start` and playing straight through: no
 /// loop (the engine arms the song's play loop), no metronome.
 fn engine(
@@ -397,6 +532,14 @@ fn engine(
     engine.play_past_song_end();
     engine.seek(start as u64);
     engine.play();
+    // The racks' lookahead (delay compensation) makes the output late: those first frames go (0.0.31).
+    let mut late = engine.latency_frames();
+    let mut scratch = vec![0.0; 2 * BLOCK];
+    while late > 0 {
+        let frames = late.min(BLOCK);
+        engine.render(&mut scratch[..2 * frames], 2);
+        late -= frames;
+    }
     Ok(engine)
 }
 

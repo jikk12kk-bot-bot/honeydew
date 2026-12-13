@@ -250,6 +250,42 @@ impl Mixer {
 
     /// Channel `index`'s strip, then its sends: once it has run, in [`Self::order`].
     pub fn route_channel<B: MixBuffer>(&self, buffers: &mut [B], index: usize) {
+        self.route(buffers, index, None);
+    }
+
+    /// [`Self::route_stage`], each send through its delay compensation ([`Compensation`]).
+    pub fn route_stage_compensated<B: MixBuffer>(
+        &self,
+        buffers: &mut [B],
+        stage: usize,
+        compensation: &mut Compensation,
+    ) {
+        for &index in &self.stages[stage] {
+            self.route(buffers, index, Some(&mut *compensation));
+        }
+    }
+
+    /// [`Self::route_channel`], each send through its delay compensation ([`Compensation`]).
+    pub fn route_compensated<B: MixBuffer>(
+        &self,
+        buffers: &mut [B],
+        index: usize,
+        compensation: &mut Compensation,
+    ) {
+        self.route(buffers, index, Some(compensation));
+    }
+
+    /// Channel `index`'s Level now (0: out of the mix, muted or soloed out).
+    pub fn level(&self, index: usize) -> f32 {
+        self.channels.get(index).map_or(0.0, |c| c.level)
+    }
+
+    fn route<B: MixBuffer>(
+        &self,
+        buffers: &mut [B],
+        index: usize,
+        mut compensation: Option<&mut Compensation>,
+    ) {
         let (left, right) = buffers[index].stereo();
         let channel = &self.channels[index];
         let gain = level_gain(channel.level);
@@ -259,7 +295,10 @@ impl Mixer {
             *left *= left_gain;
             *right *= right_gain;
         }
-        for send in channel.sends.iter().filter(|send| send.enabled > 0.5) {
+        for (at, send) in channel.sends.iter().enumerate() {
+            if send.enabled <= 0.5 {
+                continue;
+            }
             let gain = level_gain(send.level);
             let (source, target) = if index < send.target {
                 let (before, after) = buffers.split_at_mut(send.target);
@@ -270,6 +309,11 @@ impl Mixer {
             };
             let (source_left, source_right) = source.stereo();
             let (target_left, target_right) = target.stereo();
+            let delay = (compensation.as_deref_mut()).and_then(|c| c.send_mut(index, at));
+            if let Some(delay) = delay.filter(|d| d.delay > 0) {
+                delay.add(source_left, source_right, target_left, target_right, gain);
+                continue;
+            }
             for ((target_left, target_right), (left, right)) in target_left
                 .iter_mut()
                 .zip(target_right.iter_mut())
@@ -297,4 +341,222 @@ pub fn level_gain(level: f32) -> f32 {
         return 0.0;
     }
     10.0_f32.powf((66.0 * level.powf(0.6) - 60.0) / 20.0)
+}
+
+/// The most one send's compensation delays, frames: 170 ms at 48 kHz.
+pub const MAX_DELAY: usize = 8192;
+
+/// One send's delay compensation: a ring of what it carried, read `delay` frames back.
+pub struct SendDelay {
+    delay: usize,
+    left: Box<[f32]>,
+    right: Box<[f32]>,
+    /// The next frame written.
+    at: usize,
+}
+
+impl Default for SendDelay {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SendDelay {
+    /// A delay line of up to [`MAX_DELAY`] − 1 frames, at 0.
+    pub fn new() -> Self {
+        Self {
+            delay: 0,
+            left: vec![0.0; MAX_DELAY].into_boxed_slice(),
+            right: vec![0.0; MAX_DELAY].into_boxed_slice(),
+            at: 0,
+        }
+    }
+
+    /// Sets the delay, frames (at most [`MAX_DELAY`] − 1).
+    pub fn set(&mut self, delay: usize) {
+        self.delay = delay.min(MAX_DELAY - 1);
+    }
+
+    /// Delays `left` and `right` in place by the delay set; at 0 they are left alone (and nothing is written, so a
+    /// delay set later starts from silence rather than stale sound: a tiny skip).
+    pub fn delay_in_place(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.delay == 0 {
+            return;
+        }
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            self.left[self.at] = *l;
+            self.right[self.at] = *r;
+            let from = (self.at + MAX_DELAY - self.delay) % MAX_DELAY;
+            (*l, *r) = (self.left[from], self.right[from]);
+            self.at = (self.at + 1) % MAX_DELAY;
+        }
+    }
+
+    /// The source, `delay` frames late, into the target at `gain`.
+    fn add(
+        &mut self,
+        left: &[f32],
+        right: &[f32],
+        to_left: &mut [f32],
+        to_right: &mut [f32],
+        gain: f32,
+    ) {
+        let into = to_left.iter_mut().zip(to_right.iter_mut());
+        for ((&l, &r), (to_l, to_r)) in left.iter().zip(right).zip(into) {
+            self.left[self.at] = l;
+            self.right[self.at] = r;
+            let from = (self.at + MAX_DELAY - self.delay) % MAX_DELAY;
+            *to_l += gain * self.left[from];
+            *to_r += gain * self.right[from];
+            self.at = (self.at + 1) % MAX_DELAY;
+        }
+    }
+}
+
+/// Delay compensation (0.0.31): a module that looks ahead (a limiter, Spectral Ceiling at a negative attack) delays its
+/// channel's sound; every other path into the same bus is delayed to match, through its send, so the bus hears them all
+/// together. Channels in parallel line up with the latest one, modules one after another add up, and the master's own
+/// latency adds to all of it: the output is [`Self::latency`] frames late, which an export trims. A channel out of the
+/// mix (muted, soloed out) and a send that is off count for nothing.
+///
+/// [`Self::plan`] works the delays out again each block (no allocation); a send whose delay changes jumps (a tiny skip
+/// while it plays).
+pub struct Compensation {
+    /// Per channel, per send ([`ChannelMix::sends`]' order).
+    sends: Vec<Vec<SendDelay>>,
+    /// Per channel: the latency counted for its rack, and when its sound reaches its input.
+    latency: Vec<usize>,
+    arrive: Vec<usize>,
+    total: usize,
+}
+
+impl Compensation {
+    /// For `mixer`'s channels and sends, no delay yet.
+    pub fn new(mixer: &Mixer) -> Self {
+        let sends = (mixer.channels.iter())
+            .map(|c| c.sends.iter().map(|_| SendDelay::new()).collect())
+            .collect();
+        let n = mixer.channels.len();
+        Self {
+            sends,
+            latency: vec![0; n],
+            arrive: vec![0; n],
+            total: 0,
+        }
+    }
+
+    /// The same channels and sends as `other`: an edit's engine may take its rings over.
+    pub fn same_shape(&self, other: &Self) -> bool {
+        self.sends.len() == other.sends.len()
+            && (self.sends.iter().zip(&other.sends)).all(|(a, b)| a.len() == b.len())
+    }
+
+    /// The output's latency, frames, as last planned.
+    pub fn latency(&self) -> usize {
+        self.total
+    }
+
+    /// Works the delays out for `mixer` now, `rack(c)` channel `c`'s rack latency and `input(c)` how late what plays
+    /// straight into its buffer comes (its drum pads' racks'). Returns whether one changed.
+    // ponytail: the sends into a channel wait for its pads, but not the other way round: pads come early on a bus
+    // whose sends come later than they do. Delay them in the kit too if that is ever heard.
+    pub fn plan(
+        &mut self,
+        mixer: &Mixer,
+        rack: impl Fn(usize) -> usize,
+        input: impl Fn(usize) -> usize,
+    ) -> bool {
+        let n = self.latency.len().min(mixer.channels.len());
+        for c in 0..n {
+            let on = c == 0 || mixer.channels[c].level > 0.0;
+            self.latency[c] = if on { rack(c).min(MAX_DELAY - 1) } else { 0 };
+            self.arrive[c] = if on { input(c).min(MAX_DELAY - 1) } else { 0 };
+        }
+        let counts = |mixer: &Mixer, c: usize, send: &SendMix| {
+            send.enabled > 0.5 && send.level > 0.0 && (c == 0 || mixer.channels[c].level > 0.0)
+        };
+        for &c in &mixer.order {
+            if c >= n {
+                continue;
+            }
+            let out = self.arrive[c] + self.latency[c];
+            for send in &mixer.channels[c].sends {
+                if send.target < n && counts(mixer, c, send) {
+                    self.arrive[send.target] = self.arrive[send.target].max(out);
+                }
+            }
+        }
+        let mut changed = false;
+        for c in 0..n {
+            let out = self.arrive[c] + self.latency[c];
+            for (send, delay) in mixer.channels[c].sends.iter().zip(&mut self.sends[c]) {
+                let want = match send.target < n {
+                    true => self.arrive[send.target]
+                        .saturating_sub(out)
+                        .min(MAX_DELAY - 1),
+                    false => 0,
+                };
+                changed |= delay.delay != want;
+                delay.delay = want;
+            }
+        }
+        self.total = self.arrive[0] + self.latency[0];
+        changed
+    }
+
+    fn send_mut(&mut self, channel: usize, send: usize) -> Option<&mut SendDelay> {
+        self.sends.get_mut(channel)?.get_mut(send)
+    }
+}
+
+#[cfg(test)]
+mod compensation_tests {
+    use super::*;
+
+    fn mix(sends: &[usize]) -> ChannelMix {
+        ChannelMix {
+            level: 0.8531,
+            pan: 0.5,
+            sends: (sends.iter())
+                .map(|&target| SendMix {
+                    target,
+                    enabled: 1.0,
+                    level: 0.8531,
+                })
+                .collect(),
+            keys: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn parallel_paths_line_up_and_series_add() {
+        // 1 and 2 into the master, 3 into bus 2: 1 looks 100 ahead, 3 looks 30 and bus 2 another 20.
+        let mixer = Mixer::new(&[mix(&[]), mix(&[0]), mix(&[0]), mix(&[2])]).unwrap();
+        let mut c = Compensation::new(&mixer);
+        let rack = [10, 100, 20, 30];
+        c.plan(&mixer, |i| rack[i], |_| 0);
+        // 3 reaches the master after 50, 1 after 100: 2's send waits 50, 1's none; the master's own 10 on top.
+        assert_eq!(c.sends[1][0].delay, 0);
+        assert_eq!(c.sends[2][0].delay, 50);
+        assert_eq!(c.sends[3][0].delay, 0);
+        assert_eq!(c.latency(), 110);
+    }
+
+    #[test]
+    fn a_delayed_send_arrives_late_by_its_delay() {
+        let mixer = Mixer::new(&[mix(&[]), mix(&[0]), mix(&[0])]).unwrap();
+        let mut c = Compensation::new(&mixer);
+        c.plan(&mixer, |i| [0, 3, 0][i], |_| 0);
+        let mut buffers: Vec<OwnedStereoBuffer> = (0..3)
+            .map(|_| OwnedStereoBuffer {
+                left: vec![0.0; 8],
+                right: vec![0.0; 8],
+            })
+            .collect();
+        buffers[2].left[0] = 1.0;
+        mixer.route_compensated(&mut buffers, 2, &mut c);
+        let master = &buffers[0].left;
+        let at = master.iter().position(|&x| x != 0.0);
+        assert_eq!(at, Some(3));
+    }
 }
