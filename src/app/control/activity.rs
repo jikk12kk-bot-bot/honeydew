@@ -264,6 +264,8 @@ fn utc_offset(secs: i64) -> i64 {
         if libc::localtime_r(&t, &mut tm).is_null() {
             0
         } else {
+            // A `c_long`: 32 bits on 32-bit Android.
+            #[allow(clippy::useless_conversion)]
             i64::from(tm.tm_gmtoff)
         }
     }

@@ -64,7 +64,7 @@ enum Then {
 /// An `analyze_audio` render under way (0.0.32): its render, what it becomes, the readout asked for (numbers,
 /// picture), who waits for the answer and the call's activity id.
 pub(in crate::app) struct Analysis {
-    render: RangeRender,
+    render: Box<RangeRender>,
     then: Then,
     format: (bool, bool),
     reply: Sender<Value>,
@@ -89,7 +89,7 @@ impl Then {
 /// How a call starts: answered at once (a sample), or a render to go ([`Then`]).
 enum Begun {
     Now(Sound),
-    Later(RangeRender, Then),
+    Later(Box<RangeRender>, Then),
 }
 
 #[derive(Deserialize)]
@@ -408,7 +408,7 @@ impl HoneydewApp {
         ch.params.0[2] = 0.0;
         song.play_loop = None;
         let render = self.analysis_render(&song, (0.0, total * f64::from(PPQ)), Some(index))?;
-        Ok(Begun::Later(render, Then::Seconds(what)))
+        Ok(Begun::Later(Box::new(render), Then::Seconds(what)))
     }
 
     /// Bars `start_bar` … + `bars` of the song (the play loop, else the whole song, without them; at most
@@ -470,7 +470,7 @@ impl HoneydewApp {
             sections,
             what,
         };
-        Ok(Begun::Later(render, then))
+        Ok(Begun::Later(Box::new(render), then))
     }
 
     /// `song`'s render from tick `range.0` to `range.1` at [`RATE`], `solo` alone, its samples loaded first.
