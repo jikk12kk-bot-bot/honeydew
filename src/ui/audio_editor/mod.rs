@@ -836,6 +836,8 @@ impl AudioEditor {
             .region
             .show_with(ui, id.with("region"), &ruler, &region::audio_items, cx);
         timeline::scroll_thumb(&rp, f.time, axis, (0.0, loop_ticks), cx);
+        let x0 = timeline::song_x0(axis.origin, origin, axis.beat_w);
+        timeline::saved_bar(&rp, f.time, f.time, x0, axis.beat_w, cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();

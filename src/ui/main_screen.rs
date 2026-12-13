@@ -793,6 +793,7 @@ impl MainScreen {
             app.song.time_sig,
             &cx,
         );
+        timeline::saved_bar(ui.painter(), marks, marks, axis.origin, axis.beat_w, &cx);
         let rows = visible_rows(scroll, track_area.height(), row_h, tracks.len());
         // A hold ends with its press, wherever that was.
         if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
@@ -1051,25 +1052,33 @@ impl MainScreen {
                 .map(|s| &s.module_meters[..]),
         };
         let out = mini_mixer::show(ui, &cx, app.song, &shown, row_h, &col, column);
-        // The channels selected together: each header outlined in its own channel's colour (0.0.26).
+        // The channels selected together: each channel's headers outlined in its own colour (0.0.26), its rows (the
+        // instrument's and its automation tracks') in one box (0.0.33).
         if !self.multi.is_empty() {
             let width = m.round_px(m.u(0.12)).max(2.0 / m.ppp());
-            for &(i, at) in placed.iter().filter(|p| visible(p.1)) {
-                let t = &tracks[i];
-                let ch = app.song.channels.get(t.channel);
-                let id = ch.map(|ch| ch.id);
-                let hue = ch.map_or(0.0, |ch| ch.hue);
-                let stroke = egui::Stroke::new(width, channel_color(hue, cx.theme).to_color32());
-                if t.folder_row.is_none() && id.is_some_and(|id| self.multi.contains(&id)) {
-                    let top = top_of(at);
-                    let r = Rect::from_x_y_ranges(column.x_range(), top..=top + row_h);
-                    (ui.painter_at(track_area)).rect_stroke(
-                        r,
-                        0.0,
-                        stroke,
-                        egui::StrokeKind::Inside,
-                    );
+            // Runs of touching rows of one selected channel: (channel index, first row, last row).
+            let mut rows: Vec<(usize, f32)> = (placed.iter())
+                .filter(|p| visible(p.1))
+                .filter(|&&(i, _)| {
+                    let t = &tracks[i];
+                    let id = app.song.channels.get(t.channel).map(|ch| ch.id);
+                    t.folder_row.is_none() && id.is_some_and(|id| self.multi.contains(&id))
+                })
+                .map(|&(i, at)| (tracks[i].channel, at))
+                .collect();
+            rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let mut runs: Vec<(usize, f32, f32)> = Vec::new();
+            for (channel, at) in rows {
+                match runs.last_mut() {
+                    Some(run) if run.0 == channel && (at - run.2 - 1.0).abs() < 0.5 => run.2 = at,
+                    _ => runs.push((channel, at, at)),
                 }
+            }
+            for (channel, first, last) in runs {
+                let hue = app.song.channels.get(channel).map_or(0.0, |ch| ch.hue);
+                let stroke = egui::Stroke::new(width, channel_color(hue, cx.theme).to_color32());
+                let r = Rect::from_x_y_ranges(column.x_range(), top_of(first)..=top_of(last) + row_h);
+                (ui.painter_at(track_area)).rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
             }
         }
         // A held header's drop target: the folder its channel would join, outlined in its colour over the rows.
@@ -1114,11 +1123,17 @@ impl MainScreen {
         let ink = (app.song.channels.get(*app.selected))
             .map_or(cx.theme.colors.text, |c| channel_color(c.hue, cx.theme))
             .to_color32();
+        // Left of the main menu's logo button where the ruler runs under it (0.0.33).
+        let screen = app.regions.screen;
+        let pill_area = match ruler_area.top() < screen.top() + m.u(1.7) {
+            true => ruler_area.with_max_x(ruler_area.right().min(screen.right() - m.u(2.1))),
+            false => ruler_area,
+        };
         if !self.multi.is_empty()
             && crate::ui::multi_select::pill(
                 ui,
                 Id::new("playlist multi"),
-                ruler_area,
+                pill_area,
                 self.multi.len(),
                 ink,
                 &cx,
@@ -2399,7 +2414,8 @@ impl MainScreen {
             nav = Some(Nav::Toggle(Overlay::Displayer));
         }
         // Play-from-saved (0.0.32): on, the saved parts play from their saved copy; off (the default), everything plays
-        // live while saving goes on. Lit in the theme's `saved` colour while on, dim while off.
+        // live while saving goes on. In the others' ring (0.0.33), ring and icon in the theme's `saved` colour while on,
+        // dim while off.
         let on = input.settings.play_from_saved;
         let ink = match on {
             true => c.saved,
@@ -2408,9 +2424,7 @@ impl MainScreen {
                 ..c.text
             },
         };
-        let saved = BarButton::icon(IconId::Download)
-            .caption("SAVED")
-            .ink(Some(ink));
+        let saved = BarButton::icon(IconId::SavedPlay).ink(Some(ink)).ring();
         if button(ui, "saved", slots.saved, saved).clicked() {
             actions.saved_play = true;
         }
@@ -2566,7 +2580,7 @@ struct BarButton<'a> {
     /// The icon's colour instead of `text`.
     ink: Option<crate::theme::Rgba>,
     disabled: bool,
-    /// Play's ring round the icon.
+    /// Play's ring round the icon, in `ink` when it has one.
     ring: bool,
 }
 
@@ -2669,7 +2683,7 @@ fn paint_bar_button(
         ink = c.control_fill.to_color32();
     }
     if look.ring {
-        let ring = egui::Stroke::new(2.0 / m.ppp(), text);
+        let ring = egui::Stroke::new(2.0 / m.ppp(), look.ink.map_or(text, |r| tone(r.to_color32())));
         (ui.painter()).circle_stroke(content.center(), PLAY_RING * slot.width(), ring);
     }
     if look.disabled {
@@ -2713,11 +2727,11 @@ fn right_inset(top: f32, m: &Metrics) -> f32 {
 
 /// The transport bar's rows for a panel `w` wide whose top is `top` points below the screen's: one, or two when either
 /// group does not fit beside the centre group. The left group needs two slots left of REC (w ≥ 9 b); the right group
-/// needs the 0.5 U divider gap, SOLO CLIP and n slots right of CONTROL, n = 4 with the CPU/RAM `meters`, else 3
-/// (w ≥ (7 + 2n)·b + 1 U + 2R).
+/// needs the 0.5 U divider gap, SOLO CLIP and n slots right of CONTROL (Undo, Redo, play-from-saved, ↘), n = 5 with
+/// the CPU/RAM `meters`, else 4 (w ≥ (7 + 2n)·b + 1 U + 2R).
 pub fn bar_rows(w: f32, top: f32, meters: bool, m: &Metrics) -> u8 {
     let b = m.u(SLOT_W);
-    let n = if meters { 4.0 } else { 3.0 };
+    let n = if meters { 5.0 } else { 4.0 };
     let right = (7.0 + 2.0 * n) * b + m.u(1.0) + 2.0 * right_inset(top, m);
     if w < 9.0 * b || w < right { 2 } else { 1 }
 }
@@ -2729,10 +2743,9 @@ pub struct TransportSlots {
     pub keys: Rect,
     /// The Displayer (the image / video player), right of the keyboard settings.
     pub displayer: Rect,
-    /// Play-from-saved (0.0.32), right of the Displayer.
+    /// Play-from-saved (0.0.32; 0.0.33: right of Redo, before CPU/RAM).
     pub saved: Rect,
-    /// The free space right of the play-from-saved button, up to REC (one row) or SOLO CLIP's slot, shown or not
-    /// (two rows).
+    /// The free space right of the Displayer button, up to REC (one row) or SOLO CLIP's slot, shown or not (two rows).
     pub scale: Rect,
     /// GENERATE (PR #87), one slot at the scale room's right end, drawn in the piano roll only; none when the room is
     /// narrower than a slot.
@@ -2757,7 +2770,7 @@ pub struct TransportSlots {
 /// `meters`: the CPU/RAM setting; `solo`: SOLO CLIP shows, and with it its divider.
 /// - Centre group, in the top row: REC, REWIND, Play, BPM, CONTROL from the bar's centre − 2.5 b, Play centred.
 /// - One row: Mixer and the keyboard settings at the left, the scale name up to REC; SOLO CLIP 0.5 U right of CONTROL;
-///   Undo, Redo, CPU/RAM and ↘ right-aligned to the right edge − R ([`right_inset`]).
+///   Undo, Redo, play-from-saved, CPU/RAM and ↘ right-aligned to the right edge − R ([`right_inset`]).
 /// - Two rows: the second has Mixer and the keyboard settings at the left, the scale name up to SOLO CLIP, then SOLO
 ///   CLIP and the right group right-aligned to the edge (no R), under a horizontal divider inset 0.5 U.
 /// - The vertical dividers are row height − 0.7 U tall, centred in the row: right of CONTROL + 0.25 U (one row) or on
@@ -2783,7 +2796,8 @@ pub fn transport_slots(
     let right = bar.right() - if two { 0.0 } else { right_inset(top, m) };
     let hide = slot(right - b);
     let meters = meters.then(|| slot(hide.left() - b));
-    let redo = slot(meters.unwrap_or(hide).left() - b);
+    let saved = slot(meters.unwrap_or(hide).left() - b);
+    let redo = slot(saved.left() - b);
     let undo = slot(redo.left() - b);
     let control = centre(CTRL_SLOT);
     let solo_slot = if two {
@@ -2795,8 +2809,6 @@ pub fn transport_slots(
     // The Displayer takes the scale room's first slot: the left group then needs 2 × (2.5 + 3) b = 11 b, still under
     // the right group's (7 + 2n) b + 1 U, so the row count is the same as without it.
     let displayer = slot(bar.left() + 2.0 * b);
-    // Play-from-saved after it: 2 × (3.5 + 3) b = 13 b, still under the right group's (7 + 2n) b + 1 U.
-    let saved = slot(bar.left() + 3.0 * b);
     let rec = centre(0.0);
     let scale_end = if two { solo_slot.left() } else { rec.left() };
     let px = 1.0 / m.ppp();
@@ -2804,7 +2816,10 @@ pub fn transport_slots(
         let h = row.height() - m.u(0.7);
         Rect::from_center_size(pos2(x, row.center().y), vec2(px, h))
     };
-    let scale = Rect::from_x_y_ranges(saved.right()..=scale_end.max(saved.right()), row.y_range());
+    let scale = Rect::from_x_y_ranges(
+        displayer.right()..=scale_end.max(displayer.right()),
+        row.y_range(),
+    );
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
     let mut dividers = Vec::new();
     if solo {
@@ -3168,14 +3183,14 @@ mod tests {
     fn the_bar_takes_two_rows_when_either_group_does_not_fit_beside_the_centre_group() {
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
         let (u, low) = (m.u(1.0), 300.0);
-        // With the meters: 27.25 U; without: 23.75 U; and 9 b for the left group.
-        assert_eq!(bar_rows(27.25 * u, low, true, &m), 1);
-        assert_eq!(bar_rows(27.25 * u - 1.0, low, true, &m), 2);
-        assert_eq!(bar_rows(23.75 * u, low, false, &m), 1);
-        assert_eq!(bar_rows(23.75 * u - 1.0, low, false, &m), 2);
+        // With the meters: 30.75 U; without: 27.25 U; and 9 b for the left group.
+        assert_eq!(bar_rows(30.75 * u, low, true, &m), 1);
+        assert_eq!(bar_rows(30.75 * u - 1.0, low, true, &m), 2);
+        assert_eq!(bar_rows(27.25 * u, low, false, &m), 1);
+        assert_eq!(bar_rows(27.25 * u - 1.0, low, false, &m), 2);
         // A panel top under 1.5 U moves the right group 3.75 U in: 2R more.
-        assert_eq!(bar_rows(30.0 * u, m.u(1.4), true, &m), 2);
-        assert_eq!(bar_rows(34.75 * u, m.u(1.4), true, &m), 1);
+        assert_eq!(bar_rows(34.0 * u, m.u(1.4), true, &m), 2);
+        assert_eq!(bar_rows(38.25 * u, m.u(1.4), true, &m), 1);
         // Two rows: the centre group on the top one, the right group right-aligned under it (no R) after SOLO CLIP,
         // the scale name's room up to SOLO CLIP.
         let bar = Rect::from_min_size(pos2(0.0, 100.0), vec2(16.0 * u, 3.5 * u));
@@ -3187,6 +3202,7 @@ mod tests {
         assert_eq!(
             [
                 s.meters.unwrap().right(),
+                s.saved.right(),
                 s.redo.right(),
                 s.undo.right(),
                 s.solo.right()
@@ -3195,7 +3211,8 @@ mod tests {
                 s.hide.left(),
                 s.hide.left() - b,
                 s.hide.left() - 2.0 * b,
-                s.hide.left() - 3.0 * b
+                s.hide.left() - 3.0 * b,
+                s.hide.left() - 4.0 * b
             ]
         );
         assert_eq!(
@@ -3209,7 +3226,8 @@ mod tests {
         let s = transport_slots(bar, 300.0, false, false, &m);
         assert_eq!(s.solo.left(), s.control.right() + 0.5 * u);
         assert_eq!(s.scale.right(), s.rec.left());
-        assert_eq!((s.meters, s.redo.right()), (None, s.hide.left()));
+        assert_eq!((s.meters, s.saved.right()), (None, s.hide.left()));
+        assert_eq!(s.redo.right(), s.saved.left());
         assert_eq!(s.dividers.len(), 2);
     }
 

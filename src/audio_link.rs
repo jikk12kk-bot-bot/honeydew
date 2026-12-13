@@ -110,7 +110,7 @@ impl AudioSink for AudioOutput<SongAudioEngine> {
         // At the project's rate (PR #87), where the device takes it; 0 follows the device.
         AudioOutput::reopen_with_mode_at(self, mode, rate(), |rate| {
             let mut engine = SongAudioEngine::with_input(song, rate as f32, samples, input)?;
-            engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate));
+            engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate, false));
             Ok::<_, crate::audio_engine::EngineError>(engine)
         })
         .map_err(|err| format!("{err:?}"))
@@ -146,7 +146,7 @@ pub fn open_device_with_mode(
 ) -> Option<Box<dyn AudioSink>> {
     match AudioOutput::start_with_mode_at(mode, rate(), |rate| {
         let mut engine = SongAudioEngine::with_samples(song, rate as f32, samples)?;
-        engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate));
+        engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate, false));
         Ok::<_, crate::audio_engine::EngineError>(engine)
     }) {
         Ok(output) => Some(Box::new(output)),
@@ -995,7 +995,8 @@ impl AudioLink {
         let moved = self.tempo.is_some();
         let mut last = self.song.take().filter(|_| how != Handover::Fresh);
         // Saved playback forgets what the edit changes; the new engine saves into what is left.
-        let generation = crate::audio_engine::saved::prepare(last.as_ref(), song, rate);
+        let preview = matches!(how, Handover::Preview { .. });
+        let generation = crate::audio_engine::saved::prepare(last.as_ref(), song, rate, preview);
         let edit = last.as_mut().map(|last| match how {
             // Preview on or off gives every channel all notes off, then re-syncs.
             Handover::Preview { .. } => edits::Edit {

@@ -104,14 +104,16 @@ pub enum IconId {
     RackTab = 88,
     /// Issue #68: a Lemon card's full screen button.
     Expand = 89,
-    /// The transport's Displayer button: a screen with a play triangle, a small mountain and a sun.
+    /// The transport's Displayer button: a framed picture, two mountains and a sun (0.0.33).
     Displayer = 90,
+    /// The transport's play-from-saved button (0.0.33): a play triangle over a row of saved blocks, the last empty.
+    SavedPlay = 91,
 }
 
 impl IconId {
     /// Every icon, in ID order (`ALL[n] as u8 == n`).
     #[rustfmt::skip]
-    pub const ALL: [IconId; 91] = {
+    pub const ALL: [IconId; 92] = {
         use IconId::*;
         [
             Browser, StepSeq, Piano, Play, Rewind, Record, AppLogo, More, Mixer, Tempo, Collapse,
@@ -124,7 +126,7 @@ impl IconId {
             RightStickHorizontal, LeftStickClick, RightStickClick, PadMenu, PadView, FavoriteOff,
             FavoriteOn, AddSmall, Confirm, Done, Filter, Music, Download, Randomize, CloudSync,
             SnapOff, SoloClip, Undo, Redo, Knob, Hide, Stop, GraphLane, ChevronDown, RackTab,
-            Expand, Displayer,
+            Expand, Displayer, SavedPlay,
         ]
     };
 }
@@ -796,14 +798,20 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
                 p.line(&[(x, y + 8.0 * dy), (x, y), (x + 8.0 * dx, y)], 3.0);
             }
         }
-        // A screen on a stand; in it a play triangle at the left, a mountain at the bottom right and a sun above it.
+        // A framed picture: a big mountain, a small one behind it at the right, and a sun above.
         Displayer => {
-            p.frame(6.0, 9.0, 42.0, 33.0, 2.5, 2.5);
-            p.rect(22.75, 33.0, 25.25, 37.5, 0.0);
-            p.rect(15.0, 37.5, 33.0, 40.0, 1.25);
-            p.poly(&[(12.5, 14.5), (23.0, 21.0), (12.5, 27.5)]);
-            p.poly(&[(23.5, 29.5), (30.5, 19.5), (37.5, 29.5)]);
-            p.disc(34.5, 15.5, 2.25);
+            p.frame(5.0, 9.0, 43.0, 39.0, 3.0, 2.75);
+            p.poly(&[(24.0, 35.0), (31.0, 26.5), (38.5, 35.0)]);
+            p.poly(&[(9.5, 35.0), (19.0, 21.5), (28.5, 35.0)]);
+            p.disc(33.0, 16.5, 3.0);
+        }
+        // A play triangle over four blocks: three saved, the last still empty.
+        SavedPlay => {
+            p.poly(&[(18.0, 9.0), (32.0, 17.0), (18.0, 25.0)]);
+            for x in [6.0, 15.0, 24.0] {
+                p.rect(x, 31.0, x + 7.0, 39.0, 1.5);
+            }
+            p.frame(33.0, 31.0, 40.0, 39.0, 1.5, 1.75);
         }
     }
     p.shapes

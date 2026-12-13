@@ -1,19 +1,13 @@
-# Honeydew 0.0.32: saved playback that keeps more and reacts, a Play-from-saved button, stereo export wave, MCP activity log and alerts
+# Honeydew 0.0.33: Play-from-saved moves right, new icons, saved bar opacity and editors, SOLO CLIP pauses saved playback
 
 ## Saved playback
-- **Play-from-saved button in the transport bar**, next to the Displayer button. It is off by default, so everything plays live. Saving goes on while it is off, and turning it on plays from the saved parts straight away.
-- **Meters, pad glows and Analyzers react while saved parts play**, using what was saved with them. Other module displays may stay still.
-- **Changes that make no sound keep what was saved**: names, colours, Analyzer settings, a disabled module's knobs, or a value set back to what it was.
-- **Other module and mixer changes hold the saved parts instead of erasing them.** The first 2 seconds rendered after the change decide: if they sound the same, the parts come back; if not, they go.
-- **Saving starts at the next chunk after Play or a seek.** Parts saved in the first 2 seconds after a jump are **yellow** on the ruler and are not played until a later pass saves them again. This replaces the old "unsettled" label.
-- **A thicker saved-playback bar on the ruler**, with its own **"Saved playback bar"** thickness slider (×0–×4) in the theme editor, and a new **"Early saved playback"** theme colour (yellow by default).
+- **The Play-from-saved button moved to the right**, between Redo and the CPU/RAM readout. It now has the same ring and size as the other bar buttons, no "SAVED" text, and a **new icon**: a play triangle over a row of saved blocks. Its ring and icon turn green when it is on.
+- **Saved bar opacity**: a new "Bar opacity" slider (default 70%) under "Saved playback" in the theme editor applies to the green, yellow and red bar.
+- **The saved bar shows in every editor's ruler** (piano roll, drum grid, step sequencer, automation and audio editors), lined up with where the clip sits in the song.
+- **SOLO CLIP pauses saved playback**: while it is on, nothing is played from or saved into the buffer and the bar hides, so the soloed clip is never mixed with saved song audio. The song's saved parts come back when SOLO CLIP goes off.
+- **Edits now clear a clip's whole length**: a clip drawn at its loop length used to clear only its start, leaving the end and tail of the buffer stale.
 
-## Export and Freeze
-- **The volume wave is the progress**, in stereo in one lane (left up, right down), with a small % beside it.
-- **✕ asks first**: "Cancel this render?" with Keep rendering / Cancel render, for exports and Freeze Channel.
-
-## MCP
-- **Every call is logged** to "MCP activity.log" in the user folder, with date and time, what was asked, how it ended and how long it took. Settings shows the 20 most recent calls.
-- **Alerts no longer cover the screen**: a thin strip under the transport bar shows what the agent is doing. New setting **"Agent activity alerts"** in the MCP section (on by default) turns it off.
-- **analyze_audio no longer freezes the app**: it renders a slice each frame, so the app keeps drawing and playing. A long analysis may take up to 3 minutes.
-- **Automation the agent creates is smooth** right away, like hand-drawn automation. Songs opened with blocky automation are repaired on open.
+## Interface
+- **New Displayer icon**: a framed picture.
+- **Multi-select outlines each channel once**: a channel's instrument and automation rows share one box.
+- **The "n selected" pill no longer covers the main menu button.**

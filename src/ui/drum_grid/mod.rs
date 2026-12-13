@@ -567,6 +567,8 @@ impl DrumGridView {
         }
         let out = self.region.show(ui, id().with("region"), &at, false, cx);
         timeline::scroll_thumb(&ruler_painter, ruler, axis, (0.0, loop_beats * BEAT), cx);
+        let x0 = timeline::song_x0(axis.origin, origin, axis.beat_w);
+        timeline::saved_bar(&ruler_painter, ruler, ruler, x0, axis.beat_w, cx);
         // A ruler press waiting for its long press is the scroller's too, until its range starts.
         if self.region.pending() {
             self.scroller.claim();
