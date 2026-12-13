@@ -9,15 +9,22 @@
 //! - Tilt `−12 + 24v` dB/octave around 1 kHz, the Analyzer's convention: a bin reads `level + tilt·log2(f/1000)`, so
 //!   the Analyzer's `Default` display is +4.5 (white noise reads flat at 0, pink at +3, brown at +6).
 //! - Ratio `20^v`:1, how far what is over the line comes down: an excess `e` dB leaves `e/ratio`.
-//! - Clip `24v` dB over the line, the most that is left over it whatever the ratio; `Off` at 1. Past the bells, a hard
-//!   ceiling too: the output split into [`CLIP_BANDS`] bands that sum back to it exactly, each band's samples clipped
-//!   at the line (plus Clip) at its centre, sample by sample, so no band gets through far over it, however fast.
-//! - Depth `30v` dB, the most a band is lowered.
-//! - Attack −20 to 100 ms ([`crate::spectral_ducker::attack_ms`]), Release `10·100^v` ms (10–1000), each band's
+//! - Clip `24v` dB over the line, a ceiling per frequency; `Off` at 1. Each peak of the spectrum over the line plus
+//!   Clip is held at it, by the same bells, on its own: not Depth, Attack or Release, nor the ratio (a band's cut is
+//!   the larger of the ratio's and the Clip's). Where a peak is and how loud are read between the bins (a parabola
+//!   through the loudest bin and its neighbours), and the two bells either side of it share its cut, solved over the
+//!   bells' real shapes ([`CLIP_PASSES`] Gauss–Seidel passes), so it lands on the ceiling within about a dB wherever it
+//!   falls. While Clip is on the audio waits [`CLIP_LOOK`] frames, so the detector's window is centred on what is
+//!   heard and the cut is in place when a hit arrives. It never clips the waveform: what is under the ceiling is left
+//!   as it is (0.0.34; 0.0.31–0.0.33 clipped the samples of eight wide bands, which a broad sound such as a hi-hat
+//!   hit far under the line).
+//! - Depth `30v` dB, the most the ratio lowers a band.
+//! - Attack −20 to 100 ms ([`crate::spectral_ducker::attack_ms`]), Release `10·100^v` ms (10–1000), the ratio's
 //!   reduction's ballistics. Below 0 ms the reduction is at once and the audio waits that long (lookahead, which the
 //!   engine's delay compensation lines the rest of the song up with); at 0 ms and below a second, fast detector
 //!   ([`FAST`]-point, every [`TICK`] samples) watches the high bands, so a sudden high resonance is caught within a few
-//!   ms.
+//!   ms. Its bins are eight times as wide as the main detector's, so a broad sound reads [`FAST_WIDE_DB`] hotter in
+//!   them: that much comes off what it reads.
 //! - Low and High `20·1000^v` Hz, the range it works in; outside it nothing is touched.
 //! - Delta: on from 0.5, the output is what is taken away (input − output), to hear what it removes.
 //!
@@ -31,9 +38,10 @@
 //! between them), each at minus its band's reduction. Neighbouring bells add up where they overlap, so each band's cut
 //! gives back half of what its neighbours already cut there ([`SPREAD`]): a lone resonance gets its whole cut, a broad
 //! region about what was asked, not half again as much. A band at 0 dB is the identity, exactly, and skipped; so the
-//! output is not delayed (but by a negative attack's lookahead), live or rendered, and frequencies under the line are
-//! untouched. Only the detector looks back
-//! (its window is centred [`FRAME`]/2 samples ago), which makes the reduction answer a few tens of ms late at most.
+//! output is not delayed (but by a negative attack's or the Clip's lookahead), live or rendered, and frequencies under
+//! the line are untouched. Only the detector looks back (its window is centred [`FRAME`]/2 samples ago), which makes
+//! the ratio's reduction answer a few tens of ms late at most; the lookahead lines each part up with the audio
+//! (the ratio's as at the Attack alone, the Clip's on its window's centre).
 //!
 //! Nothing allocates while it runs: [`SpectralCeilingState::new`] makes every buffer.
 
@@ -76,11 +84,51 @@ pub const DEFAULTS: [f32; PARAMS] = [
     crate::spectral_ducker::ATTACK_5_MS,
 ];
 
-/// The fast detector's FFT size (0 ms and negative attacks), and the hard clip's bands and their crossovers (Hz).
+/// The fast detector's FFT size (0 ms and negative attacks).
 pub const FAST: usize = 256;
 const FAST_BINS: usize = FAST / 2 + 1;
-pub const CLIP_BANDS: usize = 8;
-const CROSSOVERS: [f64; CLIP_BANDS - 1] = [100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0, 6400.0];
+/// How much hotter a broad sound reads in the fast detector's bins than in the main one's (`10·log10(FRAME/FAST)`).
+pub const FAST_WIDE_DB: f32 = 9.031;
+/// The Clip's lookahead, frames: the main detector's window centred on what is heard, a hop early at most.
+pub const CLIP_LOOK: usize = FRAME / 2 + HOP;
+/// The most the Clip lowers a band, dB.
+const CLIP_MOST_DB: f64 = 60.0;
+/// How fast the Clip's cut lets go, per tick (it comes in at once).
+const CLIP_FALL: f64 = 0.5;
+/// The Clip's solve: passes, and how much of what is short each takes.
+pub const CLIP_PASSES: usize = 6;
+const CLIP_RELAX: f64 = 0.8;
+/// The bells a peak's cut is summed over: from two below the nearest one under it to three above.
+const CLIP_TERMS: usize = 6;
+/// The parts' delays' history, ticks: the longest lookahead and a little.
+const RING: usize = crate::spectral_ducker::LOOK_FRAMES / TICK + 2;
+
+/// A peak over the Clip's ceiling, for its solve.
+#[derive(Clone, Copy)]
+struct Peak {
+    /// What it is over the ceiling, and the cut the solve has given it so far (dB).
+    over: f64,
+    cut: f64,
+    /// The bells either side of it and their shares of its cut.
+    shares: [(usize, f64); 2],
+    /// The first bell its cut is summed over, how many, and each one's terms there (`(1 − Ω²)²` and `(Ω/Q)²`).
+    first: usize,
+    terms: usize,
+    u: [f64; CLIP_TERMS],
+    v: [f64; CLIP_TERMS],
+}
+
+impl Peak {
+    const NONE: Self = Self {
+        over: 0.0,
+        cut: 0.0,
+        shares: [(0, 0.0); 2],
+        first: 0,
+        terms: 0,
+        u: [0.0; CLIP_TERMS],
+        v: [0.0; CLIP_TERMS],
+    };
+}
 
 /// The detector's FFT size and hop, samples (the Analyzer's size).
 pub const FRAME: usize = 2048;
@@ -122,8 +170,14 @@ struct Band {
     live: bool,
     cos: f64,
     alpha: f64,
-    /// The reduction the detector asks for, and the one now (both dB, positive).
+    /// `tan(w0/2)` and `1/Q`: the bell's shape, for the Clip's solve.
+    tan_half: f64,
+    q_inv: f64,
+    /// The ratio's reduction the detectors ask for, the ratio's now, the Clip's now and the band's now (the larger),
+    /// all dB, positive.
     target: f64,
+    ratio_env: f64,
+    clip_env: f64,
     env: f64,
     /// The bell's normalized coefficients (`b1 = a1`).
     b0: f64,
@@ -144,7 +198,11 @@ impl Band {
         live: false,
         cos: 1.0,
         alpha: 0.0,
+        tan_half: 1.0,
+        q_inv: 1.0,
         target: 0.0,
+        ratio_env: 0.0,
+        clip_env: 0.0,
         env: 0.0,
         b0: 1.0,
         b1: 0.0,
@@ -194,6 +252,10 @@ pub struct SpectralCeilingState {
     bands: Box<[Band]>,
     /// Each band's cut as the detector asks for it, before the neighbours' share comes off.
     asked: Box<[f64]>,
+    /// The Clip's cut of each band from the last frame, and the peaks it was solved for (how many).
+    clip_main: Box<[f64]>,
+    peaks: Box<[Peak]>,
+    peak_count: usize,
     /// The bands that run this tick, in order, and how many.
     active: Box<[usize]>,
     active_len: usize,
@@ -210,8 +272,15 @@ pub struct SpectralCeilingState {
     low: f32,
     high: f32,
     delta: bool,
-    /// The audio's wait at a negative attack.
+    /// The audio's wait at a negative attack or with the Clip on.
     look: crate::spectral_ducker::Lookahead,
+    /// Each tick's ratio targets and Clip cuts, [`RING`] ticks of them, the newest at `ring_at`; and how many ticks
+    /// ago each is heard.
+    ratio_ring: Box<[f64]>,
+    clip_ring: Box<[f32]>,
+    ring_at: usize,
+    ratio_ago: usize,
+    clip_ago: usize,
     /// The fast detector: on at 0 ms and below; its window, buffers, each bin's octave and each band's ask.
     fast_on: bool,
     fast_window: Box<[f64]>,
@@ -220,55 +289,6 @@ pub struct SpectralCeilingState {
     fast_im: Box<[f64]>,
     fast_octaves: Box<[f32]>,
     fast_asked: Box<[f64]>,
-    /// The hard clip: each band's ceiling (amplitude; infinite: not clipped) and the crossovers' low passes, two
-    /// cascaded Butterworths each (Linkwitz–Riley), per channel.
-    ceilings: [f64; CLIP_BANDS],
-    splits: [[[Lp; 2]; CLIP_BANDS - 1]; 2],
-}
-
-/// A second-order Butterworth low pass (transposed direct form II).
-#[derive(Clone, Copy)]
-struct Lp {
-    b0: f64,
-    b1: f64,
-    b2: f64,
-    a1: f64,
-    a2: f64,
-    s: [f64; 2],
-}
-
-impl Lp {
-    const REST: Self = Self {
-        b0: 1.0,
-        b1: 0.0,
-        b2: 0.0,
-        a1: 0.0,
-        a2: 0.0,
-        s: [0.0; 2],
-    };
-
-    fn at(hz: f64, rate: f64) -> Self {
-        let w0 = (std::f64::consts::TAU * hz / rate).min(0.99 * std::f64::consts::PI);
-        let (sin, cos) = w0.sin_cos();
-        let alpha = sin / std::f64::consts::SQRT_2;
-        let a0 = 1.0 + alpha;
-        Self {
-            b0: (1.0 - cos) / 2.0 / a0,
-            b1: (1.0 - cos) / a0,
-            b2: (1.0 - cos) / 2.0 / a0,
-            a1: -2.0 * cos / a0,
-            a2: (1.0 - alpha) / a0,
-            s: [0.0; 2],
-        }
-    }
-
-    #[inline]
-    fn run(&mut self, x: f64) -> f64 {
-        let y = self.b0.mul_add(x, self.s[0]);
-        self.s[0] = self.b1 * x - self.a1 * y + self.s[1];
-        self.s[1] = self.b2 * x - self.a2 * y;
-        y
-    }
 }
 
 impl SpectralCeilingState {
@@ -290,6 +310,9 @@ impl SpectralCeilingState {
             octaves: vec![0.0; BINS].into(),
             bands: vec![Band::REST; BANDS].into(),
             asked: vec![0.0; BANDS].into(),
+            clip_main: vec![0.0; BANDS].into(),
+            peaks: vec![Peak::NONE; BANDS].into(),
+            peak_count: 0,
             active: vec![0; BANDS].into(),
             active_len: 0,
             shown: vec![FLOOR_DB; BANDS].into(),
@@ -305,6 +328,11 @@ impl SpectralCeilingState {
             high: 20_000.0,
             delta: false,
             look: crate::spectral_ducker::Lookahead::new(),
+            ratio_ring: vec![0.0; RING * BANDS].into(),
+            clip_ring: vec![0.0; RING * BANDS].into(),
+            ring_at: 0,
+            ratio_ago: 0,
+            clip_ago: 0,
             fast_on: false,
             fast_window: (0..FAST)
                 .map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / FAST as f64).cos())
@@ -314,8 +342,6 @@ impl SpectralCeilingState {
             fast_im: vec![0.0; FAST].into(),
             fast_octaves: vec![0.0; FAST_BINS].into(),
             fast_asked: vec![0.0; BANDS].into(),
-            ceilings: [f64::INFINITY; CLIP_BANDS],
-            splits: [[[Lp::REST; 2]; CLIP_BANDS - 1]; 2],
         };
         state.refresh(params, sample_rate);
         state
@@ -340,7 +366,15 @@ impl SpectralCeilingState {
         let coefficient = |samples: f64| 1.0 - (-(TICK as f64) / samples.max(1.0)).exp();
         let attack = crate::spectral_ducker::attack_ms(v(ATTACK));
         self.attack = coefficient(ms(attack));
-        self.look.set(ms(-attack));
+        // The audio waits for the longer of the attack's lookahead and the Clip's; each part is then delayed by what
+        // the other adds, so the ratio's acts as at its attack alone and the Clip's on its window's centre.
+        let ahead = ms(-attack).max(0.0);
+        let clip_look = if self.clip.is_some() { CLIP_LOOK } else { 0 };
+        self.look.set(ahead.max(clip_look as f64));
+        let look = self.look.delay;
+        let ticks = |frames: usize| ((frames + TICK / 2) / TICK).min(RING - 1);
+        self.ratio_ago = ticks(look.saturating_sub(ahead.round() as usize));
+        self.clip_ago = ticks(look.saturating_sub(CLIP_LOOK));
         self.fast_on = attack <= 0.0;
         self.release = coefficient(ms(10.0 * 100f32.powf(v(RELEASE))));
         self.low = 20.0 * 1000f32.powf(v(LOW));
@@ -360,27 +394,9 @@ impl SpectralCeilingState {
                 band.target = 0.0;
             }
         }
-        // The hard clip's ceilings: the line at each band's centre, plus Clip, as a peak; a band whose centre is out
-        // of Low…High, or above Nyquist's margin, is not clipped.
-        let edges = |i: usize| match i {
-            0 => 25.0,
-            i if i >= CLIP_BANDS => 20_000.0f64.min(f64::from(top)),
-            i => CROSSOVERS[i - 1],
-        };
-        for (i, ceiling) in self.ceilings.iter_mut().enumerate() {
-            let centre = (edges(i) * edges(i + 1)).sqrt() as f32;
-            let inside = (low..=high).contains(&centre) && centre < top;
-            *ceiling = match (self.clip, inside) {
-                (Some(clip), true) => {
-                    let line = self.threshold - self.tilt * (centre / 1000.0).log2() + clip;
-                    10f64.powf(f64::from(line) / 20.0)
-                }
-                _ => f64::INFINITY,
-            };
-        }
     }
 
-    /// How late the audio comes out, frames: the lookahead of a negative attack.
+    /// How late the audio comes out, frames: the lookahead of a negative attack or of the Clip.
     pub fn latency(&self) -> usize {
         self.look.delay
     }
@@ -404,12 +420,6 @@ impl SpectralCeilingState {
                 ((k as f64 * fast_hz) / 1000.0).log2() as f32
             };
         }
-        for splits in self.splits.iter_mut() {
-            for (split, hz) in splits.iter_mut().zip(CROSSOVERS) {
-                let lp = Lp::at(hz, rate);
-                *split = [lp, lp];
-            }
-        }
         let half = 2f64.powf(0.5 / f64::from(BANDS_PER_OCTAVE));
         let width = 1.0 / f64::from(BANDS_PER_OCTAVE);
         for (k, band) in self.bands.iter_mut().enumerate() {
@@ -429,6 +439,8 @@ impl SpectralCeilingState {
             let sin = w0.sin();
             band.cos = w0.cos();
             band.alpha = sin * (std::f64::consts::LN_2 / 2.0 * width * w0 / sin).sinh();
+            band.tan_half = (w0 / 2.0).tan();
+            band.q_inv = 2.0 * band.alpha / sin;
             band.set_gain();
         }
     }
@@ -438,16 +450,18 @@ impl SpectralCeilingState {
         self.input.fill(0.0);
         (self.at, self.hop_count, self.tick_count) = (0, 0, 0);
         for band in self.bands.iter_mut() {
-            (band.target, band.env, band.s) = (0.0, 0.0, [[0.0; 2]; 2]);
+            (band.target, band.ratio_env, band.clip_env) = (0.0, 0.0, 0.0);
+            (band.env, band.s) = (0.0, [[0.0; 2]; 2]);
             band.set_gain();
         }
         self.active_len = 0;
         self.shown.fill(FLOOR_DB);
         self.fast_asked.fill(0.0);
+        self.clip_main.fill(0.0);
+        self.peak_count = 0;
+        self.ratio_ring.fill(0.0);
+        self.clip_ring.fill(0.0);
         self.look.clear();
-        for split in self.splits.iter_mut().flatten().flatten() {
-            split.s = [0.0; 2];
-        }
     }
 
     /// The deepest band's reduction now, dB (positive), for the meter.
@@ -467,7 +481,7 @@ impl SpectralCeilingState {
 
     /// One frame of `l` and `r` in; the same frame out, with what pokes over the line turned down.
     pub fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32) {
-        // The detector hears it now; the audio, at a negative attack, comes that much later.
+        // The detector hears it now; the audio, at a negative attack or with the Clip, comes that much later.
         self.input[self.at] = 0.5 * (l + r);
         let (l, r) = self.look.run(l, r);
         self.at = (self.at + 1) % FRAME;
@@ -486,10 +500,6 @@ impl SpectralCeilingState {
             y_l = band.run(0, y_l);
             y_r = band.run(1, y_r);
         }
-        if self.clip.is_some() {
-            y_l = self.hard_clip(0, y_l);
-            y_r = self.hard_clip(1, y_r);
-        }
         let (y_l, y_r) = (flush(y_l as f32), flush(y_r as f32));
         if self.delta {
             (l - y_l, r - y_r)
@@ -498,23 +508,8 @@ impl SpectralCeilingState {
         }
     }
 
-    /// Channel `c`'s sample `x` with each clip band's part over its ceiling taken off: the bands (the differences of
-    /// the crossovers' low passes) sum back to `x` exactly, so under every ceiling it is `x`, bit for bit.
-    fn hard_clip(&mut self, c: usize, x: f64) -> f64 {
-        let mut below = 0.0;
-        let mut over = 0.0;
-        for (i, split) in self.splits[c].iter_mut().enumerate() {
-            let first = split[0].run(x);
-            let low = split[1].run(first);
-            over += past(low - below, self.ceilings[i]);
-            below = low;
-        }
-        over += past(x - below, self.ceilings[CLIP_BANDS - 1]);
-        x - over
-    }
-
     /// The fast detector, every tick at 0 ms and below: the last [`FAST`] mids, each band it reads asking as the main
-    /// detector's would.
+    /// detector's would (less [`FAST_WIDE_DB`]).
     fn detect_fast(&mut self) {
         for i in 0..FAST {
             let at = (self.at + FRAME - FAST + i) % FRAME;
@@ -528,7 +523,7 @@ impl SpectralCeilingState {
         for ((re, im), &octave) in bins.zip(&self.fast_octaves[1..]) {
             let magnitude = (re.hypot(*im) * self.fast_norm).max(1e-6);
             let db = (20.0 * magnitude.log10()) as f32;
-            *re = f64::from(db.max(FLOOR_DB) + self.tilt * octave);
+            *re = f64::from(db.max(FLOOR_DB) + self.tilt * octave - FAST_WIDE_DB);
         }
         for (band, asked) in self.bands.iter().zip(self.fast_asked.iter_mut()) {
             *asked = 0.0;
@@ -538,33 +533,60 @@ impl SpectralCeilingState {
             let level = self.fast_re[band.fast_lo..=band.fast_hi]
                 .iter()
                 .fold(f64::NEG_INFINITY, |a, &b| a.max(b)) as f32;
-            *asked = ask(level - self.threshold, self.ratio, self.clip, self.depth);
+            *asked = ask(level - self.threshold, self.ratio, self.depth);
         }
         for k in 0..BANDS {
-            let fast =
-                (GIVE_BACK.mul_add(-shared(&self.fast_asked, k), self.fast_asked[k])).max(0.0);
+            let fast = take_share(&self.fast_asked, k);
             let band = &mut self.bands[k];
             band.target = band.target.max(fast);
         }
     }
 
-    /// The reductions glide toward the detector's; the bands that cut, or still ring, run.
+    /// The reductions glide toward the detectors': the ratio's at the Attack and Release, the Clip's at once (letting
+    /// go over a few ticks), each as late as the lookahead lines it up; the bands that cut, or still ring, run.
     fn tick(&mut self) {
+        let clipping = self.clip.is_some();
         if self.fast_on {
             self.detect_fast();
         }
+        // This tick's asks into the rings; then the rows each part is heard from.
+        let now = self.ring_at * BANDS;
+        for (k, band) in self.bands.iter().enumerate() {
+            self.ratio_ring[now + k] = band.target;
+            self.clip_ring[now + k] = self.clip_main[k] as f32;
+        }
+        let newest = self.ring_at;
+        let row = move |ago: usize| ((newest + RING - ago) % RING) * BANDS;
+        let ratio_row = row(self.ratio_ago);
+        let clip_row = row(self.clip_ago);
+        self.ring_at = (self.ring_at + 1) % RING;
         self.active_len = 0;
         for (k, band) in self.bands.iter_mut().enumerate() {
             let before = band.env;
-            let speed = if band.target > band.env {
+            let target = self.ratio_ring[ratio_row + k];
+            let speed = if target > band.ratio_env {
                 self.attack
             } else {
                 self.release
             };
-            band.env += (band.target - band.env) * speed;
-            if band.target == 0.0 && band.env < 1e-4 {
-                band.env = 0.0;
+            band.ratio_env += (target - band.ratio_env) * speed;
+            if target == 0.0 && band.ratio_env < 1e-4 {
+                band.ratio_env = 0.0;
             }
+            let clip = if clipping {
+                f64::from(self.clip_ring[clip_row + k])
+            } else {
+                0.0
+            };
+            if clip >= band.clip_env {
+                band.clip_env = clip;
+            } else {
+                band.clip_env += (clip - band.clip_env) * CLIP_FALL;
+                if clip == 0.0 && band.clip_env < 1e-4 {
+                    band.clip_env = 0.0;
+                }
+            }
+            band.env = band.ratio_env.max(band.clip_env);
             if band.env != before {
                 band.set_gain();
             }
@@ -577,7 +599,7 @@ impl SpectralCeilingState {
         }
     }
 
-    /// The last [`FRAME`] mids through the FFT: each band's level against the line, and the reduction it asks for.
+    /// The last [`FRAME`] mids through the FFT: each band's level against the line, and the reductions it asks for.
     fn detect(&mut self) {
         for i in 0..FRAME {
             self.re[i] = f64::from(self.input[(self.at + i) % FRAME]) * self.window[i];
@@ -592,36 +614,140 @@ impl SpectralCeilingState {
             *re = f64::from(db.max(FLOOR_DB) + self.tilt * octave);
         }
         let fall = FALL_DB_S * HOP as f32 / self.rate;
-        let bands = self.bands.iter().zip(self.shown.iter_mut());
-        for ((band, shown), asked) in bands.zip(self.asked.iter_mut()) {
-            let level = self.re[band.lo..=band.hi]
-                .iter()
-                .fold(f64::NEG_INFINITY, |a, &b| a.max(b)) as f32;
-            *shown = level.max(*shown - fall).max(FLOOR_DB);
-            *asked = match band.live {
-                true => ask(level - self.threshold, self.ratio, self.clip, self.depth),
+        self.peak_count = 0;
+        let mut last_peak = 0;
+        for k in 0..BANDS {
+            let band = self.bands[k];
+            let (mut loudest, mut level) = (band.lo, f64::NEG_INFINITY);
+            for (i, &db) in self.re.iter().enumerate().take(band.hi + 1).skip(band.lo) {
+                if db > level {
+                    (loudest, level) = (i, db);
+                }
+            }
+            self.shown[k] = (level as f32).max(self.shown[k] - fall).max(FLOOR_DB);
+            self.asked[k] = match band.live {
+                true => ask(level as f32 - self.threshold, self.ratio, self.depth),
                 false => 0.0,
             };
+            if band.live && self.clip.is_some() && loudest != last_peak {
+                last_peak = loudest;
+                self.add_peak(loudest);
+            }
         }
         for (k, band) in self.bands.iter_mut().enumerate() {
-            band.target = GIVE_BACK
-                .mul_add(-shared(&self.asked, k), self.asked[k])
-                .max(0.0);
+            band.target = take_share(&self.asked, k);
+        }
+        if self.clip.is_some() {
+            self.solve_clip();
+        }
+    }
+
+    /// Bin `i` of the last frame (its tilted level in `re`), when it is a peak over the Clip's ceiling: where it is
+    /// and how loud, read between the bins, and the bells that share its cut.
+    fn add_peak(&mut self, i: usize) {
+        let Some(clip) = self.clip else { return };
+        if i < 2 || i + 1 >= BINS || self.re[i] < self.re[i - 1] || self.re[i] < self.re[i + 1] {
+            return;
+        }
+        let (a, b, c) = (self.re[i - 1], self.re[i], self.re[i + 1]);
+        let curve = a - 2.0 * b + c;
+        let offset = if curve < 0.0 {
+            (0.5 * (a - c) / curve).clamp(-0.5, 0.5)
+        } else {
+            0.0
+        };
+        let over = (b - 0.25 * (a - c) * offset) - f64::from(self.threshold + clip);
+        if over <= 0.0 {
+            return;
+        }
+        let rate = f64::from(self.rate);
+        let hz = (i as f64 + offset) * rate / FRAME as f64;
+        let at = f64::from(BANDS_PER_OCTAVE) * (hz / f64::from(LOWEST_HZ)).log2();
+        let below = at.floor();
+        let mut shares = [(0, 0.0); 2];
+        let mut sum = 0.0;
+        for (share, k) in shares.iter_mut().zip([below, below + 1.0]) {
+            if (0.0..BANDS as f64).contains(&k) && self.bands[k as usize].live {
+                let d = at - k;
+                *share = (k as usize, 1.0 / (1.0 + 4.0 * d * d));
+                sum += share.1 * share.1;
+            }
+        }
+        if sum == 0.0 {
+            return;
+        }
+        for share in shares.iter_mut() {
+            share.1 /= sum;
+        }
+        let first = (below.max(2.0) as usize - 2).min(BANDS - 1);
+        let terms = CLIP_TERMS.min(BANDS - first);
+        let tan = (std::f64::consts::PI * hz / rate).min(0.495 * std::f64::consts::PI).tan();
+        let peak = &mut self.peaks[self.peak_count];
+        *peak = Peak {
+            over: over.min(CLIP_MOST_DB),
+            cut: 0.0,
+            shares,
+            first,
+            terms,
+            ..Peak::NONE
+        };
+        for (t, band) in self.bands[first..first + terms].iter().enumerate() {
+            let omega = tan / band.tan_half;
+            peak.u[t] = (1.0 - omega * omega).powi(2);
+            peak.v[t] = (omega * band.q_inv).powi(2);
+        }
+        self.peak_count += 1;
+    }
+
+    /// The Clip's cuts: each peak's cut shared by the bells either side of it, until what all the bells take off
+    /// where it is meets what it is over the ceiling (their real shapes, which widen as they deepen).
+    fn solve_clip(&mut self) {
+        self.clip_main.fill(0.0);
+        for _ in 0..CLIP_PASSES {
+            for peak in self.peaks[..self.peak_count].iter_mut() {
+                let bells = &self.clip_main[peak.first..peak.first + peak.terms];
+                let mut taken = 0.0;
+                for ((&cut, &u), &v) in bells.iter().zip(&peak.u).zip(&peak.v) {
+                    if cut > 0.0 {
+                        taken += bell_cut(u, v, cut);
+                    }
+                }
+                let cut = CLIP_RELAX
+                    .mul_add(peak.over - taken, peak.cut)
+                    .clamp(0.0, CLIP_MOST_DB);
+                for &(k, share) in &peak.shares {
+                    if share > 0.0 {
+                        self.clip_main[k] = (cut - peak.cut).mul_add(share, self.clip_main[k]).max(0.0);
+                    }
+                }
+                peak.cut = cut;
+            }
+        }
+        for cut in self.clip_main.iter_mut() {
+            *cut = cut.min(CLIP_MOST_DB);
         }
     }
 }
 
-/// The reduction a band `excess` dB over the line asks for: down to `excess/ratio` over it, no more than `clip` over
-/// it, at most `depth`.
-fn ask(excess: f32, ratio: f32, clip: Option<f32>, depth: f64) -> f64 {
+/// The ratio's reduction for a band `excess` dB over the line: down to `excess/ratio` over it, at most `depth`.
+fn ask(excess: f32, ratio: f32, depth: f64) -> f64 {
     if excess <= 0.0 {
         return 0.0;
     }
-    let mut left = excess / ratio;
-    if let Some(clip) = clip {
-        left = left.min(clip);
-    }
-    f64::from(excess - left).min(depth)
+    f64::from(excess - excess / ratio).min(depth)
+}
+
+/// What a bell `cut` dB deep takes off where its terms are `u = (1 − Ω²)²` and `v = (Ω/Q)²` (dB, positive): the
+/// RBJ peaking filter's magnitude, Ω its prewarped frequency over the centre's.
+#[inline]
+fn bell_cut(u: f64, v: f64, cut: f64) -> f64 {
+    let a2 = 10f64.powf(-cut / 20.0);
+    10.0 * ((u + v / a2) / (u + a2 * v)).log10()
+}
+
+/// Band `k`'s cut of what each band asks, less half its neighbours' bells' share there.
+fn take_share(asked: &[f64], k: usize) -> f64 {
+    GIVE_BACK.mul_add(-shared(asked, k), asked[k]).max(0.0)
 }
 
 /// What band `k`'s neighbours' bells already cut there, of what each band asks.
@@ -634,18 +760,6 @@ fn shared(asked: &[f64], k: usize) -> f64 {
         shared += share * (below + above);
     }
     shared
-}
-
-/// How far `x` is past ±`ceiling` (0 inside it).
-#[inline]
-fn past(x: f64, ceiling: f64) -> f64 {
-    if x > ceiling {
-        x - ceiling
-    } else if x < -ceiling {
-        x + ceiling
-    } else {
-        0.0
-    }
 }
 
 #[cfg(test)]
@@ -681,8 +795,8 @@ mod tests {
 
     #[test]
     fn a_tone_over_the_line_comes_down_to_it_with_the_clip() {
-        // −10 dB at 1420 Hz, the line at −30 dB, Clip 0 dB, Depth 30 dB: about 20 dB over it. 1420 Hz falls halfway
-        // between two bands, where their bells meet, so it comes down a little less (about 16.5 dB).
+        // −10 dB at 1420 Hz, the line at −30 dB, Clip 0 dB, Depth 30 dB: 20 dB over it. 1420 Hz falls halfway between
+        // two bands, where their bells meet; the Clip shares its cut between them, so it still comes down to the line.
         let mut params = DEFAULTS;
         params[TILT] = 0.5;
         params[CLIP] = 0.0;
@@ -693,7 +807,7 @@ mod tests {
             .collect();
         let output = run(&params, &input);
         let change = 20.0 * (rms(&output) / rms(&input)).log10();
-        assert!((-21.0..-14.0).contains(&change), "{change} dB");
+        assert!((-22.0..-18.5).contains(&change), "{change} dB");
     }
 
     #[test]
@@ -759,27 +873,42 @@ mod tests {
         let wet = run(&params, &input);
         params[DELTA] = 1.0;
         let delta = run(&params, &input);
-        for ((x, w), d) in input.iter().zip(&wet).zip(&delta) {
+        // The Clip's lookahead: the input as heard comes that much later.
+        let heard = (0..input.len()).map(|i| i.checked_sub(CLIP_LOOK).map_or(0.0, |j| input[j]));
+        for ((x, w), d) in heard.zip(&wet).zip(&delta) {
             assert!((x - w - d).abs() < 1e-6);
         }
     }
 
-    #[test]
-    fn the_hard_clip_leaves_what_is_under_it_alone() {
-        // Clip on at 0 dB: a tone under the line goes through bit for bit, the bands summing back to it.
-        let mut params = DEFAULTS;
-        params[TILT] = 0.5;
-        params[CLIP] = 0.0;
-        let input: Vec<f32> = (0..RATE as usize)
-            .map(|i| sine(300.0, 0.01, i) + sine(5000.0, 0.005, i))
-            .collect();
-        assert_eq!(run(&params, &input), input);
+    /// White noise, `amplitude` at most, the same each run.
+    fn noise(amplitude: f32, len: usize) -> Vec<f32> {
+        let mut seed = 0x2545_f491_u32;
+        (0..len)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                amplitude * ((seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0)
+            })
+            .collect()
     }
 
     #[test]
-    fn the_hard_clip_holds_a_sudden_tone_down_at_once() {
-        // 0 dB at 1 kHz out of nowhere, the line at −30 dB: before the detector has heard it, the clip already holds
-        // every band near the line.
+    fn the_clip_leaves_a_broad_sound_under_it_alone() {
+        // A hi-hat's kind of sound: noise whose samples reach 0.2 (−14 dB), far over the ceiling as a waveform
+        // (−30 dB), but whose spectrum reads about −44 dB a bin, under the line. Clip on at 0 dB: bit for bit the
+        // input, only later by the Clip's lookahead (0.0.31–0.0.33 clipped it).
+        let mut params = DEFAULTS;
+        params[TILT] = 0.5;
+        params[CLIP] = 0.0;
+        let input = noise(0.2, RATE as usize);
+        let output = run(&params, &input);
+        assert!(output[..CLIP_LOOK].iter().all(|&x| x == 0.0));
+        assert_eq!(output[CLIP_LOOK..], input[..input.len() - CLIP_LOOK]);
+    }
+
+    #[test]
+    fn the_clip_holds_a_sudden_tone_down_from_the_start() {
+        // 0 dB at 1 kHz out of nowhere, the line at −30 dB (0.032): the lookahead has the cut in place when it is
+        // heard; a bell a tenth of an octave wide takes its first cycles to bite, then it is about at the ceiling.
         let mut params = DEFAULTS;
         params[TILT] = 0.5;
         params[CLIP] = 0.0;
@@ -787,8 +916,48 @@ mod tests {
             .map(|i| sine(1000.0, 1.0, i))
             .collect();
         let output = run(&params, &input);
-        let peak = output[480..].iter().fold(0.0f32, |a, &b| a.max(b.abs()));
-        assert!(peak < 0.25, "the peak got through at {peak}");
+        let peak = output[CLIP_LOOK + 480..]
+            .iter()
+            .fold(0.0f32, |a, &b| a.max(b.abs()));
+        assert!(peak < 0.1, "the peak got through at {peak}");
+    }
+
+    #[test]
+    fn the_clip_is_not_held_back_by_depth_ratio_or_attack() {
+        // 0 dB at 1 kHz, 30 dB over the line, Clip 0 dB: Depth 0, Ratio 1:1 and a slow attack would leave it alone,
+        // the Clip still brings it down to the line; and to it at 4630 Hz, halfway between two bands.
+        let mut params = DEFAULTS;
+        params[TILT] = 0.5;
+        params[CLIP] = 0.0;
+        params[DEPTH] = 0.0;
+        params[RATIO] = 0.0;
+        params[ATTACK] = 1.0;
+        let input: Vec<f32> = (0..2 * RATE as usize)
+            .map(|i| sine(1000.0, 1.0, i))
+            .collect();
+        let output = run(&params, &input);
+        let change = 20.0 * (rms(&output) / rms(&input)).log10();
+        assert!((-32.0..-28.0).contains(&change), "{change} dB");
+        let between: Vec<f32> = (0..2 * RATE as usize)
+            .map(|i| sine(4630.0, 1.0, i))
+            .collect();
+        let output = run(&params, &between);
+        let change = 20.0 * (rms(&output) / rms(&between)).log10();
+        assert!((-32.0..-28.0).contains(&change), "{change} dB");
+        params[CLIP] = 1.0;
+        assert_eq!(run(&params, &input), input);
+    }
+
+    #[test]
+    fn the_clip_waits_its_lookahead() {
+        let mut params = DEFAULTS;
+        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), 0);
+        params[CLIP] = 0.5;
+        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), CLIP_LOOK);
+        // −20 ms: 960 frames at 48 kHz, under the Clip's; 1920 at 96 kHz, over it.
+        params[ATTACK] = 0.0;
+        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), CLIP_LOOK);
+        assert_eq!(SpectralCeilingState::new(&params, 2.0 * RATE).latency(), 1920);
     }
 
     #[test]

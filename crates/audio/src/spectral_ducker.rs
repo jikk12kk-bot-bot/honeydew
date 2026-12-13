@@ -455,7 +455,7 @@ pub fn upgrade(params: &mut [f32], saved: usize, old: usize, new: usize) {
 }
 
 /// The most lookahead frames: 20 ms at 192 kHz.
-const LOOK_FRAMES: usize = 4096;
+pub(crate) const LOOK_FRAMES: usize = 4096;
 
 /// A negative attack's wait: the audio `delay` frames late (Spectral Ceiling's too).
 pub(crate) struct Lookahead {
