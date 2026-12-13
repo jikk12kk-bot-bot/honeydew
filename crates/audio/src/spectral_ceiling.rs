@@ -783,7 +783,9 @@ mod tests {
         let mut params = DEFAULTS;
         params[TILT] = 0.5;
         params[CLIP] = 0.0;
-        let input: Vec<f32> = (0..RATE as usize / 10).map(|i| sine(1000.0, 1.0, i)).collect();
+        let input: Vec<f32> = (0..RATE as usize / 10)
+            .map(|i| sine(1000.0, 1.0, i))
+            .collect();
         let output = run(&params, &input);
         let peak = output[480..].iter().fold(0.0f32, |a, &b| a.max(b.abs()));
         assert!(peak < 0.25, "the peak got through at {peak}");

@@ -1515,7 +1515,8 @@ impl SongAudioEngine {
         }
         let (audio, pads) = (&self.audio, &self.pad_latency);
         let input = |channel: usize| pads.get(channel).copied().unwrap_or(0);
-        self.pdc.plan(&self.mixer, |channel| audio.channel_latency(channel), input);
+        self.pdc
+            .plan(&self.mixer, |channel| audio.channel_latency(channel), input);
     }
 
     /// Output frames until the transport, playing on from where it is, reaches tick `tick`: at the live tempo, then at

@@ -638,7 +638,10 @@ mod tests {
         for old in [0.1f32, 0.349_485, 0.8, 1.0] {
             let was = 100f32.powf(old);
             let now = attack_ms(upgrade_attack(old));
-            assert!((now - was).abs() < 1e-3 * was, "{old}: {was} ms became {now} ms");
+            assert!(
+                (now - was).abs() < 1e-3 * was,
+                "{old}: {was} ms became {now} ms"
+            );
         }
         let mut params = DEFAULTS;
         params[OLD_ATTACK] = 0.0;
