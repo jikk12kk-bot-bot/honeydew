@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use honeydew_audio::ProcessContext;
 use honeydew_audio::drums::{DEFAULTS, Pad, PadSampler, hit_pitch};
-use honeydew_audio::mixer::{OwnedStereoBuffer, level_gain, send_param};
+use honeydew_audio::mixer::{OwnedStereoBuffer, SendDelay, level_gain, send_param};
 use honeydew_audio::note_effects::{NoteEffectModule, NoteEffectTrace, humanizer};
 use honeydew_audio::playback::PlaybackChannel;
 use honeydew_audio::sequencer::{InputNoteEvent, NoteKind, sort_note_events};
@@ -38,6 +38,9 @@ pub(super) struct Kit {
     sends: Vec<Vec<PadSend>>,
     /// The pad sidechains on its pads ([`Self::key_pad`]): (the pad, the keyed channel, its key slot).
     pad_keys: Vec<(usize, usize, usize)>,
+    /// Per pad with a rack of its own, its delay compensation: every such pad waits for the latest of them
+    /// ([`Self::plan`]), so the pads keep together whatever their racks look ahead.
+    delays: Vec<Option<SendDelay>>,
 }
 
 /// Pad `pad`'s block (`sound`, left and right) into the key slots of the channels it keys alone (`keys`, a kit's
@@ -109,7 +112,33 @@ impl Kit {
     /// Per pad, the positions of its own rack's effects among its channel's, after the channel's own rack's
     /// ([`PlaybackChannel::chain`]): the pad runs them on its sound alone.
     pub fn set_pad_effects(&mut self, runs: Vec<std::ops::Range<usize>>) {
+        self.delays = (runs.iter())
+            .map(|run| (!run.is_empty()).then(SendDelay::new))
+            .collect();
         self.pad_effects = runs;
+    }
+
+    /// Works the pads' delay compensation out now, from their racks' latencies (in `processors`, its channel's): each
+    /// pad delayed up to the latest. Returns that latency, frames, which the channels the pads play into wait for.
+    /// Allocates nothing.
+    pub fn plan(&mut self, processors: &[PlaybackChannel]) -> usize {
+        let Some(channel) = processors.get(self.channel) else {
+            return 0;
+        };
+        let latency = |run: &std::ops::Range<usize>| channel.effects_latency(run.clone());
+        let latest = self.pad_effects.iter().map(latency).max().unwrap_or(0);
+        for (run, delay) in self.pad_effects.iter().zip(&mut self.delays) {
+            if let Some(delay) = delay {
+                delay.set(latest - latency(run));
+            }
+        }
+        latest
+    }
+
+    /// The channels its pads play into, sends included: those that wait for [`Self::plan`]'s latency.
+    pub fn targets(&self) -> impl Iterator<Item = usize> + '_ {
+        let sends = self.sends.iter().flatten().map(|send| send.target);
+        self.outputs.iter().copied().chain(sends)
     }
 
     /// The pad of the slot with id `id`.
@@ -153,6 +182,9 @@ impl Kit {
                 processors.get_mut(self.channel),
             ) {
                 let _ = effects.process_effects(run.clone(), left, right, context);
+            }
+            if let Some(Some(delay)) = self.delays.get_mut(pad) {
+                delay.delay_in_place(left, right);
             }
             tap_pad_keys(&self.pad_keys, pad, processors, [&*left, &*right]);
             let mut peak = [0.0_f32; 2];
@@ -265,6 +297,7 @@ pub(super) fn build(
         pad_effects: Vec::new(),
         sends,
         pad_keys: Vec::new(),
+        delays: Vec::new(),
     })
 }
 

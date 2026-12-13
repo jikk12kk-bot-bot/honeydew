@@ -167,7 +167,8 @@ impl AudioPlayback {
     }
 
     /// How late channel `channel`'s own rack makes its sound now, frames: the running effects' latencies added
-    /// (delay compensation, [`crate::mixer::Compensation`]). Its drum pads' own racks are not counted.
+    /// (delay compensation, [`crate::mixer::Compensation`]). Its drum pads' own racks are counted apart
+    /// ([`PlaybackChannel::effects_latency`]).
     pub fn channel_latency(&self, channel: usize) -> usize {
         self.channels.get(channel).map_or(0, |c| {
             let own = c.chain.min(c.effects.len());
@@ -224,6 +225,11 @@ impl AudioPlayback {
             .get_mut(channel)
             .ok_or(PlaybackError::InvalidTarget)?
             .process_effects(effects, left, right, context)
+    }
+
+    /// The channel processors, to read.
+    pub fn channels(&self) -> &[PlaybackChannel] {
+        &self.channels
     }
 
     /// Independently owned channel processors, for routing-level parallel playback.
@@ -432,6 +438,13 @@ impl PlaybackChannel {
             key_left.copy_from_slice(left);
             key_right.copy_from_slice(right);
         }
+    }
+
+    /// How late the running effects at positions `effects` make their sound, frames (delay compensation): a drum
+    /// pad's own rack's.
+    pub fn effects_latency(&self, effects: std::ops::Range<usize>) -> usize {
+        let run = self.effects.iter().take(effects.end).skip(effects.start);
+        run.map(|entry| entry.effect.running_latency()).sum()
     }
 
     /// The effects at positions `effects` in this channel's rack, a keyed one reading its key ([`Self::take_key`]).

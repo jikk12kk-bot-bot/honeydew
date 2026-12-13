@@ -504,11 +504,12 @@ impl SpectralCeilingState {
         let mut below = 0.0;
         let mut over = 0.0;
         for (i, split) in self.splits[c].iter_mut().enumerate() {
-            let low = split[1].run(split[0].run(x));
-            over += excess(low - below, self.ceilings[i]);
+            let first = split[0].run(x);
+            let low = split[1].run(first);
+            over += past(low - below, self.ceilings[i]);
             below = low;
         }
-        over += excess(x - below, self.ceilings[CLIP_BANDS - 1]);
+        over += past(x - below, self.ceilings[CLIP_BANDS - 1]);
         x - over
     }
 
@@ -637,7 +638,7 @@ fn shared(asked: &[f64], k: usize) -> f64 {
 
 /// How far `x` is past ±`ceiling` (0 inside it).
 #[inline]
-fn excess(x: f64, ceiling: f64) -> f64 {
+fn past(x: f64, ceiling: f64) -> f64 {
     if x > ceiling {
         x - ceiling
     } else if x < -ceiling {
@@ -761,5 +762,55 @@ mod tests {
         for ((x, w), d) in input.iter().zip(&wet).zip(&delta) {
             assert!((x - w - d).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn the_hard_clip_leaves_what_is_under_it_alone() {
+        // Clip on at 0 dB: a tone under the line goes through bit for bit, the bands summing back to it.
+        let mut params = DEFAULTS;
+        params[TILT] = 0.5;
+        params[CLIP] = 0.0;
+        let input: Vec<f32> = (0..RATE as usize)
+            .map(|i| sine(300.0, 0.01, i) + sine(5000.0, 0.005, i))
+            .collect();
+        assert_eq!(run(&params, &input), input);
+    }
+
+    #[test]
+    fn the_hard_clip_holds_a_sudden_tone_down_at_once() {
+        // 0 dB at 1 kHz out of nowhere, the line at −30 dB: before the detector has heard it, the clip already holds
+        // every band near the line.
+        let mut params = DEFAULTS;
+        params[TILT] = 0.5;
+        params[CLIP] = 0.0;
+        let input: Vec<f32> = (0..RATE as usize / 10).map(|i| sine(1000.0, 1.0, i)).collect();
+        let output = run(&params, &input);
+        let peak = output[480..].iter().fold(0.0f32, |a, &b| a.max(b.abs()));
+        assert!(peak < 0.25, "the peak got through at {peak}");
+    }
+
+    #[test]
+    fn a_negative_attack_waits_and_says_how_long() {
+        let mut params = DEFAULTS;
+        params[TILT] = 0.5;
+        params[ATTACK] = 0.0;
+        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), 960);
+        let input: Vec<f32> = (0..RATE as usize).map(|i| sine(1000.0, 0.01, i)).collect();
+        let output = run(&params, &input);
+        assert!(output[..960].iter().all(|&x| x == 0.0));
+        assert_eq!(output[960..], input[..input.len() - 960]);
+        let mut effect = crate::AudioEffect::new(SPECTRAL_CEILING, RATE).unwrap();
+        effect.set_parameter(ATTACK, 0.0).unwrap();
+        assert_eq!(effect.running_latency(), 960);
+        effect.set_parameter(0, 0.0).unwrap();
+        assert_eq!(effect.running_latency(), 0);
+    }
+
+    #[test]
+    fn an_old_save_keeps_its_attack() {
+        let mut params = DEFAULTS;
+        params[OLD_ATTACK] = 0.0;
+        crate::spectral_ducker::upgrade(&mut params, PARAMS - 1, OLD_ATTACK, ATTACK);
+        assert_eq!(crate::spectral_ducker::attack_ms(params[ATTACK]), 0.0);
     }
 }

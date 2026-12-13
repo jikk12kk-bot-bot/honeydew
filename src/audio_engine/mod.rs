@@ -126,6 +126,9 @@ pub struct SongAudioEngine {
     /// Delay compensation (0.0.31): each send delayed so a bus hears its sources together, whatever their racks'
     /// lookahead.
     pdc: Compensation,
+    /// Per channel, how late its drum pads (its own and others' sending to it) play into it, frames: scratch for
+    /// [`Self::plan_compensation`].
+    pad_latency: Vec<usize>,
     /// Enabled by the audio command; the pool itself is prepared by the UI.
     multi_core: bool,
     /// Per channel, its instruments in rack order, by instance id.
@@ -495,6 +498,7 @@ impl SongAudioEngine {
             audio: bridge.audio,
             mixer,
             pdc,
+            pad_latency: vec![0; song.channels.len()],
             multi_core: false,
             instruments,
             kits,
@@ -868,6 +872,7 @@ impl SongAudioEngine {
             start_beat: self.beat(),
             playing: self.rolling(),
         };
+        self.plan_compensation();
         // Pads, clips and input first, into their channel's (or a pad's send target's) buffer; then each channel's rack
         // runs on it in order, in place, every instrument adding at its own position.
         let processors = self.audio.channels_mut();
@@ -883,9 +888,6 @@ impl SongAudioEngine {
         if let Some(monitor) = &mut self.monitor {
             monitor.add(&mut self.buffers, frames);
         }
-        let audio = &self.audio;
-        self.pdc
-            .plan(&self.mixer, |channel| audio.channel_latency(channel));
         if !self.process_racks(context, frames) {
             return;
         }
@@ -1494,10 +1496,26 @@ impl SongAudioEngine {
     /// How late the output comes, frames, for the racks' lookahead (delay compensation, [`Compensation`]): what an
     /// export trims off its start. Works it out now.
     pub fn latency_frames(&mut self) -> usize {
-        let audio = &self.audio;
-        self.pdc
-            .plan(&self.mixer, |channel| audio.channel_latency(channel));
+        self.plan_compensation();
         self.pdc.latency()
+    }
+
+    /// Works the delay compensation out now: the drum pads' among themselves, then the sends' around the channels'
+    /// racks and what the pads play into them. Allocates nothing.
+    fn plan_compensation(&mut self) {
+        self.pad_latency.fill(0);
+        let processors = self.audio.channels();
+        for kit in self.kits.iter_mut().flatten() {
+            let latency = kit.plan(processors);
+            for target in kit.targets() {
+                if let Some(at) = self.pad_latency.get_mut(target) {
+                    *at = (*at).max(latency);
+                }
+            }
+        }
+        let (audio, pads) = (&self.audio, &self.pad_latency);
+        let input = |channel: usize| pads.get(channel).copied().unwrap_or(0);
+        self.pdc.plan(&self.mixer, |channel| audio.channel_latency(channel), input);
     }
 
     /// Output frames until the transport, playing on from where it is, reaches tick `tick`: at the live tempo, then at

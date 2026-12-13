@@ -266,8 +266,14 @@ impl SpectralDuckerState {
         }
     }
 
-    /// Silence: no cut, no filter memory.
+    /// Silence: no cut, no filter memory, no audio waiting.
     pub fn reset(&mut self) {
+        self.rest();
+        self.look.clear();
+    }
+
+    /// No cut and no filter memory; the audio waiting for a negative attack plays on.
+    fn rest(&mut self) {
         self.input.fill(0.0);
         (self.at, self.hop_count, self.tick_count) = (0, 0, 0);
         for band in self.bands.iter_mut() {
@@ -277,7 +283,6 @@ impl SpectralDuckerState {
         self.asked.fill(0.0);
         self.active_len = 0;
         self.shown.fill(FLOOR_DB);
-        self.look.clear();
     }
 
     /// How late the audio comes out, frames: the lookahead of a negative attack.
@@ -305,7 +310,7 @@ impl SpectralDuckerState {
         let Some((key_l, key_r)) = key else {
             if self.keyed {
                 self.keyed = false;
-                self.reset();
+                self.rest();
             }
             return (l, r);
         };
@@ -614,5 +619,49 @@ mod tests {
         }
         let ducked = run(Some(&bass));
         assert!(change_db(&ducked, &input, 100.0) < -6.0);
+    }
+
+    #[test]
+    fn the_attack_law_reaches_twenty_ms_ahead() {
+        assert_eq!(attack_ms(0.0), -20.0);
+        assert!((attack_ms(0.1) + 10.0).abs() < 1e-4);
+        assert_eq!(attack_ms(0.22), 0.0);
+        assert!((attack_ms(1.0) - 100.0).abs() < 1e-3);
+        assert!((attack_ms(ATTACK_5_MS) - 5.0).abs() < 1e-3);
+        assert!((attack_ms(DEFAULTS[ATTACK]) - 5.0).abs() < 1e-3);
+        assert_eq!(attack_text(0.22), "0 ms");
+    }
+
+    #[test]
+    fn an_old_attack_keeps_its_time() {
+        assert_eq!(attack_ms(upgrade_attack(0.0)), 0.0);
+        for old in [0.1f32, 0.349_485, 0.8, 1.0] {
+            let was = 100f32.powf(old);
+            let now = attack_ms(upgrade_attack(old));
+            assert!((now - was).abs() < 1e-3 * was, "{old}: {was} ms became {now} ms");
+        }
+        let mut params = DEFAULTS;
+        params[OLD_ATTACK] = 0.0;
+        upgrade(&mut params, OLD_ATTACK + 4, OLD_ATTACK, ATTACK);
+        assert_eq!(attack_ms(params[ATTACK]), 0.0);
+        // A save from 0.0.31 on keeps its own.
+        let mut params = DEFAULTS;
+        upgrade(&mut params, PARAMS, OLD_ATTACK, ATTACK);
+        assert_eq!(params, DEFAULTS);
+    }
+
+    #[test]
+    fn a_negative_attack_looks_ahead_and_says_how_far() {
+        let mut params = DEFAULTS;
+        params[ATTACK] = 0.0;
+        let state = SpectralDuckerState::new(&params, RATE);
+        assert_eq!(state.latency(), 960);
+        let input = piano();
+        let output = run(&params, &input, None);
+        assert!(output[..960].iter().all(|&x| x == 0.0));
+        assert_eq!(output[960..], input[..input.len() - 960]);
+        let mut effect = crate::AudioEffect::new(SPECTRAL_DUCKER, RATE).unwrap();
+        effect.set_parameter(ATTACK, 0.0).unwrap();
+        assert_eq!(effect.running_latency(), 960);
     }
 }
