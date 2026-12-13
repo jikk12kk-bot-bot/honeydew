@@ -429,7 +429,7 @@ impl RangeRender {
                 channel.params.0[3] = if index == stem { 1.0 } else { 0.0 };
             }
         }
-        let engine = engine(&song, samples, rate, start)?;
+        let mut engine = engine(&song, samples, rate, start)?;
         let frames = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
         if frames.is_nan() || frames > max_secs * f64::from(rate) {
             return Err(RenderError::TooLong);
