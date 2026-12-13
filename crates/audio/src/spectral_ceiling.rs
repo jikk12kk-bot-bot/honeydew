@@ -681,7 +681,9 @@ impl SpectralCeilingState {
         }
         let first = (below.max(2.0) as usize - 2).min(BANDS - 1);
         let terms = CLIP_TERMS.min(BANDS - first);
-        let tan = (std::f64::consts::PI * hz / rate).min(0.495 * std::f64::consts::PI).tan();
+        let tan = (std::f64::consts::PI * hz / rate)
+            .min(0.495 * std::f64::consts::PI)
+            .tan();
         let peak = &mut self.peaks[self.peak_count];
         *peak = Peak {
             over: over.min(CLIP_MOST_DB),
@@ -717,7 +719,8 @@ impl SpectralCeilingState {
                     .clamp(0.0, CLIP_MOST_DB);
                 for &(k, share) in &peak.shares {
                     if share > 0.0 {
-                        self.clip_main[k] = (cut - peak.cut).mul_add(share, self.clip_main[k]).max(0.0);
+                        self.clip_main[k] =
+                            (cut - peak.cut).mul_add(share, self.clip_main[k]).max(0.0);
                     }
                 }
                 peak.cut = cut;
@@ -953,11 +956,20 @@ mod tests {
         let mut params = DEFAULTS;
         assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), 0);
         params[CLIP] = 0.5;
-        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), CLIP_LOOK);
+        assert_eq!(
+            SpectralCeilingState::new(&params, RATE).latency(),
+            CLIP_LOOK
+        );
         // −20 ms: 960 frames at 48 kHz, under the Clip's; 1920 at 96 kHz, over it.
         params[ATTACK] = 0.0;
-        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), CLIP_LOOK);
-        assert_eq!(SpectralCeilingState::new(&params, 2.0 * RATE).latency(), 1920);
+        assert_eq!(
+            SpectralCeilingState::new(&params, RATE).latency(),
+            CLIP_LOOK
+        );
+        assert_eq!(
+            SpectralCeilingState::new(&params, 2.0 * RATE).latency(),
+            1920
+        );
     }
 
     #[test]
