@@ -111,7 +111,7 @@ impl AudioSink for AudioOutput<SongAudioEngine> {
         AudioOutput::reopen_with_mode_at(self, mode, rate(), |rate| {
             let mut engine = SongAudioEngine::with_input(song, rate as f32, samples, input)?;
             engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate));
-            Ok(engine)
+            Ok::<_, crate::audio_engine::EngineError>(engine)
         })
         .map_err(|err| format!("{err:?}"))
     }
@@ -147,7 +147,7 @@ pub fn open_device_with_mode(
     match AudioOutput::start_with_mode_at(mode, rate(), |rate| {
         let mut engine = SongAudioEngine::with_samples(song, rate as f32, samples)?;
         engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate));
-        Ok(engine)
+        Ok::<_, crate::audio_engine::EngineError>(engine)
     }) {
         Ok(output) => Some(Box::new(output)),
         Err(err) => {

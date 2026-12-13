@@ -21,6 +21,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use honeydew_audio::device::AudioRenderer;
+
 use super::SongAudioEngine;
 use crate::song::{Lane, Song};
 

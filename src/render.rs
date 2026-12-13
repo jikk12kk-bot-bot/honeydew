@@ -466,7 +466,7 @@ impl Freeze {
             ch.params.0[3] = if index == channel { 1.0 } else { 0.0 };
         }
         let (start, end) = ticks(&song, RenderRange::Full);
-        let engine = engine(&song, samples, rate, start)?;
+        let mut engine = engine(&song, samples, rate, start)?;
         let range = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
         if range.is_nan() || range > f64::from(MAX_SECS) * f64::from(rate) {
             return Err(RenderError::TooLong);
