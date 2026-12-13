@@ -364,11 +364,6 @@ impl Drop for Slot {
 }
 
 impl Bridge {
-    /// The app's egui context, for work done off the frames ([`HoneydewApp::control_background`]).
-    pub(super) fn ctx(&self) -> egui::Context {
-        self.ctx.clone()
-    }
-
     /// Listens on `port` (every network with `wifi`, else this device only) with `token` (at least 24 characters).
     /// The error is SETTINGS' `Status`: why it could not start.
     fn start(ctx: egui::Context, port: u16, wifi: bool, token: &str) -> Result<Self, String> {
