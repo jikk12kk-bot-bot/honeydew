@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 
 use super::HoneydewApp;
 
+pub mod activity;
 mod edits;
 
 const MAX_REQUEST: u64 = 8 * 1024 * 1024;
@@ -44,6 +45,8 @@ const REQUEST_TIME: Duration = Duration::from_secs(10);
 const ANSWER_TIME: Duration = Duration::from_secs(3);
 /// How long a request the app took has to finish (a long edit, a whole arrangement).
 const FINISH_TIME: Duration = Duration::from_secs(15);
+/// How long `analyze_audio` has to finish: it renders a slice each frame, the app drawing on (0.0.32).
+const ANALYZE_TIME: Duration = Duration::from_secs(180);
 /// A client counts in SETTINGS' `Status` this long after its last request.
 const CLIENT_TIME_MS: u64 = 5 * 60 * 1000;
 /// The MCP protocol versions answered as asked, newest first; any other gets the newest.
@@ -335,8 +338,10 @@ pub(super) struct State {
     status: String,
     /// The sound edits MCP made, oldest first, for `revert_sound_edit` ([`edits::SoundStep`]).
     sound: Vec<edits::SoundStep>,
-    /// What the assistant did lately, newest last: SETTINGS' `Recent activity` ([`edits::ACTIVITY`] at most).
-    pub(super) activity: std::collections::VecDeque<String>,
+    /// The assistant's calls lately: SETTINGS' `Recent activity`, the log file and the alert strip.
+    pub(super) activity: activity::Activity,
+    /// The `analyze_audio` call rendering, a slice each frame (0.0.32).
+    analysis: Option<edits::analyze::Analysis>,
 }
 
 pub(super) struct Bridge {
@@ -492,7 +497,7 @@ impl HoneydewApp {
 
     /// SETTINGS' `Recent activity`: what the assistant did lately, newest first.
     pub(super) fn control_activity(&self) -> Vec<String> {
-        self.control_state.activity.iter().rev().cloned().collect()
+        self.control_state.activity.lines()
     }
 
     /// The song was replaced (opened, new, a version restored): no sound edit of the old one can be taken back.
@@ -642,6 +647,7 @@ fn serve(
 
 /// `value` (an action) handed to the app, and its answer.
 fn ask(value: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Value {
+    let analyze = value.get("action").and_then(Value::as_str) == Some("analyze_audio");
     let (reply, receive) = mpsc::channel();
     let state = Arc::new(AtomicU8::new(WAITING));
     let request = Request {
@@ -673,12 +679,24 @@ fn ask(value: Value, tx: &Sender<Request>, ctx: &egui::Context) -> Value {
     if given_up.is_ok() {
         return json!({"error": "Honeydew did not respond in time; nothing was changed, so you may retry"});
     }
-    // Taken just now: it runs, and its answer comes.
-    match receive.recv_timeout(FINISH_TIME) {
-        Ok(answer) => answer,
-        Err(_) => json!({
-            "error": "Honeydew is still working on it: read the song (get_song) before you retry"
-        }),
+    // Taken just now: it runs, and its answer comes. One that runs over frames (`analyze_audio`) goes on without them
+    // when the app leaves the screen.
+    let finish = Instant::now() + if analyze { ANALYZE_TIME } else { FINISH_TIME };
+    loop {
+        match receive.recv_timeout(Duration::from_millis(100)) {
+            Ok(answer) => return answer,
+            Err(RecvTimeoutError::Disconnected) => return json!({"error": "Honeydew closed"}),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if Instant::now() >= finish {
+            return json!({
+                "error": "Honeydew is still working on it: read the song (get_song) before you retry"
+            });
+        }
+        let idle = now_ms().saturating_sub(LAST_FRAME.load(Ordering::Acquire));
+        if analyze && idle >= NO_FRAMES.as_millis() as u64 {
+            background();
+        }
     }
 }
 

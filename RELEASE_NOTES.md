@@ -1,25 +1,19 @@
-# Honeydew 0.0.31: saved playback, delay compensation and negative attack, Freeze Channel, export Cancel and live wave, MCP audio analysis
+# Honeydew 0.0.32: saved playback that keeps more and reacts, a Play-from-saved button, stereo export wave, MCP activity log and alerts
 
-## Saved playback (anti-crackle)
-- **What plays is saved as it plays.** When a part plays again, it comes from what was saved and the effects rest, so a heavy song plays saved parts without crackles. An edit forgets only the parts it changes: a clip edit forgets that clip's beats, and a module, mixer or tempo change forgets everything.
-- **The ruler shows it**: saved parts are green and the part being saved is red. Both are theme colours ("Saved playback" and "Saving playback" in the theme editor).
-- **New setting "Saved playback memory:"**, right under "Sample memory limit", with its own budget: Auto (the default), Off, 128 MB, 256 MB, 512 MB, 1 GB. Auto uses up to a quarter of the free memory and is rechecked, so it uses less when memory runs low. When it's full, the parts farthest from the playhead go first.
-- **Freeze Channel** in a channel's long-press menu: the channel is rendered once into a new Audio channel named "<name> (Frozen)", and the original is muted. The render's ✕ cancels it, and one undo brings the channel back.
+## Saved playback
+- **Play-from-saved button in the transport bar**, next to the Displayer button. It is off by default, so everything plays live. Saving goes on while it is off, and turning it on plays from the saved parts straight away.
+- **Meters, pad glows and Analyzers react while saved parts play**, using what was saved with them. Other module displays may stay still.
+- **Changes that make no sound keep what was saved**: names, colours, Analyzer settings, a disabled module's knobs, or a value set back to what it was.
+- **Other module and mixer changes hold the saved parts instead of erasing them.** The first 2 seconds rendered after the change decide: if they sound the same, the parts come back; if not, they go.
+- **Saving starts at the next chunk after Play or a seek.** Parts saved in the first 2 seconds after a jump are **yellow** on the ruler and are not played until a later pass saves them again. This replaces the old "unsettled" label.
+- **A thicker saved-playback bar on the ruler**, with its own **"Saved playback bar"** thickness slider (×0–×4) in the theme editor, and a new **"Early saved playback"** theme colour (yellow by default).
 
-## Real 0 ms and negative attack
-- **App-wide delay compensation**: modules that look ahead (Spectral Ceiling, Spectral Ducker, Lookahead Limiter, Gate, Pitcher, Pitcher 2, Lemon Limiter, Denoise) delay everything else to match, so all channels stay in time. Drum pads are compensated too. Exports trim the delay, and live-recorded notes are moved back by it.
-- **Spectral Ceiling and Spectral Ducker attack goes down to −20 ms** (a lookahead). 0 ms really reacts within about 1 ms.
-- **Real hard Clip** on Spectral Ceiling: 8 bands are each clipped at the ceiling line, with no lookahead needed.
-
-## Export
-- **✕ Cancel on every export page.** A cancelled stems export deletes the files it already wrote.
-- **The song's volume wave fills in from left to right** while it renders. MP4 export also shows the page being rendered, with its wave under it.
-
-## Editing
-- **Drum reorder scrolls at the edges**: drag a pad's row (one or a selected group) near the top or bottom and the rows scroll.
-- **The selected playback range is see-through** in background mode at every zoom.
+## Export and Freeze
+- **The volume wave is the progress**, in stereo in one lane (left up, right down), with a small % beside it.
+- **✕ asks first**: "Cancel this render?" with Keep rendering / Cancel render, for exports and Freeze Channel.
 
 ## MCP
-- **New analyze_audio tool**: a spectrogram as an image and as numbers, per-bar LUFS/RMS, 30–80 vs 80–200 Hz, tilt, 200–500 Hz and 2–5 kHz, gap energy between hits, stereo correlation per section and onset density per bar. It can analyse the song, a section, a channel, a note or a pad.
-- **Exports and pad removals run in the background**, and on Android the export is written without coming back to the app.
-- **Better knowledge**: what MultiFX X/Y mean for each kind, how slide notes glide notes that are already sounding, and the newer features (multi-select, Modulator Clear, Humanizer, Spectral modules).
+- **Every call is logged** to "MCP activity.log" in the user folder, with date and time, what was asked, how it ended and how long it took. Settings shows the 20 most recent calls.
+- **Alerts no longer cover the screen**: a thin strip under the transport bar shows what the agent is doing. New setting **"Agent activity alerts"** in the MCP section (on by default) turns it off.
+- **analyze_audio no longer freezes the app**: it renders a slice each frame, so the app keeps drawing and playing. A long analysis may take up to 3 minutes.
+- **Automation the agent creates is smooth** right away, like hand-drawn automation. Songs opened with blocky automation are repaired on open.

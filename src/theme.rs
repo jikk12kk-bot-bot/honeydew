@@ -81,7 +81,7 @@ impl<'de> Deserialize<'de> for Rgba {
     }
 }
 
-/// The 15 colour roles of a theme.
+/// The 16 colour roles of a theme.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeColors {
@@ -104,14 +104,17 @@ pub struct ThemeColors {
     /// key). By default `background`.
     pub grid_horizontal: Rgba,
     /// Saved playback on the ruler (our own keys, 0.0.31): the parts saved (green by default) and the part being saved
-    /// (red).
+    /// (red); 0.0.32: the parts saved in the first seconds after a jump, not played until saved again (yellow).
     pub saved: Rgba,
     pub saving: Rgba,
+    pub saved_early: Rgba,
 }
 
-/// The saved playback colours' defaults ([`ThemeColors::saved`], [`ThemeColors::saving`]).
+/// The saved playback colours' defaults ([`ThemeColors::saved`], [`ThemeColors::saving`],
+/// [`ThemeColors::saved_early`]).
 const SAVED: u32 = 0x4CAF50;
 const SAVING: u32 = 0xE5484D;
+const SAVED_EARLY: u32 = 0xE8C547;
 
 /// How far the theme's default grid colour is from `controlFill` toward `text`: the beat lines stand out on the rows
 /// (they were `background`, barely darker than the rows, in the built-in themes).
@@ -243,7 +246,7 @@ impl ThemeColors {
 /// dark text colour, so 0 (or less) would blow up.
 pub const MIN_NOTE_BRIGHTNESS: f32 = 0.01;
 
-/// The 6 float options of a theme.
+/// The 7 float options of a theme.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeOptions {
@@ -255,6 +258,9 @@ pub struct ThemeOptions {
     pub grid_thickness: f32,
     /// The horizontal grid lines' thickness, a multiple of the default 1 px ([`GRID_THICKNESS`]; our own key).
     pub grid_horizontal_thickness: f32,
+    /// The ruler's saved playback bar's thickness, a multiple of the default ⅓ U ([`GRID_THICKNESS`]; our own key,
+    /// 0.0.32): 0 hides it.
+    pub saved_bar_thickness: f32,
 }
 
 /// A fully resolved theme.
@@ -297,6 +303,7 @@ struct RawColors {
     grid_horizontal: Option<Rgba>,
     saved: Option<Rgba>,
     saving: Option<Rgba>,
+    saved_early: Option<Rgba>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -308,6 +315,7 @@ struct RawOptions {
     playlist_track_background_transparency: Option<f32>,
     grid_thickness: Option<f32>,
     grid_horizontal_thickness: Option<f32>,
+    saved_bar_thickness: Option<f32>,
 }
 
 /// A file may leave out anything: the id and name too (an imported file is named after itself, [`import`]).
@@ -358,6 +366,7 @@ impl RawTheme {
                 grid_horizontal: c.grid_horizontal.unwrap_or(background),
                 saved: c.saved.unwrap_or(Rgba::hex(SAVED)),
                 saving: c.saving.unwrap_or(Rgba::hex(SAVING)),
+                saved_early: c.saved_early.unwrap_or(Rgba::hex(SAVED_EARLY)),
             },
             options: ThemeOptions {
                 accent_saturation: o.accent_saturation.unwrap_or(0.9),
@@ -371,6 +380,7 @@ impl RawTheme {
                     .unwrap_or(1.0),
                 grid_thickness: thickness(o.grid_thickness),
                 grid_horizontal_thickness: thickness(o.grid_horizontal_thickness),
+                saved_bar_thickness: thickness(o.saved_bar_thickness),
             },
         }
     }
@@ -408,6 +418,7 @@ pub fn builtin_themes() -> Vec<Theme> {
                 grid_horizontal: None,
                 saved: None,
                 saving: None,
+                saved_early: None,
             }),
             options: Some(RawOptions {
                 accent_saturation: opt(0),
@@ -416,6 +427,7 @@ pub fn builtin_themes() -> Vec<Theme> {
                 playlist_track_background_transparency: opt(3),
                 grid_thickness: None,
                 grid_horizontal_thickness: None,
+                saved_bar_thickness: None,
             }),
         }
     };

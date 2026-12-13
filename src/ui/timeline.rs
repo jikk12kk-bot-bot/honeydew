@@ -220,18 +220,30 @@ pub fn ruler(
     painter.rect_filled(rect, 0.0, c.background.to_color32().gamma_multiply(under));
     let base = Rect::from_x_y_ranges(rect.x_range(), baseline_top(rect, cx.m)..=rect.bottom() - q);
     painter.rect_filled(base, 0.0, c.menu_fill.to_color32().gamma_multiply(under));
-    saved_strip(painter, base, marks, x0, beat_w, cx);
     ruler_marks(painter, rect, marks, x0, beat_w, sig, cx);
+    // Saved playback's bar (0.0.32): ⅓ U at the ruler's bottom × the theme's `savedBarThickness`, over the ticks.
+    let h = (cx.m.u(SAVED_BAR_U) * cx.theme.options.saved_bar_thickness).min(rect.height() / 2.0);
+    if h > 0.0 {
+        let bar = Rect::from_x_y_ranges(rect.x_range(), rect.bottom() - h..=rect.bottom());
+        saved_strip(painter, bar, marks, x0, beat_w, cx);
+    }
 }
 
-/// Saved playback over the ruler's baseline `base` (0.0.31, [`crate::audio_engine::saved::view`]): the parts saved in
-/// the theme's `saved` colour, the part being saved in `saving`, clipped to `marks`.
+/// The saved parts a change holds back: the `saved` colour at this alpha.
+const HELD_ALPHA: f32 = 0.35;
+/// The saved playback bar's height at the theme's default thickness, U.
+const SAVED_BAR_U: f32 = 1.0 / 3.0;
+
+/// Saved playback over the ruler's bar `base` (0.0.31, [`crate::audio_engine::saved::view`]): the parts saved in the
+/// theme's `saved` colour, those saved early after a jump in `savedEarly`, those a change holds back in `saved` dimmed,
+/// the part being saved in `saving`, clipped to `marks`.
 fn saved_strip(painter: &Painter, base: Rect, marks: Rect, x0: f32, beat_w: f32, cx: &UiCtx) {
     if beat_w.is_nan() || beat_w <= 0.0 {
         return;
     }
     let view = crate::audio_engine::saved::view();
-    if view.saved.is_empty() && view.saving.is_none() {
+    let none = view.saved.is_empty() && view.early.is_empty() && view.held.is_empty();
+    if none && view.saving.is_none() {
         return;
     }
     let c = &cx.theme.colors;
@@ -240,10 +252,14 @@ fn saved_strip(painter: &Painter, base: Rect, marks: Rect, x0: f32, beat_w: f32,
         let x = |beat: f64| x0 + beat as f32 * beat_w;
         Rect::from_x_y_ranges(x(from)..=x(to).max(x(from) + 1.0), base.y_range())
     };
-    for part in view.saved {
+    let held = c.saved.to_color32().gamma_multiply(HELD_ALPHA);
+    let parts = (view.saved.iter().map(|&p| (p, c.saved.to_color32())))
+        .chain(view.early.iter().map(|&p| (p, c.saved_early.to_color32())))
+        .chain(view.held.iter().map(|&p| (p, held)));
+    for (part, color) in parts {
         let rect = span(part);
         if rect.right() >= marks.left() && rect.left() <= marks.right() {
-            painter.rect_filled(rect, 0.0, c.saved.to_color32());
+            painter.rect_filled(rect, 0.0, color);
         }
     }
     if let Some(part) = view.saving {

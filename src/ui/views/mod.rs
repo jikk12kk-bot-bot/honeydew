@@ -987,8 +987,9 @@ pub fn busy_look(ctx: &egui::Context, look: crate::project_files::export::Look) 
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(BUSY_LOOK), (pass, look)));
 }
 
-/// The busy screen's volume wave in `rect`: a bar a column, mirrored about the middle, its height the column's peak
-/// on a 48 dB scale; the part not rendered yet a dim baseline, and the encoding's place a line across.
+/// The busy screen's stereo volume wave in `rect` (0.0.32): a bar a column from the middle line, the left channel's
+/// peak growing up and the right's down, each on a 48 dB scale. It is the export's progress: the render fills it in
+/// left to right, and the encoding brightens it behind a line across.
 fn busy_wave(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -1006,19 +1007,21 @@ fn busy_wave(
         mid,
         egui::Stroke::new(t, ink.gamma_multiply(0.25)),
     );
+    let level = |peak: f32| {
+        let db = 20.0 * peak.max(1e-6).log10();
+        ((db + 48.0) / 48.0).clamp(0.0, 1.0)
+    };
     let w = rect.width() / n as f32;
-    for (i, &peak) in look.wave.iter().enumerate() {
-        if (i as f32 + 0.5) / n as f32 > look.filled {
+    for (i, &[left, right]) in look.wave.iter().enumerate() {
+        let at = (i as f32 + 0.5) / n as f32;
+        if at > look.filled {
             break;
         }
-        let db = 20.0 * peak.max(1e-6).log10();
-        let level = ((db + 48.0) / 48.0).clamp(0.0, 1.0);
-        let half = (level * rect.height() / 2.0).max(t / 2.0);
+        let up = (level(left) * rect.height() / 2.0).max(t / 2.0);
+        let down = (level(right) * rect.height() / 2.0).max(t / 2.0);
         let x = rect.left() + (i as f32 + 0.5) * w;
-        let bar = egui::Rect::from_x_y_ranges(x - w * 0.4..=x + w * 0.4, mid - half..=mid + half);
-        let past = look
-            .cursor
-            .is_some_and(|c| (i as f32 + 0.5) / n as f32 <= c);
+        let bar = egui::Rect::from_x_y_ranges(x - w * 0.4..=x + w * 0.4, mid - up..=mid + down);
+        let past = look.cursor.is_some_and(|c| at <= c);
         let fill = if look.cursor.is_none() || past {
             ink
         } else {
@@ -1113,19 +1116,24 @@ fn busy_screen(ctx: &egui::Context, cx: &UiCtx, title: &str, abort: bool) -> boo
                 );
             }
             painter.galley(at, galley, ink);
-            // The song's volume wave under the bar and its percentage (0.0.31).
+            // An export's stereo volume wave under the title is its progress (0.0.32: no bar), its percentage under it.
             if let Some(look) = &look {
                 let m = cx.m;
                 let w = m.u(16.0).min(screen.width() * 0.7);
-                let top = below + m.u(3.0);
                 let rect = egui::Rect::from_min_size(
-                    egui::pos2(screen.center().x - w / 2.0, top),
-                    egui::vec2(w, m.u(3.0)),
+                    egui::pos2(screen.center().x - w / 2.0, below + m.u(1.0)),
+                    egui::vec2(w, m.u(4.0)),
                 );
                 busy_wave(&painter, rect, look, ink, m.t());
+                if let Some(p) = progress {
+                    let label = format!("{}%", (p * 100.0).floor().clamp(0.0, 100.0) as u32);
+                    let font = m.font_id(crate::metrics::FontSize::Pt10);
+                    let pos = egui::pos2(rect.center().x, rect.bottom() + m.u(0.5));
+                    painter.text(pos, egui::Align2::CENTER_TOP, label, font, ink);
+                }
             }
-            // The bar: a `text` fill over a dim track, the percentage under it.
-            if let Some(p) = progress {
+            // Elsewhere the bar: a `text` fill over a dim track, the percentage under it.
+            if let Some(p) = progress.filter(|_| look.is_none()) {
                 let m = cx.m;
                 let w = m.u(16.0).min(screen.width() * 0.7);
                 let track = egui::Rect::from_min_size(
@@ -1156,11 +1164,35 @@ fn busy_screen(ctx: &egui::Context, cx: &UiCtx, title: &str, abort: bool) -> boo
                     crate::ui::buttons::filled_circle_button(ui, id, cell.center(), m.u(1.2), bg);
                 let close = crate::icons::IconId::Close;
                 crate::icons::draw_icon(&painter, cell, close, ink, 0.7, m);
-                aborted = x.clicked();
+                // 0.0.32: ✕ asks first; the render goes on meanwhile.
+                if x.clicked() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(BUSY_CONFIRM), true));
+                }
             }
         });
+    let asking = ctx.data(|d| d.get_temp::<bool>(egui::Id::new(BUSY_CONFIRM)));
+    if abort && asking == Some(true) {
+        let items = [
+            PopupItem::header(0, 0, "Cancel this render?"),
+            PopupItem::new(false, 0, 1, "Keep rendering"),
+            PopupItem::new(true, 0, 2, "Cancel render"),
+        ];
+        let id = egui::Id::new("busy confirm popup");
+        let result = popup::show(ctx, id, screen.center(), screen, &items, cx);
+        if result.selected == Some(true) {
+            aborted = true;
+        }
+        if result.close || result.selected.is_some() {
+            ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(BUSY_CONFIRM)));
+        }
+    } else if !abort && asking.is_some() {
+        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(BUSY_CONFIRM)));
+    }
     aborted
 }
+
+/// The temp-data key of the busy screen's `Cancel this render?` question (0.0.32).
+const BUSY_CONFIRM: &str = "busy confirm";
 
 /// `Link to MIDI CC`'s prompt in the popup style, centred on the screen: [`LEARN_CC_PROMPT`], then `Cancel`. `Cancel`,
 /// Escape or a click outside closes it; the CC the app waits for closes it too.

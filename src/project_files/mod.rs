@@ -284,7 +284,12 @@ pub struct Codec {
 impl Default for Codec {
     fn default() -> Self {
         Self {
-            read: |b| crate::flm::read_with_notices(b).map_err(|e| e.to_string()),
+            read: |b| {
+                let (mut song, notices) =
+                    crate::flm::read_with_notices(b).map_err(|e| e.to_string())?;
+                crate::song::points::repair_steps(&mut song);
+                Ok((song, notices))
+            },
             write: |s| crate::flm::write(s).map_err(|e| e.to_string()),
         }
     }

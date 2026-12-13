@@ -9,16 +9,19 @@
 //! - onsets per bar;
 //! - the spectrogram as a grid of dB values and/or a PNG picture.
 //!
-//! It changes nothing: the song is only copied for the render.
+//! It changes nothing: the song is only copied for the render. The render goes a slice each frame (0.0.32,
+//! [`Analysis`]), so the app draws on meanwhile; the answer comes once it is over.
 
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::super::HoneydewApp;
 use super::{Answer, channel_index, parse};
-use crate::render::RenderError;
+use crate::render::{RangeRender, RenderError};
 use crate::song::{DrumGrid, Event, Lane, LaneKind, PPQ, Song};
 use crate::ui::views::sample_picker::sample_files;
 
@@ -40,6 +43,54 @@ const PICTURE_W: usize = 512;
 const FLOOR: f64 = -90.0;
 /// A full-scale sine reads 0 dB (AES): mean squares are raised by 3.01 dB.
 const SINE: f64 = 3.0103;
+/// The render's time a frame, and a call while no frame runs ([`HoneydewApp::analysis_step`]).
+const FRAME_BUDGET: Duration = Duration::from_millis(8);
+const BACKGROUND_BUDGET: Duration = Duration::from_millis(60);
+/// The frames rendered between two looks at the clock.
+const SLICE: usize = 2048;
+
+/// What a render becomes once it is over: a note's sound in seconds, or bars of the song (the start, the bars, the
+/// song's sections in it — name, start and end bars — and what it is).
+enum Then {
+    Seconds(String),
+    Bars {
+        start: f64,
+        bars: f64,
+        sections: Vec<(String, f64, f64)>,
+        what: String,
+    },
+}
+
+/// An `analyze_audio` render under way (0.0.32): its render, what it becomes, the readout asked for (numbers,
+/// picture), who waits for the answer and the call's activity id.
+pub(in crate::app) struct Analysis {
+    render: Box<RangeRender>,
+    then: Then,
+    format: (bool, bool),
+    reply: Sender<Value>,
+    activity: u64,
+}
+
+impl Then {
+    /// The rendered left and right samples as what they are.
+    fn sound(self, [l, r]: [Vec<f32>; 2]) -> Sound {
+        match self {
+            Self::Seconds(what) => Sound::seconds(l, r, RATE, what),
+            Self::Bars {
+                start,
+                bars,
+                sections,
+                what,
+            } => Sound::bars(l, r, (start, bars), &sections, what),
+        }
+    }
+}
+
+/// How a call starts: answered at once (a sample), or a render to go ([`Then`]).
+enum Begun {
+    Now(Sound),
+    Later(Box<RangeRender>, Then),
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +119,56 @@ struct Sound {
 }
 
 impl Sound {
+    /// Bars `start` … + `bars` of the song: a unit a bar; a section each of the song's (`sections`: name, start and
+    /// end bars) in it, else one each 4 bars.
+    fn bars(
+        l: Vec<f32>,
+        r: Vec<f32>,
+        (start, bars): (f64, f64),
+        song_sections: &[(String, f64, f64)],
+        what: String,
+    ) -> Self {
+        let len = l.len();
+        let per_bar = len as f64 / bars;
+        let frame = |bar: f64| ((bar - start) * per_bar).round().clamp(0.0, len as f64) as usize;
+        let units = (0..bars.ceil() as usize)
+            .map(|i| {
+                let bar = start + i as f64;
+                (bar, frame(bar), frame((bar + 1.0).min(start + bars)))
+            })
+            .collect();
+        let end = start + bars;
+        let mut sections: Vec<(String, f64, f64, usize, usize)> = (song_sections.iter())
+            .map(|(name, a, b)| {
+                let (a, b) = (a.max(start), b.min(end));
+                (name.clone(), a, b, frame(a), frame(b))
+            })
+            .collect();
+        if sections.is_empty() {
+            let mut bar = start;
+            while bar < end {
+                let next = (bar + 4.0).min(end);
+                sections.push((
+                    format!("bars {bar}–{next}"),
+                    bar,
+                    next,
+                    frame(bar),
+                    frame(next),
+                ));
+                bar = next;
+            }
+        }
+        Self {
+            l,
+            r,
+            rate: RATE,
+            what,
+            unit: "bar",
+            units,
+            sections,
+        }
+    }
+
     /// A sound split into seconds (a sample, a note): units of at least a quarter second, at most 64 of them, one
     /// section.
     fn seconds(l: Vec<f32>, r: Vec<f32>, rate: u32, what: String) -> Self {
@@ -92,8 +193,97 @@ impl Sound {
 }
 
 impl HoneydewApp {
-    /// `analyze_audio` ([module docs](self)).
-    pub(super) fn control_analyze(&mut self, args: &Value) -> Answer {
+    /// An `analyze_audio` call ([module docs](self)) that `reply` waits for: answered at once if it needs no render or
+    /// fails, else started, a slice rendered each frame ([`Self::analysis_step`]). One at a time.
+    pub(super) fn analysis_start(&mut self, value: &Value, reply: Sender<Value>) {
+        let none = serde_json::json!({});
+        let args = value.get("args").unwrap_or(&none);
+        let activity = self.control_state.activity.start("analyze_audio", args);
+        if self.control_state.analysis.is_some() {
+            let busy =
+                "another analyze_audio is still rendering: wait for its answer, then call again";
+            self.analysis_answer(activity, &reply, Err(busy.into()));
+            return;
+        }
+        match self.control_analyze(args) {
+            Err(e) => self.analysis_answer(activity, &reply, Err(e)),
+            Ok((format, Begun::Now(sound))) => {
+                let answer = measure(&sound, format);
+                self.analysis_answer(activity, &reply, answer);
+            }
+            Ok((format, Begun::Later(render, then))) => {
+                self.control_state.analysis = Some(Analysis {
+                    render,
+                    then,
+                    format,
+                    reply,
+                    activity,
+                });
+                self.analysis_step(false);
+            }
+        }
+    }
+
+    /// The render under way goes on for a frame's time (longer with no frame: `background`); once it is over, it is
+    /// measured and answered. While it renders the frames keep coming.
+    pub(super) fn analysis_step(&mut self, background: bool) {
+        let Some(job) = self.control_state.analysis.as_mut() else {
+            return;
+        };
+        let until = Instant::now()
+            + if background {
+                BACKGROUND_BUDGET
+            } else {
+                FRAME_BUDGET
+            };
+        let over = loop {
+            if job.render.step(SLICE) {
+                break true;
+            }
+            if Instant::now() >= until {
+                break false;
+            }
+        };
+        if !over {
+            if let Some(bridge) = self.control.as_ref() {
+                bridge.ctx.request_repaint();
+            }
+            return;
+        }
+        let Some(job) = self.control_state.analysis.take() else {
+            return;
+        };
+        let sound = job.then.sound(job.render.finish());
+        let answer = measure(&sound, job.format);
+        self.analysis_answer(job.activity, &job.reply, answer);
+    }
+
+    /// Call `activity` ends with `answer`, sent to `reply` and logged.
+    fn analysis_answer(&mut self, activity: u64, reply: &Sender<Value>, answer: Answer) {
+        let outcome = match &answer {
+            Ok(_) => Ok(String::new()),
+            Err(e) => Err(e.clone()),
+        };
+        let user = self.files.disk_user_dir().map(std::path::Path::to_path_buf);
+        (self.control_state.activity).end(activity, outcome, user.as_deref());
+        let _ = reply.send(match answer {
+            Ok(result) => serde_json::json!({"result": result}),
+            Err(error) => serde_json::json!({"error": error}),
+        });
+    }
+
+    /// `analyze_audio` in one go, rendered at once.
+    pub(super) fn control_analyze_now(&mut self, args: &Value) -> Answer {
+        let (format, begun) = self.control_analyze(args)?;
+        let sound = match begun {
+            Begun::Now(sound) => sound,
+            Begun::Later(render, then) => then.sound(render.finish()),
+        };
+        measure(&sound, format)
+    }
+
+    /// `analyze_audio`'s arguments read: the readout asked for (numbers, picture) and how it starts.
+    fn control_analyze(&mut self, args: &Value) -> Result<((bool, bool), Begun), String> {
         let a: AnalyzeArgs = parse(args)?;
         let (numbers, picture) = match a.format.as_deref().unwrap_or("both") {
             "both" => (true, true),
@@ -105,18 +295,15 @@ impl HoneydewApp {
                 ));
             }
         };
-        let sound = match (&a.sample, a.note.is_some() || a.pad.is_some()) {
+        let begun = match (&a.sample, a.note.is_some() || a.pad.is_some()) {
             (Some(_), true) => {
                 return Err("give sample, or note/pad with channel_id, not both".into());
             }
-            (Some(name), false) => self.analyze_sample(name)?,
+            (Some(name), false) => Begun::Now(self.analyze_sample(name)?),
             (None, true) => self.analyze_note(&a)?,
             (None, false) => self.analyze_song(&a)?,
         };
-        if sound.l.len() < N {
-            return Err("the sound is too short to analyze (under 50 ms)".into());
-        }
-        Ok(report(&sound, numbers, picture))
+        Ok(((numbers, picture), begun))
     }
 
     /// The sample `wanted` (a path or name from `list_samples`), decoded at its own rate, its first [`MAX_SECS`].
@@ -141,7 +328,7 @@ impl HoneydewApp {
 
     /// One note (`note`, a MIDI key) of a channel's instrument, or one hit of a Drums channel's pad (`pad`), held
     /// `note_beats` (2 by default) and then 4 beats of its release and effects, the channel alone with its rack.
-    fn analyze_note(&mut self, a: &AnalyzeArgs) -> Result<Sound, String> {
+    fn analyze_note(&mut self, a: &AnalyzeArgs) -> Result<Begun, String> {
         let id = a.channel_id.ok_or("note and pad need channel_id")?;
         let index = channel_index(&self.song, id)?;
         if index == 0 {
@@ -220,13 +407,13 @@ impl HoneydewApp {
         // Heard even while muted in the mixer.
         ch.params.0[2] = 0.0;
         song.play_loop = None;
-        let [l, r] = self.analysis_render(&song, (0.0, total * f64::from(PPQ)), Some(index))?;
-        Ok(Sound::seconds(l, r, RATE, what))
+        let render = self.analysis_render(&song, (0.0, total * f64::from(PPQ)), Some(index))?;
+        Ok(Begun::Later(Box::new(render), Then::Seconds(what)))
     }
 
     /// Bars `start_bar` … + `bars` of the song (the play loop, else the whole song, without them; at most
     /// [`MAX_BARS`]), the mix or one channel alone with what it sends to.
-    fn analyze_song(&mut self, a: &AnalyzeArgs) -> Result<Sound, String> {
+    fn analyze_song(&mut self, a: &AnalyzeArgs) -> Result<Begun, String> {
         let solo = match a.channel_id {
             None => None,
             Some(id) => Some(channel_index(&self.song, id)?).filter(|&i| i != 0),
@@ -255,18 +442,9 @@ impl HoneydewApp {
         }
         let range = (start * bar_ticks, (start + bars) * bar_ticks);
         let song = self.song.clone();
-        let [l, r] = self.analysis_render(&song, range, solo)?;
-        let len = l.len();
-        let per_bar = len as f64 / bars;
-        let frame = |bar: f64| ((bar - start) * per_bar).round().clamp(0.0, len as f64) as usize;
-        let units = (0..bars.ceil() as usize)
-            .map(|i| {
-                let bar = start + i as f64;
-                (bar, frame(bar), frame((bar + 1.0).min(start + bars)))
-            })
-            .collect();
+        let render = self.analysis_render(&song, range, solo)?;
         let end = start + bars;
-        let mut sections: Vec<(String, f64, f64, usize, usize)> = (song.sections.iter())
+        let sections = (song.sections.iter())
             .map(|s| {
                 (
                     s.name.clone(),
@@ -275,25 +453,7 @@ impl HoneydewApp {
                 )
             })
             .filter(|&(_, a, b)| a < end && b > start)
-            .map(|(name, a, b)| {
-                let (a, b) = (a.max(start), b.min(end));
-                (name, a, b, frame(a), frame(b))
-            })
             .collect();
-        if sections.is_empty() {
-            let mut bar = start;
-            while bar < end {
-                let next = (bar + 4.0).min(end);
-                sections.push((
-                    format!("bars {bar}–{next}"),
-                    bar,
-                    next,
-                    frame(bar),
-                    frame(next),
-                ));
-                bar = next;
-            }
-        }
         let who = match (a.channel_id, solo) {
             (Some(id), Some(_)) => format!("channel {id} alone"),
             _ => "the mix".to_owned(),
@@ -304,34 +464,39 @@ impl HoneydewApp {
                 "; the song is longer: only its first {MAX_BARS} bars"
             ));
         }
-        Ok(Sound {
-            l,
-            r,
-            rate: RATE,
-            what,
-            unit: "bar",
-            units,
+        let then = Then::Bars {
+            start,
+            bars,
             sections,
-        })
+            what,
+        };
+        Ok(Begun::Later(Box::new(render), then))
     }
 
-    /// `song` rendered from tick `range.0` to `range.1` at [`RATE`], `solo` alone, its samples loaded first.
+    /// `song`'s render from tick `range.0` to `range.1` at [`RATE`], `solo` alone, its samples loaded first.
     fn analysis_render(
         &mut self,
         song: &Song,
         range: (f64, f64),
         solo: Option<usize>,
-    ) -> Result<[Vec<f32>; 2], String> {
+    ) -> Result<RangeRender, String> {
         // What the live song plays stays loaded: the copy may play less (a note alone).
         let read = crate::sample_cache::reader(&self.files);
         self.audio.samples.load_keeping(song, &self.song, &read);
         let samples = &self.audio.samples;
-        crate::render::render_range(song, samples, RATE, range, solo, MAX_SECS).map_err(|e| match e
-        {
+        RangeRender::new(song, samples, RATE, range, solo, MAX_SECS).map_err(|e| match e {
             RenderError::TooLong => format!("too long to analyze: at most {MAX_SECS} s at a time"),
             e => format!("the render failed: {e:?}"),
         })
     }
+}
+
+/// The readout of `sound` (numbers, picture: `format`); too short a sound is an error.
+fn measure(sound: &Sound, (numbers, picture): (bool, bool)) -> Answer {
+    if sound.l.len() < N {
+        return Err("the sound is too short to analyze (under 50 ms)".into());
+    }
+    Ok(report(sound, numbers, picture))
 }
 
 /// One-decimal rounding for the readout.

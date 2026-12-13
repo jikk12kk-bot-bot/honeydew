@@ -584,13 +584,14 @@ pub struct Job {
     /// An MP4 ([`Self::with_video`]): the video the sound goes into, until encoding starts.
     video: Option<Box<Video>>,
     /// The volume wave pass 1 found, for the busy screen while pass 2 encodes (0.0.31).
-    wave: Vec<f32>,
+    wave: Vec<[f32; 2]>,
 }
 
 /// What the busy screen shows of an export under way (0.0.31, [`Job::look`]): the volume wave (column peaks), how
 /// much of it is rendered (0 to 1), where the encoding is, and an MP4's picture.
 pub struct Look {
-    pub wave: Vec<f32>,
+    /// Each column's left and right peaks.
+    pub wave: Vec<[f32; 2]>,
     pub filled: f32,
     pub cursor: Option<f32>,
     pub picture: Option<std::sync::Arc<crate::displayer::mp4::Thumb>>,

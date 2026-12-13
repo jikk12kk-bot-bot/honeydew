@@ -144,8 +144,9 @@ struct Kept {
     /// `Wrap`: the range's first `overlap` frames (as many as the tail has, up to the range's), the tail added on.
     head: [Vec<f32>; 2],
     overlap: usize,
-    /// The busy screen's volume wave (0.0.31): the peak of each of [`WAVE_COLUMNS`] stretches of the `total` frames.
-    wave: Vec<f32>,
+    /// The busy screen's volume wave (0.0.31; stereo since 0.0.32): the left and right peaks of each of
+    /// [`WAVE_COLUMNS`] stretches of the `total` frames.
+    wave: Vec<[f32; 2]>,
     total: usize,
 }
 
@@ -164,7 +165,7 @@ impl Kept {
             last: None,
             head: [Vec::with_capacity(overlap), Vec::with_capacity(overlap)],
             overlap,
-            wave: vec![0.0; WAVE_COLUMNS],
+            wave: vec![[0.0; 2]; WAVE_COLUMNS],
             total: (range + tail).max(1),
         }
     }
@@ -174,7 +175,9 @@ impl Kept {
         let loud = frame.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         let column = (f as u64 * WAVE_COLUMNS as u64 / self.total as u64) as usize;
         if let Some(w) = self.wave.get_mut(column.min(WAVE_COLUMNS - 1)) {
-            *w = w.max(loud);
+            for (peak, x) in w.iter_mut().zip(frame) {
+                *peak = peak.max(x.abs());
+            }
         }
         self.peak = self.peak.max(loud);
         if self.first.is_none() && frame.iter().any(|&x| x != 0.0) {
@@ -312,7 +315,7 @@ impl Render {
 
     /// The volume wave rendered so far (0.0.31): each column's peak over the whole render (its tail too), 0 where it
     /// is still to come ([`WAVE_COLUMNS`]).
-    pub fn wave(&self) -> &[f32] {
+    pub fn wave(&self) -> &[[f32; 2]] {
         &self.kept.wave
     }
 
@@ -404,39 +407,77 @@ impl Stream {
 
 /// MCP's `analyze_audio` (0.0.31): the song's sound from tick `start` to `end` (no tail), in float, at `rate` Hz;
 /// `solo`: that channel alone (its sends' effect channels and the master's effects too, as a stem renders). At most
-/// `max_secs` long. The left and right samples.
+/// `max_secs` long. Rendered a few blocks at a time ([`Self::step`], 0.0.32), so the app draws on meanwhile.
+pub struct RangeRender {
+    pass: Pass,
+    out: [Vec<f32>; 2],
+    frames: usize,
+}
+
+impl RangeRender {
+    pub fn new(
+        song: &Song,
+        samples: &SampleCache,
+        rate: u32,
+        (start, end): (f64, f64),
+        solo: Option<usize>,
+        max_secs: f64,
+    ) -> Result<Self, RenderError> {
+        let mut song = song.clone();
+        if let Some(stem) = solo {
+            for (index, channel) in song.channels.iter_mut().enumerate() {
+                channel.params.0[3] = if index == stem { 1.0 } else { 0.0 };
+            }
+        }
+        let mut engine = engine(&song, samples, rate, start)?;
+        let frames = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
+        if frames.is_nan() || frames > max_secs * f64::from(rate) {
+            return Err(RenderError::TooLong);
+        }
+        let frames = frames.max(0.0) as usize;
+        Ok(Self {
+            pass: Pass::new(engine, frames, 0, frames, true),
+            out: [Vec::with_capacity(frames), Vec::with_capacity(frames)],
+            frames,
+        })
+    }
+
+    /// Renders whole blocks while `max_frames` lasts (one at least). Whether it is over.
+    pub fn step(&mut self, max_frames: usize) -> bool {
+        let mut budget = max_frames.max(1);
+        while budget > 0
+            && let Some((_, block)) = self.pass.next()
+        {
+            budget = budget.saturating_sub(block.len() / 2);
+            for frame in block.as_chunks::<2>().0 {
+                self.out[0].push(frame[0]);
+                self.out[1].push(frame[1]);
+            }
+        }
+        self.pass.ended()
+    }
+
+    /// The left and right samples, the rest rendered first.
+    pub fn finish(mut self) -> [Vec<f32>; 2] {
+        self.step(usize::MAX);
+        let mut out = self.out;
+        for side in &mut out {
+            side.truncate(self.frames);
+        }
+        out
+    }
+}
+
+/// [`RangeRender`] in one go.
 pub fn render_range(
     song: &Song,
     samples: &SampleCache,
     rate: u32,
-    (start, end): (f64, f64),
+    range: (f64, f64),
     solo: Option<usize>,
     max_secs: f64,
 ) -> Result<[Vec<f32>; 2], RenderError> {
-    let mut song = song.clone();
-    if let Some(stem) = solo {
-        for (index, channel) in song.channels.iter_mut().enumerate() {
-            channel.params.0[3] = if index == stem { 1.0 } else { 0.0 };
-        }
-    }
-    let mut engine = engine(&song, samples, rate, start)?;
-    let frames = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
-    if frames.is_nan() || frames > max_secs * f64::from(rate) {
-        return Err(RenderError::TooLong);
-    }
-    let frames = frames.max(0.0) as usize;
-    let mut pass = Pass::new(engine, frames, 0, frames, true);
-    let mut out = [Vec::with_capacity(frames), Vec::with_capacity(frames)];
-    while let Some((_, block)) = pass.next() {
-        for frame in block.as_chunks::<2>().0 {
-            out[0].push(frame[0]);
-            out[1].push(frame[1]);
-        }
-    }
-    for side in &mut out {
-        side.truncate(frames);
-    }
-    Ok(out)
+    Ok(RangeRender::new(song, samples, rate, range, solo, max_secs)?.finish())
 }
 
 /// `Freeze Channel` (0.0.31): channel `channel` alone as it sounds (soloed, its sends' effect channels too, as a stem),

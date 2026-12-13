@@ -228,6 +228,10 @@ pub struct Settings {
     /// screen (its foreground service) so an assistant can go on reading and editing the song. Off by default.
     #[serde(rename = "mcpKeepRunning")]
     pub mcp_keep_running: bool,
+    /// MCP's `Agent activity alerts` (our own key, 0.0.32): a thin strip under the transport bar names what an
+    /// assistant is doing. On by default.
+    #[serde(rename = "mcpActivityAlerts")]
+    pub mcp_activity_alerts: bool,
     #[serde(skip)]
     pub mcp_token: String,
     /// The selected output buffer target: an index into [`BUFFER_SIZES`]. Zero keeps the device default.
@@ -377,6 +381,10 @@ pub struct Settings {
     /// by default; apart from the sample memory limit.
     #[serde(rename = "savedPlaybackMemory")]
     pub saved_playback_memory: u8,
+    /// The transport bar's play-from-saved button (our own key, 0.0.32): on, the parts saved play from their saved
+    /// copy; off (the default), everything plays live, while saving goes on.
+    #[serde(rename = "playFromSaved")]
+    pub play_from_saved: bool,
     /// `Sample rate:` (our own key): the rate playback opens the output at and renders use, one of
     /// [`crate::song::SAMPLE_RATES`], or 0 (`Device`, the default): the output's own rate, which renders use too. A
     /// setting, not the project's: songs do not keep it.
@@ -557,6 +565,7 @@ impl Default for Settings {
             mcp_allow_edits: true,
             mcp_allow_files: false,
             mcp_keep_running: false,
+            mcp_activity_alerts: true,
             mcp_token: String::new(),
             low_latency: 0,
             background_audio: false,
@@ -600,6 +609,7 @@ impl Default for Settings {
             pan_snap: ValueSnap::OFF,
             sample_memory_limit: 0,
             saved_playback_memory: 0,
+            play_from_saved: false,
             sample_rate: 0,
             screen_orientation: 0,
             keep_screen_on: 1,
@@ -1110,6 +1120,7 @@ mod tests {
             mcp_allow_edits: !d.mcp_allow_edits,
             mcp_allow_files: !d.mcp_allow_files,
             mcp_keep_running: !d.mcp_keep_running,
+            mcp_activity_alerts: !d.mcp_activity_alerts,
             mcp_token: String::new(),
             low_latency: if d.low_latency == 0 { 1 } else { 0 },
             background_audio: !d.background_audio,
@@ -1165,6 +1176,7 @@ mod tests {
             },
             sample_memory_limit: 3,
             saved_playback_memory: 4,
+            play_from_saved: !d.play_from_saved,
             sample_rate: 48_000,
             screen_orientation: 2,
             keep_screen_on: 0,

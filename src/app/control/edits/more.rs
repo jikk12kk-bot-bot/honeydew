@@ -697,7 +697,19 @@ impl HoneydewApp {
             }
         };
         let clip = ch.lanes[lane].add_clip(start, beats);
-        clip.events = events;
+        clip.events.clear();
+        // The points, and the steps between them that play and draw the curve (0.0.32: the points alone drew boxy).
+        let pts = (events.iter())
+            .filter_map(|e| match *e {
+                Event::Automation { pos, value, .. } => Some(crate::song::points::Point {
+                    tick: pos,
+                    value: crate::song::points::raw(value),
+                    shape: Default::default(),
+                }),
+                _ => None,
+            })
+            .collect();
+        crate::song::points::set_points(clip, crate::song::points::PointKey::Automation, pts);
         let clip_id = clip.id;
         if inserted {
             self.rekey(&[LaneShift::new(index, lane, true)]);

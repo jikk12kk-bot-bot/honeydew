@@ -311,6 +311,9 @@ pub struct AudioEffect {
     meter: MeterSnapshot,
     probe: analysis::Probe,
     external: Option<External>,
+    /// The input of the blocks since the last [`Self::take_tap`], interleaved stereo, while it has room
+    /// ([`Self::set_tap`]): what Honeydew's saved playback keeps to replay to an Analyzer.
+    tap: Vec<f32>,
 }
 
 impl AudioEffect {
@@ -574,6 +577,7 @@ impl AudioEffect {
             meter: MeterSnapshot::default(),
             probe: analysis::Probe::new(id, sample_rate),
             external: None,
+            tap: Vec::new(),
         };
         effect.refresh_coefficients();
         effect.reset();
@@ -608,6 +612,7 @@ impl AudioEffect {
                 dry_left: vec![0.0; max_block.max(1)],
                 dry_right: vec![0.0; max_block.max(1)],
             }),
+            tap: Vec::new(),
         })
     }
 
@@ -816,6 +821,29 @@ impl AudioEffect {
         self.probe.slab()
     }
 
+    /// Keeps the input of its blocks, up to `frames` frames between two [`Self::take_tap`]s (0: none); allocates, so
+    /// off the audio thread.
+    pub fn set_tap(&mut self, frames: usize) {
+        if self.tap.capacity() < 2 * frames {
+            self.tap = Vec::with_capacity(2 * frames);
+        }
+    }
+
+    /// The input kept since the last call (interleaved stereo), for `f` to read; then cleared.
+    pub fn take_tap(&mut self, f: impl FnOnce(&[f32])) {
+        f(&self.tap);
+        self.tap.clear();
+    }
+
+    /// The analysis of a block heard from what was saved, the effect itself resting: `left` and `right` reach its
+    /// display ([`analysis`]) as its input and its output; nothing is processed.
+    pub fn replay(&mut self, left: &[f32], right: &[f32], playing: bool) {
+        for (&l, &r) in left.iter().zip(right) {
+            self.probe.frame((l, r), (l, r), &self.processor, playing);
+        }
+        self.probe.block(&self.processor);
+    }
+
     pub fn reset(&mut self) {
         if let Some(external) = &mut self.external {
             external.effect.reset();
@@ -863,6 +891,12 @@ impl AudioEffect {
         }
         // A block has run: from now on a change glides, bypassed or not.
         self.common.fresh = false;
+        if self.tap.capacity() > 0 {
+            let room = (self.tap.capacity() - self.tap.len()) / 2;
+            for (&l, &r) in left.iter().zip(right.iter()).take(room) {
+                self.tap.extend_from_slice(&[l, r]);
+            }
+        }
         let runs = self.common.runs(self.params[0] >= 0.5);
         if let Some(external) = &mut self.external {
             self.meter = external.process(&mut self.common, runs, left, right, key, context);

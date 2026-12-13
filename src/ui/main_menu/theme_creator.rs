@@ -69,7 +69,7 @@ pub const NAME_FIRST: &str = "Enter theme name";
 const USER_THEMES: usize = 1000;
 
 /// The colour rows, in order: the label and the role.
-const ROLES: [&str; 15] = [
+const ROLES: [&str; 16] = [
     "Accent",
     "Background",
     "Text",
@@ -84,6 +84,7 @@ const ROLES: [&str; 15] = [
     "Grid",
     "Horizontal grid",
     "Saved playback",
+    "Early saved playback",
     "Saving playback",
 ];
 
@@ -103,29 +104,33 @@ fn role(c: &mut ThemeColors, i: usize) -> &mut Rgba {
         11 => &mut c.grid,
         12 => &mut c.grid_horizontal,
         13 => &mut c.saved,
+        14 => &mut c.saved_early,
         _ => &mut c.saving,
     }
 }
 
-/// The option groups: the header, then each slider's label and its option's default (the grid's in slider units, a
-/// quarter of the thickness: [`THICKNESS_GROUP`]).
-const GROUPS: [(&str, [(&str, f32); 2]); 3] = [
+/// The option groups: the header, then each slider's label and its option's default (the thicknesses' in slider
+/// units, a quarter of the thickness: [`THICKNESS_GROUP`], [`SAVED_GROUP`]).
+const GROUPS: [(&str, &[(&str, f32)]); 4] = [
     (
         "Channel color modifiers",
-        [("Saturation", 0.9), ("Lightness", 0.63)],
+        &[("Saturation", 0.9), ("Lightness", 0.63)],
     ),
     (
         "Playlist tracks",
-        [("Background transparency", 1.0), ("Note brightness", 0.65)],
+        &[("Background transparency", 1.0), ("Note brightness", 0.65)],
     ),
     (
         "Grid",
-        [("Thickness", 0.25), ("Horizontal thickness", 0.25)],
+        &[("Thickness", 0.25), ("Horizontal thickness", 0.25)],
     ),
+    ("Saved playback", &[("Saved playback bar", 0.25)]),
 ];
 
 /// The group of the grid thickness sliders: ×0–×4 ([`crate::theme::GRID_THICKNESS`]) over the slider's 0–1.
 const THICKNESS_GROUP: usize = 2;
+/// The saved playback bar's thickness slider (0.0.32): ×0–×4 as the grid's.
+const SAVED_GROUP: usize = 3;
 
 fn option(o: &mut ThemeOptions, group: usize, i: usize) -> &mut f32 {
     match (group, i) {
@@ -133,8 +138,9 @@ fn option(o: &mut ThemeOptions, group: usize, i: usize) -> &mut f32 {
         (0, _) => &mut o.accent_lightness,
         (1, 0) => &mut o.playlist_track_background_transparency,
         (1, _) => &mut o.playlist_track_note_brightness,
-        (_, 0) => &mut o.grid_thickness,
-        _ => &mut o.grid_horizontal_thickness,
+        (2, 0) => &mut o.grid_thickness,
+        (2, _) => &mut o.grid_horizontal_thickness,
+        _ => &mut o.saved_bar_thickness,
     }
 }
 
@@ -371,12 +377,12 @@ impl ThemeCreator {
         let options = &mut self.work.as_mut().expect("opened above").options;
         for (g, (header, sliders)) in GROUPS.into_iter().enumerate() {
             label(ui, band(GROUP_H), header, FontSize::Pt12);
-            for (i, (name, default)) in sliders.into_iter().enumerate() {
+            for (i, &(name, default)) in sliders.iter().enumerate() {
                 let row = band(OPTION_H);
                 let (line, body) = row.split_top_bottom_at_y(row.top() + m.u(1.0));
                 let value = option(options, g, i);
                 // The grid's thickness shows and drags as ×0–×4 over the slider's 0–1, in steps of ×0.25.
-                let thickness = g == THICKNESS_GROUP;
+                let thickness = g == THICKNESS_GROUP || g == SAVED_GROUP;
                 let scale = if thickness {
                     *GRID_THICKNESS.end()
                 } else {
