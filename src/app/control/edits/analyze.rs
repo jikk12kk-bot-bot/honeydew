@@ -200,7 +200,8 @@ impl HoneydewApp {
         let args = value.get("args").unwrap_or(&none);
         let activity = self.control_state.activity.start("analyze_audio", args);
         if self.control_state.analysis.is_some() {
-            let busy = "another analyze_audio is still rendering: wait for its answer, then call again";
+            let busy =
+                "another analyze_audio is still rendering: wait for its answer, then call again";
             self.analysis_answer(activity, &reply, Err(busy.into()));
             return;
         }
@@ -229,7 +230,12 @@ impl HoneydewApp {
         let Some(job) = self.control_state.analysis.as_mut() else {
             return;
         };
-        let until = Instant::now() + if background { BACKGROUND_BUDGET } else { FRAME_BUDGET };
+        let until = Instant::now()
+            + if background {
+                BACKGROUND_BUDGET
+            } else {
+                FRAME_BUDGET
+            };
         let over = loop {
             if job.render.step(SLICE) {
                 break true;

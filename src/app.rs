@@ -2553,7 +2553,10 @@ impl HoneydewApp {
                 // The agent's alert strip goes under the transport bar (`app/control/activity.rs`).
                 #[cfg(not(target_arch = "wasm32"))]
                 ui.ctx().data_mut(|d| {
-                    d.insert_temp(egui::Id::new(control::activity::TRANSPORT_KEY), regions.transport)
+                    d.insert_temp(
+                        egui::Id::new(control::activity::TRANSPORT_KEY),
+                        regions.transport,
+                    )
                 });
                 // The whole keyboard panel (bar, strip, keys), for the pickers that keep it in front.
                 let panel = match front {

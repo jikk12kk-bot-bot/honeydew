@@ -537,8 +537,7 @@ impl SongAudioEngine {
         }
         let chunk = self.frame / CHUNK as u64;
         let offset = (self.frame % CHUNK as u64) as usize;
-        let frames = (frames.min(self.buffers[0].left.len()))
-            .min(self.buffers[0].right.len());
+        let frames = (frames.min(self.buffers[0].left.len())).min(self.buffers[0].right.len());
         let settled = self.saved.since == 0
             || chunk * CHUNK as u64 >= self.saved.since + (SETTLE_S * self.sample_rate) as u64;
         let ok = on()
@@ -748,7 +747,11 @@ pub fn hold(beats: Option<&[(f64, f64)]>) {
 pub fn scope(song: &Song, index: usize) -> Option<Vec<(f64, f64)>> {
     let channel = song.channels.get(index)?;
     let routes = song.channels.iter().any(|c| {
-        c.id != channel.id && c.rack.modules.iter().any(|m| m.sidechain == Some(channel.id))
+        c.id != channel.id
+            && c.rack
+                .modules
+                .iter()
+                .any(|m| m.sidechain == Some(channel.id))
     });
     if index == 0 || channel.bus_id >= 0 || routes || modulates(channel) {
         return None;
@@ -782,7 +785,9 @@ fn changes(last: &Song, song: &Song) -> Option<Changed> {
             if other.channels.iter().any(|c| c.id == channel.id) {
                 continue;
             }
-            changed.forget.extend(channel.lanes.iter().flat_map(lane_spans));
+            changed
+                .forget
+                .extend(channel.lanes.iter().flat_map(lane_spans));
             if scope(one, index).is_none() {
                 widen(None, &mut changed);
             }
@@ -938,7 +943,10 @@ pub fn upkeep(choice: u8) {
         {
             let mut store = store();
             for s in store.slots.iter_mut() {
-                if s.chunk == FREE && s.side.len() != side && let Some(fresh) = new.pop() {
+                if s.chunk == FREE
+                    && s.side.len() != side
+                    && let Some(fresh) = new.pop()
+                {
                     old.push(std::mem::replace(s, fresh));
                 }
             }
@@ -1083,7 +1091,9 @@ mod tests {
     #[test]
     fn a_clip_edit_forgets_its_beats_a_name_nothing_and_a_module_edit_holds() {
         let mut song = Song::default();
-        song.add_channel(crate::song::ChannelKind::Synth(crate::song::SynthKind::MiniSynth));
+        song.add_channel(crate::song::ChannelKind::Synth(
+            crate::song::SynthKind::MiniSynth,
+        ));
         let last = song.clone();
         assert_eq!(changes(&last, &song), Some(Changed::default()));
         let mut tempo = song.clone();
@@ -1098,7 +1108,10 @@ mod tests {
         // A module change holds the channel's beats (none: it has no clips); the master's everything.
         let mut module = song.clone();
         module.channels[1].rack.add(4);
-        assert_eq!(changes(&last, &module).unwrap().hold, Some(Some(Vec::new())));
+        assert_eq!(
+            changes(&last, &module).unwrap().hold,
+            Some(Some(Vec::new()))
+        );
         let mut master = song.clone();
         master.channels[0].rack.add(4);
         assert_eq!(changes(&last, &master).unwrap().hold, Some(None));

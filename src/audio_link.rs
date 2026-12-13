@@ -592,7 +592,8 @@ impl AudioLink {
             let was = match at {
                 Some(at) => Some(self.sent_params[at].3),
                 None => (match instance_id {
-                    0 => (song.channels.get(channel)).map(|c| c.params.0.get(index as usize).copied()),
+                    0 => (song.channels.get(channel))
+                        .map(|c| c.params.0.get(index as usize).copied()),
                     _ => module.map(|m| m.param(index)),
                 })
                 .flatten(),

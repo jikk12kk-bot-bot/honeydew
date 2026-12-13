@@ -93,13 +93,20 @@ impl Activity {
             let took = seconds(call.started.elapsed().as_secs_f64());
             let head = line(call);
             let head = head.split(" · running").next().unwrap_or_default();
-            append(&user.join(LOG_FILE), &format!("{head} · unfinished (the app closed) · {took}"));
+            append(
+                &user.join(LOG_FILE),
+                &format!("{head} · unfinished (the app closed) · {took}"),
+            );
         }
     }
 
     /// SETTINGS' lines, newest first.
     pub(super) fn lines(&self) -> Vec<String> {
-        self.calls.iter().rev().map(|(_, call)| line(call)).collect()
+        self.calls
+            .iter()
+            .rev()
+            .map(|(_, call)| line(call))
+            .collect()
     }
 
     /// The strip's text: the newest call running, else the last one ended within [`ALERT_SECS`]; and how long until it
@@ -227,7 +234,9 @@ fn append(path: &std::path::Path, line: &str) {
         && let Ok(text) = std::fs::read_to_string(path)
     {
         let half = text.len() / 2;
-        let from = text[half..].find('\n').map_or(text.len(), |at| half + at + 1);
+        let from = text[half..]
+            .find('\n')
+            .map_or(text.len(), |at| half + at + 1);
         let _ = std::fs::write(path, &text[from..]);
     }
     let file = std::fs::OpenOptions::new()
@@ -300,10 +309,8 @@ impl HoneydewApp {
             true => transport.top() - height,
             false => transport.bottom(),
         };
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(transport.left(), top),
-            egui::vec2(width, height),
-        );
+        let rect =
+            egui::Rect::from_min_size(egui::pos2(transport.left(), top), egui::vec2(width, height));
         painter.rect_filled(rect, 0.0, fill);
         let clip = painter.with_clip_rect(rect);
         clip.galley(rect.min + pad, galley, ink);
@@ -321,8 +328,14 @@ mod tests {
     #[test]
     fn a_line_has_the_time_the_tool_its_args_and_how_it_ended() {
         let mut activity = Activity::default();
-        let id = activity.start("analyze_audio", &json!({"channel_id": 3, "bars": 8, "points": [1, 2]}));
-        assert!(activity.lines()[0].contains("analyze_audio (bars=8, channel_id=3, points=[2]) · running"));
+        let id = activity.start(
+            "analyze_audio",
+            &json!({"channel_id": 3, "bars": 8, "points": [1, 2]}),
+        );
+        assert!(
+            activity.lines()[0]
+                .contains("analyze_audio (bars=8, channel_id=3, points=[2]) · running")
+        );
         activity.end(id, Ok("measured".into()), None);
         let line = &activity.lines()[0];
         assert!(line.contains("· ok: measured ·"), "{line}");

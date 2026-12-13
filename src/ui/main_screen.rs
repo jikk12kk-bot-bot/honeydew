@@ -2804,10 +2804,7 @@ pub fn transport_slots(
         let h = row.height() - m.u(0.7);
         Rect::from_center_size(pos2(x, row.center().y), vec2(px, h))
     };
-    let scale = Rect::from_x_y_ranges(
-        saved.right()..=scale_end.max(saved.right()),
-        row.y_range(),
-    );
+    let scale = Rect::from_x_y_ranges(saved.right()..=scale_end.max(saved.right()), row.y_range());
     let generate = (scale.width() >= b).then(|| slot(scale.right() - b));
     let mut dividers = Vec::new();
     if solo {
