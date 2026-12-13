@@ -74,6 +74,8 @@ mod bundle_wait;
 pub(crate) mod live;
 // Audio files dropped on the app.
 mod file_drop;
+// `Freeze Channel` (0.0.31).
+mod freeze;
 // The desktop's sound library: its install and the notice at start.
 #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
 mod sounds;
@@ -320,6 +322,8 @@ pub struct HoneydewApp {
     gated: Vec<(f64, usize, u8)>,
     /// Audio files dropped on the app, decoding (`app/file_drop.rs`).
     importing: Option<file_drop::Importing>,
+    /// `Freeze Channel`'s render under way (`app/freeze.rs`).
+    freezing: Option<freeze::Freezing>,
     #[cfg(not(target_arch = "wasm32"))]
     control: Option<control::Bridge>,
     /// MCP's status and the sound edits `revert_sound_edit` can take back (`app/control.rs`).
@@ -415,6 +419,7 @@ impl Default for HoneydewApp {
             fresh: Vec::new(),
             gated: Vec::new(),
             importing: None,
+            freezing: None,
             #[cfg(not(target_arch = "wasm32"))]
             control: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2179,6 +2184,8 @@ impl eframe::App for HoneydewApp {
         self.notification_stop();
         #[cfg(target_os = "android")]
         crate::android_text::begin_frame(ctx);
+        // Saved playback's memory, taken and given back here, off the audio thread (0.0.31).
+        crate::audio_engine::saved::upkeep(self.settings.saved_playback_memory);
         let sound_mode = self.settings.sound_mode;
         let low_latency = self.settings.low_latency;
         self.frame(ctx, |song, samples| {
@@ -2388,6 +2395,7 @@ impl HoneydewApp {
         let was_recording = self.recording();
         // A slice of the export under way, which stops the transport (`app/export.rs`).
         self.export_slice(ctx);
+        self.freeze_slice(ctx);
         // The latency calibration's test stops the transport and holds it.
         if matches!(self.calibration, Some(input::Calibrating::Running(_))) {
             self.main_screen.playing = false;

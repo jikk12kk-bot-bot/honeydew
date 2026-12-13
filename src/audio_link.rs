@@ -109,7 +109,9 @@ impl AudioSink for AudioOutput<SongAudioEngine> {
     ) -> Result<(), String> {
         // At the project's rate (PR #87), where the device takes it; 0 follows the device.
         AudioOutput::reopen_with_mode_at(self, mode, rate(), |rate| {
-            SongAudioEngine::with_input(song, rate as f32, samples, input)
+            let mut engine = SongAudioEngine::with_input(song, rate as f32, samples, input)?;
+            engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate));
+            Ok(engine)
         })
         .map_err(|err| format!("{err:?}"))
     }
@@ -143,7 +145,9 @@ pub fn open_device_with_mode(
     mode: BufferMode,
 ) -> Option<Box<dyn AudioSink>> {
     match AudioOutput::start_with_mode_at(mode, rate(), |rate| {
-        SongAudioEngine::with_samples(song, rate as f32, samples)
+        let mut engine = SongAudioEngine::with_samples(song, rate as f32, samples)?;
+        engine.save_playback(crate::audio_engine::saved::prepare(None, song, rate));
+        Ok(engine)
     }) {
         Ok(output) => Some(Box::new(output)),
         Err(err) => {
@@ -379,6 +383,17 @@ impl AudioLink {
     // param behind a waiting engine keeps one engine per edit. Coalesce those per target, and remap them by channel id
     // to merge their engines, if a stalled device matters.
     pub fn send(&mut self, cmd: Command) {
+        // A knob or a module setting changes the sound from here on: saved playback forgets what it saved (0.0.31).
+        let tweak = match cmd {
+            AudioCommand::SetParam {
+                instance_id, index, ..
+            } => instance_id != 0 || !controller(index),
+            AudioCommand::SetSetting { .. } => true,
+            _ => false,
+        };
+        if tweak {
+            crate::audio_engine::saved::forget_all();
+        }
         // A live controller (a CC, pitch bend, pressure) waits with the notes, in input order: a note-off then the
         // sustain pedal down stays unsustained.
         let live = matches!(
@@ -909,6 +924,8 @@ impl AudioLink {
         crate::plugins::sync(keep);
         let moved = self.tempo.is_some();
         let mut last = self.song.take().filter(|_| how != Handover::Fresh);
+        // Saved playback forgets what the edit changes; the new engine saves into what is left.
+        let generation = crate::audio_engine::saved::prepare(last.as_ref(), song, rate);
         let edit = last.as_mut().map(|last| match how {
             // Preview on or off gives every channel all notes off, then re-syncs.
             Handover::Preview { .. } => edits::Edit {
@@ -925,6 +942,7 @@ impl AudioLink {
         match (built, edit, last) {
             (Ok(mut engine), Some(edit), Some(last)) => {
                 engine.set_multi_core(self.multi_core);
+                engine.save_playback(generation);
                 // The new engine takes over the playing one, its transport and state included. Play keeps the
                 // output's own Play/Stop record.
                 (self.song, self.tempo) = (Some(song.clone()), None);
@@ -946,6 +964,7 @@ impl AudioLink {
             }
             (Ok(mut engine), _, _) => {
                 engine.set_multi_core(self.multi_core);
+                engine.save_playback(generation);
                 (self.song, self.tempo) = (Some(song.clone()), None);
                 self.controllers.clear();
                 self.send(AudioCommand::ReplaceSong(Box::new(engine)));

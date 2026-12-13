@@ -69,7 +69,7 @@ pub const NAME_FIRST: &str = "Enter theme name";
 const USER_THEMES: usize = 1000;
 
 /// The colour rows, in order: the label and the role.
-const ROLES: [&str; 13] = [
+const ROLES: [&str; 15] = [
     "Accent",
     "Background",
     "Text",
@@ -83,6 +83,8 @@ const ROLES: [&str; 13] = [
     "Black key disabled",
     "Grid",
     "Horizontal grid",
+    "Saved playback",
+    "Saving playback",
 ];
 
 fn role(c: &mut ThemeColors, i: usize) -> &mut Rgba {
@@ -99,7 +101,9 @@ fn role(c: &mut ThemeColors, i: usize) -> &mut Rgba {
         9 => &mut c.white_key_disabled,
         10 => &mut c.black_key_disabled,
         11 => &mut c.grid,
-        _ => &mut c.grid_horizontal,
+        12 => &mut c.grid_horizontal,
+        13 => &mut c.saved,
+        _ => &mut c.saving,
     }
 }
 

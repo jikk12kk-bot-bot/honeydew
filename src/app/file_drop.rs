@@ -49,6 +49,29 @@ pub(super) struct Importing {
     frame: u64,
     /// The loading screen is up.
     shown: bool,
+    /// `Freeze Channel`'s (0.0.31, `app/freeze.rs`): the id of the channel its file was rendered from.
+    frozen: Option<i32>,
+}
+
+impl Importing {
+    /// `Freeze Channel`'s file `path` (0.0.31): a new Audio channel at index `at`, its clip at the song start, for
+    /// the channel of id `frozen`.
+    pub(super) fn frozen(
+        app: &HoneydewApp,
+        path: PathBuf,
+        at: usize,
+        frozen: i32,
+        tick: u64,
+    ) -> Self {
+        Self {
+            done: drop_decode(&app.song, vec![path], &app.files),
+            place: Some(Place::Insert { at, tick: 0 }),
+            tick,
+            frame: u64::MAX,
+            shown: true,
+            frozen: Some(frozen),
+        }
+    }
 }
 
 impl HoneydewApp {
@@ -89,6 +112,7 @@ impl HoneydewApp {
                     tick,
                     frame: ctx.cumulative_frame_nr(),
                     shown: false,
+                    frozen: None,
                 });
             }
             ctx.request_repaint();
@@ -110,13 +134,18 @@ impl HoneydewApp {
             done => done.unwrap_or_default(),
         };
         let Importing {
-            place, tick, shown, ..
+            place,
+            tick,
+            shown,
+            frozen,
+            ..
         } = self.importing.take().expect("importing");
         if shown {
-            let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == IMPORTING);
+            let busy = [IMPORTING, super::freeze::FREEZING];
+            let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if busy.contains(&&**title));
             self.nav.overlays.retain(|o| !screen(o));
         }
-        self.place_clips(picks, place, tick);
+        self.place_clips(picks, place, tick, frozen);
         ctx.request_repaint();
     }
 
@@ -177,7 +206,13 @@ impl HoneydewApp {
 
     /// Makes the clips of a drop's decoded files `picks`, in drop order, at `place` (see the module docs): one final
     /// edit. A track no longer an audio track (an undo since the drop) drops as off the playlist does.
-    fn place_clips(&mut self, picks: Vec<(PathBuf, Decoded)>, place: Option<Place>, tick: u64) {
+    fn place_clips(
+        &mut self,
+        picks: Vec<(PathBuf, Decoded)>,
+        place: Option<Place>,
+        tick: u64,
+        frozen: Option<i32>,
+    ) {
         let song = &mut self.song;
         let audio = |c: usize, l: usize| {
             let lane = song.channels.get(c).and_then(|ch| ch.lanes.get(l));
@@ -224,6 +259,9 @@ impl HoneydewApp {
                     start = end;
                 }
             }
+        }
+        if made && let Some(id) = frozen {
+            super::freeze::frozen(&mut self.song, id, self.selected_channel);
         }
         if made {
             self.song_edited(SongEdit::Final, tick);

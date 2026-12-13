@@ -44,6 +44,8 @@ pub enum TrackOp {
     LeaveFolder,
     /// `Select` / `Deselect` (0.0.25): the channel into or out of the multi-select; the playlist takes it.
     Select,
+    /// `Freeze Channel` (0.0.31): the channel rendered into a new Audio channel, and muted (`app/freeze.rs`).
+    Freeze,
 }
 
 /// Rows of folders in each column of the folder list, under its header row.

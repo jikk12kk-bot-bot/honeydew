@@ -220,7 +220,35 @@ pub fn ruler(
     painter.rect_filled(rect, 0.0, c.background.to_color32().gamma_multiply(under));
     let base = Rect::from_x_y_ranges(rect.x_range(), baseline_top(rect, cx.m)..=rect.bottom() - q);
     painter.rect_filled(base, 0.0, c.menu_fill.to_color32().gamma_multiply(under));
+    saved_strip(painter, base, marks, x0, beat_w, cx);
     ruler_marks(painter, rect, marks, x0, beat_w, sig, cx);
+}
+
+/// Saved playback over the ruler's baseline `base` (0.0.31, [`crate::audio_engine::saved::view`]): the parts saved in
+/// the theme's `saved` colour, the part being saved in `saving`, clipped to `marks`.
+fn saved_strip(painter: &Painter, base: Rect, marks: Rect, x0: f32, beat_w: f32, cx: &UiCtx) {
+    if beat_w.is_nan() || beat_w <= 0.0 {
+        return;
+    }
+    let view = crate::audio_engine::saved::view();
+    if view.saved.is_empty() && view.saving.is_none() {
+        return;
+    }
+    let c = &cx.theme.colors;
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(marks));
+    let span = |(from, to): (f64, f64)| {
+        let x = |beat: f64| x0 + beat as f32 * beat_w;
+        Rect::from_x_y_ranges(x(from)..=x(to).max(x(from) + 1.0), base.y_range())
+    };
+    for part in view.saved {
+        let rect = span(part);
+        if rect.right() >= marks.left() && rect.left() <= marks.right() {
+            painter.rect_filled(rect, 0.0, c.saved.to_color32());
+        }
+    }
+    if let Some(part) = view.saving {
+        painter.rect_filled(span(part), 0.0, c.saving.to_color32());
+    }
 }
 
 /// The ruler's ticks and bar labels ([`ruler`]), clipped to `marks`.

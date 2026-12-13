@@ -276,6 +276,9 @@ enum Choice {
     /// `Sample memory limit` (#38): `Auto` or a fixed limit ([`crate::sample_cache::MEMORY_LIMITS`]); not on the web,
     /// whose budget is fixed.
     SampleMemory,
+    /// `Saved playback memory:` (0.0.31): what saved playback may hold ([`crate::audio_engine::saved::MEMORY`]), apart
+    /// from the samples'.
+    SavedMemory,
     /// `Sample rate:`: the rate playback and renders use ([`crate::song::SAMPLE_RATES`]), in Hz.
     SampleRate,
     /// `Audio driver:` (Android, [`crate::settings::AUDIO_DRIVERS`]): which audio API the output uses.
@@ -321,7 +324,9 @@ fn hidden(r: &Row) -> bool {
     web
         && matches!(
             r.kind,
-            Kind::Dropdown(Choice::SampleMemory) | Kind::AudioInput | Kind::InputGain
+            Kind::Dropdown(Choice::SampleMemory | Choice::SavedMemory)
+                | Kind::AudioInput
+                | Kind::InputGain
         )
         || !desktop && matches!(r.kind, Kind::InstallSounds)
         // Android has FL Studio Mobile's sound modes (Oboe); the web and iOS have one mode.
@@ -351,7 +356,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 71] = {
+const ROWS: [Row; 72] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -390,6 +395,7 @@ const ROWS: [Row; 71] = {
         ),
         row("Audio driver:", Dropdown(Choice::AudioDriver)),
         row("Sample memory limit:", Dropdown(Choice::SampleMemory)),
+        row("Saved playback memory:", Dropdown(Choice::SavedMemory)),
         // The modules' displays' cost on the audio thread (Honeydew's own).
         row("Analyzer refresh limit", AnalyzerRefresh),
         row("Recording:", Header),
@@ -988,6 +994,10 @@ impl SettingsTab {
                 }
                 if matches!(choice, Choice::SampleRate) {
                     let tip = "The rate playback and renders run at. Songs do not keep it. Device: the phone's own rate, for both. A rate beyond what the device's output supports shows a warning: it still plays, resampled, with more CPU.";
+                    crate::ui::tooltip::tip(ui, button_rect, tip, None);
+                }
+                if matches!(choice, Choice::SavedMemory) {
+                    let tip = "What plays is saved as it plays, and a part played again comes from what was saved, so a heavy song plays without crackles. An edit forgets the parts it changes. The ruler shows saved parts green and the part being saved red. Auto: up to a quarter of the free memory, less when memory runs low. Full, the parts farthest from the playhead go.";
                     crate::ui::tooltip::tip(ui, button_rect, tip, None);
                 }
                 if matches!(choice, Choice::SampleMemory) {
@@ -1644,6 +1654,10 @@ impl Choice {
                 .map(|&(label, _)| label.to_owned())
                 .enumerate()
                 .collect(),
+            Choice::SavedMemory => (crate::audio_engine::saved::MEMORY.iter())
+                .map(|&(label, _)| label.to_owned())
+                .enumerate()
+                .collect(),
             Choice::SampleRate => std::iter::once((0, "Device".to_owned()))
                 .chain((crate::song::SAMPLE_RATES.iter()).map(|&r| {
                     (
@@ -1686,6 +1700,7 @@ impl Choice {
             Choice::Animation if !s.inertia => 2,
             Choice::Animation => usize::from(!s.animations),
             Choice::SampleMemory => usize::from(s.sample_memory_limit),
+            Choice::SavedMemory => usize::from(s.saved_playback_memory),
             Choice::SampleRate => s.sample_rate as usize,
             Choice::Orientation => usize::from(s.screen_orientation),
             Choice::ScreenOn => usize::from(s.keep_screen_on),
@@ -1705,6 +1720,7 @@ impl Choice {
             Choice::Theme => (s.theme, s.custom_theme) = (value as u32, String::new()),
             Choice::Animation => (s.animations, s.inertia) = (value == 0, value != 2),
             Choice::SampleMemory => s.sample_memory_limit = value as u8,
+            Choice::SavedMemory => s.saved_playback_memory = value as u8,
             Choice::SampleRate => s.sample_rate = value as u32,
             Choice::Orientation => s.screen_orientation = value as u8,
             Choice::ScreenOn => s.keep_screen_on = value as u8,

@@ -13,6 +13,7 @@ mod parallel;
 mod prepare;
 mod preview;
 mod routing;
+pub(crate) mod saved;
 pub(crate) mod samples;
 pub(crate) mod settings;
 pub(crate) mod slicer;
@@ -241,6 +242,8 @@ pub struct SongAudioEngine {
     preview: Option<preview::Preview>,
     /// The Modulators' targets ([`modulation`]).
     modulation: modulation::Modulations,
+    /// Saved playback ([`saved`]): the live engine's place among the saved chunks.
+    saved: saved::Player,
 }
 
 impl SongAudioEngine {
@@ -574,6 +577,7 @@ impl SongAudioEngine {
             silence: Vec::new(),
             preview: None,
             modulation,
+            saved: saved::Player::new(),
         };
         engine.sync_mixer_controls();
         engine.apply_settings();
@@ -860,6 +864,7 @@ impl SongAudioEngine {
     fn render_segment(&mut self, output: &mut [f32], channels: usize, frames: usize) {
         // The Modulators' last segment, before anything renders ([`modulation`]).
         self.modulate(self.rolling(), frames);
+        let heard = self.saved_begin(frames);
         for buffer in &mut self.buffers {
             buffer.left.resize(frames, 0.0);
             buffer.right.resize(frames, 0.0);
@@ -872,24 +877,32 @@ impl SongAudioEngine {
             start_beat: self.beat(),
             playing: self.rolling(),
         };
-        self.plan_compensation();
-        // Pads, clips and input first, into their channel's (or a pad's send target's) buffer; then each channel's rack
-        // runs on it in order, in place, every instrument adding at its own position.
-        let processors = self.audio.channels_mut();
-        for kit in self.kits.iter_mut().flatten() {
-            kit.render(&mut self.buffers, processors, context);
-        }
-        let speed = self.speed();
-        for (clips, buffer) in self.clips.iter_mut().zip(&mut self.buffers) {
-            if let Some(clips) = clips {
-                clips.render(buffer, speed);
+        // Saved chunks playing: the engine rests, or renders unheard to take over where they end ([`saved`]).
+        if heard != saved::Heard::Saved {
+            self.plan_compensation();
+            // Pads, clips and input first, into their channel's (or a pad's send target's) buffer; then each channel's
+            // rack runs on it in order, in place, every instrument adding at its own position.
+            let processors = self.audio.channels_mut();
+            for kit in self.kits.iter_mut().flatten() {
+                kit.render(&mut self.buffers, processors, context);
+            }
+            let speed = self.speed();
+            for (clips, buffer) in self.clips.iter_mut().zip(&mut self.buffers) {
+                if let Some(clips) = clips {
+                    clips.render(buffer, speed);
+                }
+            }
+            if let Some(monitor) = &mut self.monitor {
+                monitor.add(&mut self.buffers, frames);
+            }
+            if !self.process_racks(context, frames) {
+                return;
             }
         }
-        if let Some(monitor) = &mut self.monitor {
-            monitor.add(&mut self.buffers, frames);
-        }
-        if !self.process_racks(context, frames) {
-            return;
+        if heard != saved::Heard::Engine {
+            let master = &mut self.buffers[0];
+            let (left, right) = (&mut master.left[..frames], &mut master.right[..frames]);
+            self.saved.read_into(self.frame, left, right);
         }
         for (meter, buffer) in self.channel_meters.iter_mut().zip(&self.buffers) {
             meter.peak_left = buffer
@@ -901,6 +914,9 @@ impl SongAudioEngine {
                 .iter()
                 .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
             meter.gain_reduction_db = 0.0;
+        }
+        if heard == saved::Heard::Engine {
+            self.saved_keep(frames);
         }
         // The click and the sample preview go out past the master and its meter.
         let master = &mut self.buffers[0];
@@ -1058,6 +1074,11 @@ impl AudioRenderer for SongAudioEngine {
                 for at in next.into_iter().chain(end).chain(beat) {
                     frames = self.frames_to(at).min(frames as u64) as usize;
                 }
+                // Saved playback's chunks: a segment never spans two.
+                if saved::on() && self.saved.generation != u64::MAX {
+                    let chunk = saved::CHUNK as u64;
+                    frames = (chunk - self.frame % chunk).min(frames as u64) as usize;
+                }
             }
             // Every pass renders a frame at least, so none can repeat: each stop is ahead of the frame (actions due and
             // the loop end were met above), and a count-in never stands at its end ([`Self::retime_count_in`]).
@@ -1074,6 +1095,7 @@ impl AudioRenderer for SongAudioEngine {
                 *done += frames as u64;
                 if *done >= *end {
                     (self.count_in, self.clicked_beat) = (None, None);
+                    self.saved_jump();
                     self.resync();
                 }
             } else if self.playing {
@@ -1096,6 +1118,7 @@ impl AudioRenderer for SongAudioEngine {
             return;
         }
         let index = strip_param(instance_id, index);
+        self.saved_live();
         self.apply_param(channel, instance_id, index, value);
         if let Some(at) = position(&self.initial, (channel, instance_id, index)) {
             self.initial[at].3 = value;
@@ -1109,6 +1132,7 @@ impl AudioRenderer for SongAudioEngine {
     /// saved one back. The on-screen pitch wheel writes the song, and comes as [`Self::set_param`].
     fn set_live_param(&mut self, channel: usize, index: i32, value: f32) {
         let index = strip_param(0, index);
+        self.saved_live();
         self.apply_param(channel, 0, index, value);
         self.forward_param(channel, index, value, false);
     }
@@ -1130,6 +1154,7 @@ impl AudioRenderer for SongAudioEngine {
             return;
         }
         self.preview = None;
+        self.saved_jump();
         self.release_notes(true);
         for clips in self.clips.iter_mut().flatten() {
             clips.fade_all();
@@ -1165,6 +1190,7 @@ impl AudioRenderer for SongAudioEngine {
             return;
         };
         (self.frame, self.phase, self.clicked_beat) = (frame, 0.0, None);
+        self.saved_jump();
         self.action_index = self.actions.partition_point(|event| event.frame < frame);
         if self.rolling() {
             self.resync();
@@ -1174,10 +1200,12 @@ impl AudioRenderer for SongAudioEngine {
 
     /// A live key: it sounds from the next rendered frame, routed by `channel`'s current lane ([`live`]).
     fn note_on(&mut self, channel: usize, key: u8, velocity: f32) {
+        self.saved_live();
         self.live_key_down(channel, key, velocity);
     }
 
     fn note_off(&mut self, channel: usize, key: u8) {
+        self.saved_live();
         self.live_key_up(channel, key);
     }
 
@@ -1191,6 +1219,7 @@ impl AudioRenderer for SongAudioEngine {
             // What it takes over holds its bases: a Modulator it drops moves nothing any more.
             old.modulate(false, 0);
             self.merge(old);
+            self.saved.take_over(&mut old.saved);
         }
     }
 
