@@ -59,15 +59,11 @@ fn speed_truncates_48v_minus_24_to_whole_semitones_and_reads_1x_at_zero() {
 
 #[test]
 fn speed_reads_the_semitones_the_engine_plays_on_every_grid_step() {
-    // `speed_semitones` is the engine's law, trunc(fma_f32(v, 48, −24)): on each step v = f32(k/48) the text names the
-    // semitones the pad plays, which is k − 24 except at k = 16, 19, 22 (−7, −4, −1) and k = 25, 28 … 40 (0, 3 … 15).
+    // `speed_semitones` is the engine's law: on each step v = f32(k/48) the text names the semitones the pad plays,
+    // k − 24 (0.0.36; the fused law misread nine of them).
     for k in 0..=48u32 {
         let v = k as f32 / 48.0;
-        let n = match k {
-            16 | 19 | 22 => k as i32 - 23,
-            25 | 28 | 31 | 34 | 37 | 40 => k as i32 - 25,
-            _ => k as i32 - 24,
-        };
+        let n = k as i32 - 24;
         assert_eq!(speed_semitones(v), n, "the premise, k = {k}");
         let want = match n {
             0 => "Speed: 1.0x".to_owned(),

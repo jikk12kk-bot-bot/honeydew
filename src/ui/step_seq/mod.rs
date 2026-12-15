@@ -785,8 +785,7 @@ pub(crate) fn row_headers(
     multi.retain(|&r| r < pads.count());
     let two_id = id.with("two-finger tap");
     let mut two: gesture::TwoFingerHold = ui.data(|d| d.get_temp(two_id)).unwrap_or_default();
-    let (events, now) = ui.input(|i| (i.events.clone(), i.time));
-    let held_two = two.feed(&events, now, m.u(gesture::CALM_U));
+    let held_two = two.feed_ui(ui, m.u(gesture::CALM_U));
     let two_down = two.active();
     if two_down {
         ui.data_mut(|d| d.insert_temp::<Option<RowHold>>(hold_id, None));

@@ -29,7 +29,7 @@ const PAN: Display = Display::Pan {
 pub static DRUM_SLOT_PARAMS: &[P] = &[
     P::cont("Level", 0.8531, LEVEL),
     P::cont("Pan", 0.5, PAN),
-    // −24 … +24 semitones in 49 steps: the audio's f32 fused step.
+    // −24 … +24 semitones in 49 steps, each its own (the audio's `speed_semitones`).
     P::cont(
         "Speed",
         0.5,

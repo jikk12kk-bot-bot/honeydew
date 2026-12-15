@@ -1103,6 +1103,7 @@ impl AudioRenderer for SongAudioEngine {
                 }
             } else if self.playing {
                 self.advance(frames as u64);
+                self.saved_played(frames as u64);
                 // A loop end on the call's last frame wraps now, not in the next call.
                 self.wrap_at_loop_end();
             }

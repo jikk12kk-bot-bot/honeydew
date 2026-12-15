@@ -1,7 +1,6 @@
 use honeydew_audio::sample_edit::{
     SUMMARY_FRAMES, clear, copy_to, delete_space, duplicate, fade_in, fade_out, frame_at,
-    insert_silence, move_to, normalize, peaks, speed_ratio, speed_semitones, speed_step,
-    speed_value, summarize, trim,
+    insert_silence, move_to, normalize, peaks, speed_ratio, speed_semitones, summarize, trim,
 };
 
 /// A stereo buffer: left 1, 2, 3…, right the negatives.
@@ -49,39 +48,29 @@ fn a_reversed_sample_is_edited_by_reversing_around_the_op() {
     assert_eq!(left(&ch), [1.0, 2.0, 3.0, 4.0, 5.0, 4.0, 5.0, 6.0]);
 }
 
-/// s = trunc(fma_f32(v, 48, −24)) at v = f32(k/48) is k − 24 except at these k.
-const FUSED: [(u32, i32); 9] = [
-    (16, -7),
-    (19, -4),
-    (22, -1),
-    (25, 0),
-    (28, 3),
-    (31, 6),
-    (34, 9),
-    (37, 12),
-    (40, 15),
-];
-
-/// The semitones Speed plays at the stepped value v = f32(k/48), k = 0..=48.
+/// The semitones Speed plays at the stepped value v = f32(k/48), k = 0..=48: its own, k − 24 (0.0.36).
 fn stepped_semitones(k: u32) -> i32 {
-    FUSED
-        .iter()
-        .find(|(at, _)| *at == k)
-        .map_or(k as i32 - 24, |(_, s)| *s)
+    k as i32 - 24
 }
 
 #[test]
-fn speed_semitones_follow_the_fused_law_on_every_step() {
+fn every_speed_step_plays_its_own_semitone() {
     for k in 0..=48u32 {
         let v = k as f32 / 48.0;
         assert_eq!(speed_semitones(v), stepped_semitones(k), "k = {k}");
     }
-    // The odd steps by name: a plain multiply-then-subtract would give k − 24 there.
-    assert_eq!(speed_semitones(25.0 / 48.0), 0);
-    assert_eq!(speed_semitones(16.0 / 48.0), -7);
-    assert_eq!(speed_semitones(40.0 / 48.0), 15);
+    // The steps the fused law misread before 0.0.36: −8, −5, −2, +1, +4, … +16.
+    assert_eq!(speed_semitones(25.0 / 48.0), 1);
+    assert_eq!(speed_semitones(22.0 / 48.0), -2);
+    assert_eq!(speed_semitones(16.0 / 48.0), -8);
+    assert_eq!(speed_semitones(40.0 / 48.0), 16);
     assert_eq!(speed_semitones(0.0), -24);
     assert_eq!(speed_semitones(1.0), 24);
+    // Between steps it truncates toward 0; and a value 0.0.35 saved, an f32 beside its step, still reads its step.
+    assert_eq!(speed_semitones(36.6 / 48.0), 12);
+    assert_eq!(speed_semitones(11.4 / 48.0), -12);
+    assert_eq!(speed_semitones((25.0f32 / 48.0).next_up()), 1);
+    assert_eq!(speed_semitones((22.0f32 / 48.0).next_down()), -2);
 }
 
 #[test]
@@ -333,28 +322,4 @@ fn frame_at_clamps_negative_and_non_finite_input_to_frame_0() {
     assert_eq!(f(1.0, 0.0, 1.0), 0, "tempo 0");
     assert_eq!(f(0.0, 0.0, 1.0), 0, "0 / 0");
     assert_eq!(f(1.0, 120.0, 0.0), 0, "speed 0");
-}
-
-#[test]
-fn every_semitone_has_a_step_and_the_old_values_keep_theirs() {
-    // 0.0.35: each of the 49 steps plays its own semitone, k/48 or the f32 beside it.
-    for s in -24..=24 {
-        let v = speed_value(s);
-        assert_eq!(speed_semitones(v), s, "{s}");
-        assert_eq!(
-            (48.0 * v).round() as i32 - 24,
-            s,
-            "{s}: still its step's place on the knob"
-        );
-        assert!((v - (s + 24) as f32 / 48.0).abs() <= f32::EPSILON, "{s}");
-        // A drag, step or typed value on step k lands on it.
-        assert_eq!(speed_step((s + 24) as f32 / 48.0), v, "{s}");
-    }
-    // The ones that had no step: 1 (k = 25 read 0) and −2 (k = 22 read −1).
-    assert_eq!(speed_semitones(speed_value(1)), 1);
-    assert_eq!(speed_semitones(speed_value(-2)), -2);
-    // A value saved before is not moved: k/48 still reads as it did.
-    assert_eq!(speed_semitones(25.0 / 48.0), 0);
-    assert_eq!(speed_value(99), 1.0);
-    assert_eq!(speed_value(-99), 0.0);
 }

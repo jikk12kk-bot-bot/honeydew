@@ -253,7 +253,7 @@ fn every_step_text_shows_the_step_its_audio_plays() {
 
 #[test]
 fn the_fused_and_f64_pitch_steps_read_their_deviating_steps() {
-    // The semitone step at v = f32(k/48): the f32 fused step (pad Speed, DW Pitch, GMSynth TRNSP) reads k − 24
+    // The semitone step at v = f32(k/48): the f32 fused step (DW Pitch, GMSynth TRNSP) reads k − 24
     // but k = 16, 19, 22 → −7, −4, −1 and k = 25 … 40 (every 3rd) → 0 … 15; the f64 one (Slicer, GMSynth PITCH B) k = 1,
     // 2, 4, 8, 11, 13, 16, 19, 22 → k − 23 and k = 25 … 46 (every 3rd) → k − 25.
     for k in 0..=48 {
@@ -268,9 +268,10 @@ fn the_fused_and_f64_pitch_steps_read_their_deviating_steps() {
             25..=46 if (k - 25) % 3 == 0 => k - 25,
             _ => k - 24,
         };
+        // The pad Speed: each step its own semitone (0.0.36).
         assert_eq!(
             DRUM_SLOT_PARAMS[2].display_text(v),
-            plus(fused),
+            plus(k - 24),
             "Speed k {k}"
         );
         for (id, p, want) in [(1, 3, fused), (2, 28, fused), (2, 11, wide), (33, 1, wide)] {

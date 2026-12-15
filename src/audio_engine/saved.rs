@@ -7,7 +7,9 @@
 //!   or knob for [`LIVE_HOLD_S`] seconds, no input monitor, REC not armed), from the first chunk boundary after a jump
 //!   (Play, a seek, an edit's re-sync). A chunk saved in the first [`SETTLE_S`] seconds after the jump misses the tails
 //!   from before it: it is *early* (yellow on the ruler) and never played, and the next pass that saves it settled
-//!   replaces it. The start of the song needs no settling. Saving goes on with the button off.
+//!   replaces it. The start of the song needs no settling. A loop wrap is no jump (tails ring on into the loop's
+//!   start): the seconds count on across it, so the second pass settles the chunks the first saved early (0.0.36).
+//!   Saving goes on with the button off.
 //! - **Playing.** From a chunk boundary with the next [`AHEAD`] chunks saved, the engine stops rendering and the
 //!   chunks play. [`WARM`] chunks before the saved part ends, the engine jumps back in (a re-sync where it is) and
 //!   renders unheard, so the chunk after the saved part plays on from a warm engine without a seam. While chunks play,
@@ -205,8 +207,10 @@ pub(super) struct Player {
     mode: Mode,
     /// Its instruments and effects stood still while chunks played: a re-sync must come before it renders again.
     stale: bool,
-    /// The frame it has played on from since its last jump.
+    /// The frame it has played on from since its last jump, and the frames it has played since, loop wraps
+    /// included ([`settled`]).
     since: u64,
+    played: u64,
     /// The rendered frame until which something live goes on.
     live_until: u64,
     /// The chunk being saved, how far, and its frames (interleaved stereo).
@@ -256,6 +260,7 @@ impl Player {
             mode: Mode::Render,
             stale: false,
             since: 0,
+            played: 0,
             live_until: 0,
             saving: None,
             epoch: 0,
@@ -286,6 +291,7 @@ impl Player {
     /// the audio thread: the chunk buffers it lacks it takes from `old`.
     pub(super) fn take_over(&mut self, old: &mut Self) {
         (self.mode, self.stale, self.since) = (old.mode, old.stale, old.since);
+        self.played = old.played;
         (self.live_until, self.epoch) = (old.live_until, old.epoch);
         if self.keep.is_empty() {
             std::mem::swap(&mut self.keep, &mut old.keep);
@@ -371,10 +377,16 @@ impl SongAudioEngine {
         }
         let saved = &mut self.saved;
         (saved.since, saved.saving, saved.reading) = (self.frame, None, None);
+        saved.played = 0;
         if saved.mode != Mode::Render {
             saved.mode = Mode::Render;
         }
         saved.stale = false;
+    }
+
+    /// The transport played on `frames` (a loop wrap is no jump: they count on, [`settled`]).
+    pub(super) fn saved_played(&mut self, frames: u64) {
+        self.saved.played = self.saved.played.saturating_add(frames);
     }
 
     /// Something live (a key, a knob): nothing is saved or played from what was saved for a while.
@@ -453,7 +465,7 @@ impl SongAudioEngine {
                     self.reset_sound();
                     self.resync();
                     self.saved.stale = false;
-                    self.saved.since = self.frame;
+                    (self.saved.since, self.saved.played) = (self.frame, 0);
                 }
                 Heard::Engine
             }
@@ -551,8 +563,12 @@ impl SongAudioEngine {
         let chunk = self.frame / CHUNK as u64;
         let offset = (self.frame % CHUNK as u64) as usize;
         let frames = (frames.min(self.buffers[0].left.len())).min(self.buffers[0].right.len());
-        let settled = self.saved.since == 0
-            || chunk * CHUNK as u64 >= self.saved.since + (SETTLE_S * self.sample_rate) as u64;
+        let window = (SETTLE_S * self.sample_rate) as u64;
+        let settled = settled(
+            self.saved.since,
+            self.saved.played.saturating_sub(offset as u64),
+            window,
+        );
         let ok = on()
             && !paused()
             && self.rolling()
@@ -626,7 +642,6 @@ impl SongAudioEngine {
             return;
         }
         let kind = if settled { Kind::Ready } else { Kind::Early };
-        let window = (SETTLE_S * self.sample_rate) as u64;
         let (keep, side, layout) = (&self.saved.keep, &self.saved.keep_side, self.saved.layout);
         let at = match store.slots.iter().position(|slot| slot.chunk == chunk) {
             Some(at) => match (store.slots[at].kind, settled) {
@@ -668,6 +683,14 @@ impl SongAudioEngine {
         }
         store.version += 1;
     }
+}
+
+/// A chunk is settled (no tails from before the last jump missing) when the jump was to the song's start (`since`
+/// 0), or the transport had played `window` frames since it by the chunk's start (`played`), loop wraps included: a
+/// chunk after a wrap hears the tails of the loop's end, as every later pass does. (Counting from the jump's frame, as
+/// before 0.0.36, kept the loop's first seconds early, yellow on the ruler, at every pass.)
+fn settled(since: u64, played: u64, window: u64) -> bool {
+    since == 0 || played >= window
 }
 
 /// What an edit changes in what was saved ([`changes`]).
@@ -1135,6 +1158,19 @@ mod tests {
         let mut master = song.clone();
         master.channels[0].rack.add(4);
         assert_eq!(changes(&last, &master).unwrap().hold, Some(None));
+    }
+
+    #[test]
+    fn a_loops_first_seconds_settle_on_its_second_pass() {
+        let (window, chunk) = (96_000, CHUNK as u64);
+        // Play at a loop starting at bar 5 (frame 480 000): its first 2 s are early on the first pass…
+        assert!(!settled(480_000, 0, window));
+        assert!(!settled(480_000, 11 * chunk, window));
+        assert!(settled(480_000, 12 * chunk, window));
+        // …and on the next pass, back at the loop's start, the frames played count on: settled.
+        assert!(settled(480_000, 40 * chunk, window));
+        // A Play at the song's start needs no settling.
+        assert!(settled(0, 0, window));
     }
 
     #[test]
