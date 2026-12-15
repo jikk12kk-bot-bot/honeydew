@@ -59,15 +59,16 @@ pub fn panel() -> Option<Panel> {
 /// The pages' tabs.
 const TAB_NAMES: &str = "RANDOM · MODULATORS · BASE · SEED";
 
-/// `New seed` pressed: a random seed, and the button back up.
+/// `New seed` pressed: one random seed per press. The button stays down while held and comes up on release (it is
+/// momentary), so a hold draws once: before 0.0.36 the hook put it back up at once, the held button went down again
+/// the next frame, and a hold drew a new seed every frame.
 fn new_seed(module: &mut ModuleInstance, _: &mut PanelState, edited: &[u32]) -> Vec<usize> {
     let pressed = module.params.get(NEW_SEED).is_some_and(|&v| v >= 0.5);
     if !edited.contains(&NEW) || !pressed {
         return Vec::new();
     }
     crate::ui::modules_browser::new_seed(&mut module.params);
-    module.params[NEW_SEED] = 0.0;
-    vec![SEED, NEW_SEED]
+    vec![SEED]
 }
 
 #[cfg(test)]
@@ -143,3 +144,32 @@ pub const REFERENCE: Reference = Reference {
         },
     ],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panels::{PanelState, panel_for};
+
+    #[test]
+    fn a_held_new_seed_draws_once() {
+        let mut module = ModuleInstance::new(49, 2);
+        let mut state = PanelState::new(panel_for(49).unwrap());
+        // A value no draw gives, to see whether one happened.
+        const MARK: f32 = -1.0;
+        module.params[SEED] = MARK;
+        // The press: the button goes down, a seed is drawn and the button stays down.
+        module.params[NEW_SEED] = 1.0;
+        assert_eq!(new_seed(&mut module, &mut state, &[NEW]), vec![SEED]);
+        assert_ne!(module.params[SEED], MARK);
+        assert_eq!(module.params[NEW_SEED], 1.0);
+        // Held: no edit, no draw, frame after frame.
+        module.params[SEED] = MARK;
+        for _ in 0..30 {
+            assert!(new_seed(&mut module, &mut state, &[]).is_empty());
+        }
+        // The release: the button comes up, no draw.
+        module.params[NEW_SEED] = 0.0;
+        assert!(new_seed(&mut module, &mut state, &[NEW]).is_empty());
+        assert_eq!(module.params[SEED], MARK);
+    }
+}

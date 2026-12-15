@@ -1,8 +1,14 @@
-# Honeydew 0.0.36: drum Pitch is plain semitones, and the two-finger hold keeps working
+# Honeydew 0.0.36: drum Pitch is plain semitones, one seed per press, a loop settles its saved playback, and the two-finger hold keeps working
 
 ## Drum pads and audio clips
 - **Pitch is just pitch now.** Each of its 49 steps plays and shows its own semitone, from −24 to +24, while you drag and after you let go. Before, a rounding quirk made 9 steps (−8, −5, −2, +1, +4, +7, +10, +13 and +16) play and read as their neighbour. 0.0.35 only half fixed it, so dragging still showed 0, 0, −1, −1, −3 and jumped to −2 on release.
 - A pad or audio clip saved at one of those 9 steps now plays the semitone its knob shows, one semitone away from before.
+
+## Humanizer
+- **New seed is a plain button.** One press draws one new seed. Before, holding it drew a new seed every frame until you let go.
+
+## Saved playback
+- **A loop's first seconds no longer stay yellow.** The seconds after Play are saved *early* (yellow) because they miss the tails from before. On a loop they stayed yellow at every pass, so they never played from the saved chunks. A loop wrap is not a jump, though: the tails of the loop's end ring on into its start. So the time played now counts on across the wrap, and the second pass saves those chunks green.
 
 ## Multi-select
 - **The two-finger hold on the track headers (and the step sequencer's pad headers) no longer stops working.** If a finger lifted while another screen was open, such as Settings, an editor or a dialog, the hold never saw it lift. From then on, every two-finger hold read as three fingers and did nothing until the app restarted. Now it forgets fingers whose lift it missed.
