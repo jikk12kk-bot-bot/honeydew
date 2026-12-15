@@ -756,7 +756,7 @@ fn sub_slider(
     let id = Id::new("mini_mixer").with((row.channel, row.lane, SLIDER));
     let control = Control {
         menu: ParamMenu::bound(links::has(&linked, target.instance_id, target.param)),
-        fine_tune: crate::ui::fine_tune::module_param(spec),
+        fine_tune: crate::ui::fine_tune::module_param(&spec),
         value_above: Some(Align::Min),
         ..Control::new(id, r, "", ink, spec.default)
     };
