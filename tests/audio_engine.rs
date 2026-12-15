@@ -1575,7 +1575,8 @@ mod slicer {
         let (song, _) = song(Some(0.25));
         let cache = cache(&song, &four_bursts());
         let mut engine = SongAudioEngine::with_samples(&song, RATE, &cache).unwrap();
-        for (key, sounds) in [(47, false), (48, true), (49, true), (51, true), (52, false)] {
+        // Every key plays a slice (0.0.35): 47 the last, 52 the first again.
+        for (key, sounds) in [(47, true), (48, true), (49, true), (51, true), (52, true)] {
             engine.seek(0);
             engine.note_on(1, key, 1.0);
             let out = left(&mut engine, 11_025);

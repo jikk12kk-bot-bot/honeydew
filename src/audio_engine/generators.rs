@@ -170,9 +170,14 @@ pub(super) fn build(
             instrument.set_tempo_bpm(tempo_bpm);
             let mut wrapped = InstrumentModule::new(instrument, max_block);
             wrapped.origin = origin.finish();
-            // `ADD1`: the reader keeps low ≤ high and low ≥ 0; a negative high hears nothing.
+            // `ADD1`: the reader keeps low ≤ high and low ≥ 0; a negative high hears nothing. The Slicer's low is its
+            // first note, not a limit: it plays every key (0.0.35, [`crate::ui::rack::key_range`]).
             let (low, high) = (module.file.key_low, module.file.key_high);
-            wrapped.keys = (low.max(0) as u8, high.max(0) as u8);
+            wrapped.keys = if module.type_id == 33 {
+                (0, 127)
+            } else {
+                (low.max(0) as u8, high.max(0) as u8)
+            };
             Some((module.instance_id, wrapped))
         })
         .collect()

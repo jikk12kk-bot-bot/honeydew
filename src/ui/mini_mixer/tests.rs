@@ -597,6 +597,45 @@ fn pan_and_level_follow_the_finger_one_to_one_and_a_double_tap_resets_them() {
     assert_eq!(rig.song.channels[0].params.0[1], 0.5);
 }
 
+#[test]
+fn level_and_pan_offer_fine_tune_control_and_its_pick_reaches_the_app() {
+    // 0.0.35: as the mixer's, the level's and the pan's menus end with `Fine tune control`; mute's has none.
+    let menu = |id: NodeId| {
+        let mut rig = Rig::new(true);
+        let at = part(RowKind::Primary, 1, id).center();
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        rig.frame(vec![Event::PointerMoved(at)]);
+        rig.frame(vec![button(true)]);
+        rig.frame(vec![button(false)]);
+        rig.frame(vec![]);
+        let texts = rig.texts();
+        assert!(
+            texts.iter().any(|t| t.0 == "Add automation track"),
+            "the menu is open"
+        );
+        let item = (texts.iter())
+            .find(|t| t.0 == "Fine tune control")
+            .map(|t| t.3.center());
+        (rig, item)
+    };
+    assert!(menu(MUTE).1.is_none());
+    for (id, param) in [(LEVEL, 0), (PAN, 1)] {
+        let (mut rig, item) = menu(id);
+        rig.touch = None;
+        rig.tap(item.expect("Fine tune control"));
+        let pick = rig
+            .touch
+            .map(|(channel, t)| (channel, t.target.param, t.pick));
+        let fine = Some(crate::ui::ctrl_menu::CtrlAction::FineTune);
+        assert_eq!(pick, Some((1, param, fine)), "{id}");
+    }
+}
+
 fn peak(channel: usize, left: f32, right: f32) -> ModuleMeter {
     ModuleMeter {
         key: ModuleKey {

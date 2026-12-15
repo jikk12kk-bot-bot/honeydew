@@ -373,6 +373,9 @@ mod tests {
         assert_eq!(firsts(channel), [48]);
         channel.rack.modules[0].file.key_low = 60;
         assert_eq!(firsts(channel), [60]);
+        // The first note is not a limit (0.0.35): the keyboard and the piano roll offer every key.
+        let range = crate::ui::rack::key_range(&channel.rack.modules[0]);
+        assert_eq!(range, Some((0, 127)));
     }
 
     /// A Slicer channel (channel 1) whose loop has a burst every 100 ms for `seconds`: 10 slices a second.

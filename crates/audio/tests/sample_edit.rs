@@ -1,6 +1,7 @@
 use honeydew_audio::sample_edit::{
     SUMMARY_FRAMES, clear, copy_to, delete_space, duplicate, fade_in, fade_out, frame_at,
-    insert_silence, move_to, normalize, peaks, speed_ratio, speed_semitones, summarize, trim,
+    insert_silence, move_to, normalize, peaks, speed_ratio, speed_semitones, speed_step,
+    speed_value, summarize, trim,
 };
 
 /// A stereo buffer: left 1, 2, 3…, right the negatives.
@@ -332,4 +333,28 @@ fn frame_at_clamps_negative_and_non_finite_input_to_frame_0() {
     assert_eq!(f(1.0, 0.0, 1.0), 0, "tempo 0");
     assert_eq!(f(0.0, 0.0, 1.0), 0, "0 / 0");
     assert_eq!(f(1.0, 120.0, 0.0), 0, "speed 0");
+}
+
+#[test]
+fn every_semitone_has_a_step_and_the_old_values_keep_theirs() {
+    // 0.0.35: each of the 49 steps plays its own semitone, k/48 or the f32 beside it.
+    for s in -24..=24 {
+        let v = speed_value(s);
+        assert_eq!(speed_semitones(v), s, "{s}");
+        assert_eq!(
+            (48.0 * v).round() as i32 - 24,
+            s,
+            "{s}: still its step's place on the knob"
+        );
+        assert!((v - (s + 24) as f32 / 48.0).abs() <= f32::EPSILON, "{s}");
+        // A drag, step or typed value on step k lands on it.
+        assert_eq!(speed_step((s + 24) as f32 / 48.0), v, "{s}");
+    }
+    // The ones that had no step: 1 (k = 25 read 0) and −2 (k = 22 read −1).
+    assert_eq!(speed_semitones(speed_value(1)), 1);
+    assert_eq!(speed_semitones(speed_value(-2)), -2);
+    // A value saved before is not moved: k/48 still reads as it did.
+    assert_eq!(speed_semitones(25.0 / 48.0), 0);
+    assert_eq!(speed_value(99), 1.0);
+    assert_eq!(speed_value(-99), 0.0);
 }

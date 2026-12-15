@@ -3954,3 +3954,73 @@ mod grid {
         );
     }
 }
+
+/// 0.0.35: over the Displayer's background, the grid's rows stay see-through at every zoom. Zoomed out they were too
+/// thin for the background pass to know, and the light ones stayed solid.
+mod see_through {
+    use eframe::egui::{Context, LayerId, RawInput, Rect, pos2};
+
+    use super::sig;
+    use crate::metrics::{DEFAULT_UI_SCALE, Metrics};
+    use crate::theme::{Rgba, theme_by_id};
+    use crate::ui::UiCtx;
+    use crate::ui::piano_roll::notes::{Geom, GridSize};
+    use crate::ui::piano_roll::{Rows, paint_grid};
+    use crate::ui::views::displayer;
+
+    #[test]
+    fn the_rows_are_see_through_over_the_background_at_every_zoom() {
+        let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+        let u = m.u(1.0);
+        let theme = theme_by_id(0);
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let c = &theme.colors;
+        let backdrops = [c.background, c.control_fill, c.module_fill].map(|x| x.to_color32());
+        let rows = Rows {
+            light: std::array::from_fn(|k| [0, 2, 4, 5, 7, 9, 11].contains(&(k % 12))),
+            lit: [false; 128],
+            root: 0,
+        };
+        let grid = Rect::from_min_max(pos2(1.5 * u, 1.5 * u), pos2(1170.0, 700.0));
+        // From zoomed out (rows thinner than the background pass's 0.3 U) to zoomed in; U is 32 points here.
+        for row_u in [0.2, 0.25, 0.5, 1.0, 2.0] {
+            let g = Geom {
+                origin: pos2(grid.left(), grid.top() - 40.0 * row_u * u),
+                beat_w: 2.0 * u,
+                row_h: row_u * u,
+            };
+            let paint = |behind: bool| {
+                let ctx = Context::default();
+                let out = ctx.run(RawInput::default(), |ctx| {
+                    if behind {
+                        displayer::mark_behind(ctx);
+                    }
+                    let painter = ctx.layer_painter(LayerId::background());
+                    let color = Rgba::rgb(1.0, 0.0, 0.0);
+                    paint_grid(
+                        &painter,
+                        grid,
+                        &g,
+                        &rows,
+                        color,
+                        (sig(4, 4), GridSize::Auto),
+                        &cx,
+                    );
+                });
+                // Thicker than the lines between the rows and the 4 px bar marks.
+                displayer::solid_backdrops(&out.shapes, &backdrops, u, 6.0)
+            };
+            // Thinner than the background pass knows: a light row it would leave solid, but for the grid's own alpha.
+            if row_u < 0.3 {
+                assert!(
+                    !paint(false).is_empty(),
+                    "rows {row_u} U: the check sees them"
+                );
+            }
+            assert_eq!(paint(true), Vec::<Rect>::new(), "rows {row_u} U");
+        }
+    }
+}

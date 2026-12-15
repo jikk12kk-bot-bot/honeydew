@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use eframe::egui::{
     Align, Align2, Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
 };
-use honeydew_audio::sample_edit::speed_semitones;
+use honeydew_audio::sample_edit::{speed_semitones, speed_step};
 
 use crate::icons::IconId;
 use crate::metrics::{FontSize, Metrics};
@@ -808,7 +808,13 @@ fn control(
             let s = if spec.ctl == Ctl::Start { 0.5 } else { 1.0 };
             let param = |v| pspec.map_or_else(String::new, |s| s.display_text(v));
             let text = |v| text.map_or_else(|| param(v), |text| text(v));
-            widgets::strip_knob(ui, cx, &c, &mut slot.params[p], s, text).changed()
+            let changed = widgets::strip_knob(ui, cx, &c, &mut slot.params[p], s, text).changed();
+            // `Pitch`: a step dragged, stepped or typed to plays its own semitone (0.0.35): at nine of the 49 steps
+            // k/48 reads as a neighbour's, so 1, −2 and the others could not be picked.
+            if changed && spec.ctl == Ctl::Pitch {
+                slot.params[p] = speed_step(slot.params[p]);
+            }
+            changed
         }
         (Kind::Knob(_), None) => return held_knob(ui, cx, &c, spec.ctl, row, slot, state),
         (Kind::Icon, _) => {

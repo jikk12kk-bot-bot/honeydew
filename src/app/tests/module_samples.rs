@@ -344,11 +344,12 @@ fn the_rebuilt_slicer_slices_the_loop_at_its_cues_at_sensitivity_0() {
     assert_eq!(slices(&rig), cues);
     let song = rig.app.song.clone();
     assert!(sounds(&rig, &song, 48 + cues as u8 - 1));
-    assert!(!sounds(&rig, &song, 48 + cues as u8));
+    // Past the last slice the slices start over (0.0.35; before, it was silent).
+    assert!(sounds(&rig, &song, 48 + cues as u8));
 }
 
 /// Acceptance: a new Slicer channel, `LOAD SAMPLE`, a factory loop: its first slice sounds on key 48 (the default
-/// first note), and key 60 sounds slice 13.
+/// first note), and key 60 sounds slice 13; key 47, under the first note, its last slice (0.0.35: every key plays).
 #[test]
 fn a_new_slicer_on_a_factory_loop_plays_its_slices() {
     let mut rig = with_slicer();
@@ -356,7 +357,7 @@ fn a_new_slicer_on_a_factory_loop_plays_its_slices() {
     assert!(slices(&rig) > 13, "{}", slices(&rig));
     let song = rig.app.song.clone();
     assert!(sounds(&rig, &song, 48) && sounds(&rig, &song, 60));
-    assert!(!sounds(&rig, &song, 47));
+    assert!(sounds(&rig, &song, 47));
 }
 
 #[test]

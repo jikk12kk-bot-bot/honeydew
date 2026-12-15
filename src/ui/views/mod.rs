@@ -987,6 +987,9 @@ pub fn busy_look(ctx: &egui::Context, look: crate::project_files::export::Look) 
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(BUSY_LOOK), (pass, look)));
 }
 
+/// The busy screen's wave's width and height, U (at most half the screen wide).
+const BUSY_WAVE: [f32; 2] = [10.0, 1.6];
+
 /// The busy screen's stereo volume wave in `rect` (0.0.32): a bar a column from the middle line, the left channel's
 /// peak growing up and the right's down, each on a 48 dB scale. It is the export's progress: the render fills it in
 /// left to right, and the encoding brightens it behind a line across.
@@ -1116,13 +1119,15 @@ fn busy_screen(ctx: &egui::Context, cx: &UiCtx, title: &str, abort: bool) -> boo
                 );
             }
             painter.galley(at, galley, ink);
-            // An export's stereo volume wave under the title is its progress (0.0.32: no bar), its percentage under it.
+            // An export's stereo volume wave under the title is its progress (0.0.32: no bar), its percentage under it;
+            // [`BUSY_WAVE`] U (0.0.35: 16 × 4 U was too big).
             if let Some(look) = &look {
                 let m = cx.m;
-                let w = m.u(16.0).min(screen.width() * 0.7);
+                let [wide, high] = BUSY_WAVE;
+                let w = m.u(wide).min(screen.width() * 0.5);
                 let rect = egui::Rect::from_min_size(
-                    egui::pos2(screen.center().x - w / 2.0, below + m.u(1.0)),
-                    egui::vec2(w, m.u(4.0)),
+                    egui::pos2(screen.center().x - w / 2.0, below + m.u(0.8)),
+                    egui::vec2(w, m.u(high)),
                 );
                 busy_wave(&painter, rect, look, ink, m.t());
                 if let Some(p) = progress {

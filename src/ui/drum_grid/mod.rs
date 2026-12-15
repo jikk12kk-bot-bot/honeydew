@@ -116,6 +116,7 @@ use crate::ui::step_seq::{
     hit_color, hit_tints, lane_split, pop_in,
 };
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect};
+use crate::ui::views::displayer;
 use crate::ui::widgets::{self, SnapTouch};
 use crate::ui::{UiCtx, gesture, pinch_press, primary_down_live};
 use edit::{BEAT, Place};
@@ -1121,7 +1122,8 @@ impl DrumGridView {
         // A `controlFill` band per row from beat 0 or the grid's left edge, under the theme's horizontal grid line
         // (1 px of `background` by default) along its top.
         let left = l.snap(axis.x(0.0)).max(grid.left());
-        let fill = colors.control_fill.to_color32();
+        // See-through over the Displayer's background at every zoom (0.0.35).
+        let fill = displayer::backdrop(painter.ctx(), colors.control_fill.to_color32());
         let (h_ink, h_px) = (
             crate::theme::grid_h_ink(colors),
             crate::theme::grid_h_px(&cx.theme.options) * px,
@@ -1334,17 +1336,15 @@ impl DrumGridView {
         for s in first..last {
             let t = s as f64 * step;
             let even = (s / u64::from(sig.steps_per_beat())).is_multiple_of(2);
-            let fill = if even || t > loop_ticks {
+            let shade = if even || t > loop_ticks {
                 colors.control_fill
             } else {
                 colors.module_fill
             };
             let x = l.snap(axis.x(t))..=l.snap(axis.x(t + step)) - px;
-            painter.rect_filled(
-                Rect::from_x_y_ranges(x, values.y_range()),
-                0.0,
-                fill.to_color32(),
-            );
+            // See-through over the Displayer's background, however narrow the steps get zoomed out (0.0.35).
+            let fill = displayer::backdrop(painter.ctx(), shade.to_color32());
+            painter.rect_filled(Rect::from_x_y_ranges(x, values.y_range()), 0.0, fill);
         }
         graph_lane::drum_band(&painter, values, prop, cx);
         let tints = hit_tints(colors, color, prop);

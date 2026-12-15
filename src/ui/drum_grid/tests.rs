@@ -731,6 +731,8 @@ struct Rig {
     time: f64,
     actions: Vec<StepAction>,
     shapes: Vec<egui::epaint::ClippedShape>,
+    /// The Displayer's picture lies behind the views ([`crate::ui::views::displayer::mark_behind`]).
+    behind: bool,
 }
 
 impl Rig {
@@ -756,6 +758,7 @@ impl Rig {
             time: 0.0,
             actions: Vec::new(),
             shapes: Vec::new(),
+            behind: false,
         };
         for _ in 0..3 {
             rig.frame(vec![]);
@@ -788,8 +791,11 @@ impl Rig {
         };
         let (view, song, clip, remembered) =
             (&mut self.view, &self.song, self.clip, &mut self.remembered);
-        let mut action = None;
+        let (mut action, behind) = (None, self.behind);
         let output = self.ctx.run(raw, |ctx| {
+            if behind {
+                crate::ui::views::displayer::mark_behind(ctx);
+            }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ctx, |ui| {
@@ -975,6 +981,40 @@ fn the_graph_lane_lists_three_pages_and_bars_span_each_hit_of_the_current_row() 
     assert_eq!(rig.finals().last(), Some(&true));
     assert_eq!(rig.finals().iter().filter(|f| **f).count(), 1);
     assert_eq!(rig.remembered.velocity, 127);
+}
+
+#[test]
+fn over_the_displayers_background_the_grid_is_see_through_at_every_zoom() {
+    // 0.0.35, as the piano roll's: zoomed out, the graph lane's step columns got thinner than the background pass
+    // knows a backdrop by, and stayed solid over the picture. Each view draws its own backdrops see-through now.
+    let mut rig = Rig::new(notes_lane(&[drum(0, 0, 32.0)]));
+    rig.view.graph.open = true;
+    rig.frame(vec![]);
+    let key = *rig.view.views.keys().next().expect("the clip's view");
+    let c = theme_by_id(0).colors;
+    let backdrops = [c.background, c.control_fill, c.module_fill].map(|x| x.to_color32());
+    let solid = |rig: &Rig| {
+        let left = rig.view.last.unwrap().grid_left();
+        // On the grid (not the header column's sliders), thicker than the lines between rows.
+        let found =
+            crate::ui::views::displayer::solid_backdrops(&rig.shapes, &backdrops, 32.0, 6.0);
+        found
+            .into_iter()
+            .filter(|r| r.left() >= left)
+            .collect::<Vec<Rect>>()
+    };
+    // Zoomed all the way out: an 8-point step, thinner than 0.3 U.
+    for k in [K_RANGE[1], 0.5, 0.25] {
+        rig.view.views.get_mut(&key).unwrap().k = k;
+        rig.behind = false;
+        rig.frame(vec![]);
+        if k == K_RANGE[1] {
+            assert!(!solid(&rig).is_empty(), "the check sees the thin columns");
+        }
+        rig.behind = true;
+        rig.frame(vec![]);
+        assert_eq!(solid(&rig), Vec::<Rect>::new(), "k {k}");
+    }
 }
 
 #[test]

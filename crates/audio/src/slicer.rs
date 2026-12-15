@@ -484,13 +484,14 @@ impl Instrument for Slicer {
 
     fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
         let Some(sample) = &self.sample else { return };
-        let Some(k) = key.checked_sub(self.first).map(usize::from) else {
+        // Every key plays a slice (0.0.35; before, keys under the first note or past the last slice played nothing):
+        // the slices repeat up and down the keyboard from the first note, slice 0 on it.
+        let count = self.slices.len();
+        if count == 0 {
             return;
-        };
-        // Keys past the last slice play nothing.
-        let Some(&start) = self.slices.get(k) else {
-            return;
-        };
+        }
+        let k = (i32::from(key) - i32::from(self.first)).rem_euclid(count as i32) as usize;
+        let start = self.slices[k];
         let frames = sample.frames();
         let slice_end = self.slices.get(k + 1).copied().unwrap_or(frames);
         // MONO is on at any nonzero value.

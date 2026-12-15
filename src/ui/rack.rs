@@ -197,10 +197,13 @@ pub(crate) fn instrument(type_id: u16) -> Option<SynthKind> {
     SynthKind::ALL.into_iter().find(|s| s.type_id() == type_id)
 }
 
-/// The keys instrument module `module` plays, `None` for an effect. A plugin instrument plays every key.
+/// The keys instrument module `module` plays, `None` for an effect. A plugin instrument plays every key, and so does
+/// the Slicer, its slices repeating up and down from its first note (0.0.35; its `ADD1` low is that note).
 pub(crate) fn key_range(module: &ModuleInstance) -> Option<(i8, i8)> {
+    // The Slicer's type.
+    const SLICER: u16 = 33;
     match module.type_id {
-        crate::song::plugin::PLUGIN_INSTRUMENT => Some((0, 127)),
+        crate::song::plugin::PLUGIN_INSTRUMENT | SLICER => Some((0, 127)),
         t => instrument(t).map(|_| (module.file.key_low, module.file.key_high)),
     }
 }
