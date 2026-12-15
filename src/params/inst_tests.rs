@@ -710,10 +710,10 @@ fn drum_slot_params_follow_sections_2_11_and_3_2() {
         [slot(2, 0.0), slot(2, 0.5), slot(2, 1.0)],
         ["-24", "0", "+24"]
     );
-    // The f32 fused step: k = 25 plays and reads 0, k = 26 +2.
+    // Every step is its own semitone: k = 25 reads +1, k = 26 +2.
     assert_eq!(
         [slot(2, menu_value(25, 49)), slot(2, menu_value(26, 49))],
-        ["0", "+2"]
+        ["+1", "+2"]
     );
     assert_eq!([slot(5, 0.25), slot(9, 1.0)], ["25", "100"]);
     // Sample Start: the signed square (`drum_sample_start_is_a_signed_square`).
