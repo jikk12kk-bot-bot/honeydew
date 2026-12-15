@@ -7,36 +7,13 @@
 
 use std::ops::Range;
 
-/// The Speed slot param in semitones: s = trunc(fma_f32(v, 48, −24)), one fused multiply-add in f32. Pad playback,
-/// the Speed texts, an audio clip's source length (`CLHd`@28) and the
-/// waveform draw all read it. At the steps v = f32(k/48) it is k − 24, except k = 16, 19, 22 (−7, −4, −1) and k = 25,
-/// 28, 31, 34, 37, 40 (0, 3, 6, 9, 12, 15), where the single rounding lands just inside the integer; a multiply then
-/// a subtract would round twice and give k − 24 everywhere.
+/// The Speed slot param (a drum pad's or an audio clip's `Pitch`) in semitones: s = trunc(48·v − 24) in f32, a
+/// multiply then a subtract. Pad playback, the Speed texts, an audio clip's source length (`CLHd`@28) and the waveform
+/// draw all read it. Each of the 49 steps v = f32(k/48) plays its own semitone, k − 24 (0.0.36; before, one fused
+/// multiply-add landed just inside the integer at k = 16, 19, 22 and 25, 28, …, 40, so −8, −5, −2, +1, +4, +7, +10, +13
+/// and +16 had no step and those steps played a neighbour's semitone). Between steps it still truncates toward 0.
 pub fn speed_semitones(speed: f32) -> i32 {
-    48.0f32.mul_add(speed, -24.0).trunc() as i32
-}
-
-/// The Speed slot param that plays `semitones` (−24 … 24, clamped) by [`speed_semitones`]: f32((s + 24)/48), or the
-/// f32 next to it where the fused law lands just inside the integer (k = 16, 19, 22: one below; k = 25, 28, …, 40: one
-/// above). So every semitone has a step (0.0.35: −8, −5, −2, 1, 4, 7, 10, 13 and 16 had none, their steps reading as
-/// a neighbour's) and a value saved before plays as it did.
-pub fn speed_value(semitones: i32) -> f32 {
-    let s = semitones.clamp(-24, 24);
-    let mut v = (s + 24) as f32 / 48.0;
-    for _ in 0..8 {
-        match speed_semitones(v).cmp(&s) {
-            std::cmp::Ordering::Less => v = v.next_up(),
-            std::cmp::Ordering::Greater => v = v.next_down(),
-            std::cmp::Ordering::Equal => break,
-        }
-    }
-    v
-}
-
-/// `speed` on its nearest of the 49 steps, as [`speed_value`] gives it: what a knob's drag, step or typed value
-/// lands on (k/48 itself reads as a neighbour's semitone at nine steps).
-pub fn speed_step(speed: f32) -> f32 {
-    speed_value((48.0 * speed.clamp(0.0, 1.0)).round() as i32 - 24)
+    (48.0 * speed - 24.0).trunc() as i32
 }
 
 /// The Speed slot param as a playback-rate ratio: exp2f(s · 1/12) in f32, with s = [`speed_semitones`] and 1/12 the

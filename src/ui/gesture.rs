@@ -360,9 +360,31 @@ pub struct TwoFingerHold {
     touches: Vec<(eframe::egui::TouchId, Pos2, f64, bool, bool)>,
     /// The hold was handed out: not again until every finger is up.
     fired: bool,
+    /// The frame it was last fed in ([`Self::feed_ui`]).
+    frame: Option<u64>,
 }
 
 impl TwoFingerHold {
+    /// This frame's input from `ui` ([`Self::feed`]), its fingers first squared with the screen's ([`Self::settle`]).
+    pub fn feed_ui(&mut self, ui: &eframe::egui::Ui, calm: f32) -> Option<(Pos2, Pos2)> {
+        let (events, now, touching) = ui.input(|i| (i.events.clone(), i.time, i.any_touches()));
+        self.settle(ui.ctx().cumulative_frame_nr(), touching);
+        self.feed(&events, now, calm)
+    }
+
+    /// Forgets the fingers whose lift it may have missed (0.0.36): every one when frames went by unfed (its view was
+    /// not drawn: Settings, an editor, a dialog over it) or no finger touches the screen now (`touching`). Before, a
+    /// finger lifted while it was not fed stayed down for it, so every two-finger hold after read as three fingers
+    /// and none came, until the app restarted.
+    pub fn settle(&mut self, frame: u64, touching: bool) {
+        let gap = self.frame.is_some_and(|last| frame > last + 1);
+        if gap || !touching {
+            self.touches.clear();
+            self.fired = false;
+        }
+        self.frame = Some(frame);
+    }
+
     /// This frame's `events` at input time `now`, `calm` points the calm zone's radius: the two points on a hold.
     pub fn feed(
         &mut self,
@@ -493,6 +515,36 @@ mod two_tap_tests {
         assert_eq!(two.feed(&[], 6.0, 5.0), None);
         two.feed(&[touch(8, Start, 0.0, 40.0)], 6.0, 5.0);
         assert_eq!(two.feed(&[], 7.0, 5.0), None);
+    }
+
+    #[test]
+    fn a_finger_lifted_while_it_was_not_fed_does_not_block_the_next_hold() {
+        // 0.0.36: a finger goes down on the headers, Settings opens over them and the finger lifts there, unseen.
+        use TouchPhase::Start;
+        let held = |two: &mut TwoFingerHold, frame: u64, at: f64| {
+            two.settle(frame, true);
+            two.feed(&[touch(2, Start, 10.0, 10.0), touch(3, Start, 10.0, 90.0)], at, 5.0);
+            two.settle(frame + 1, true);
+            two.feed(&[], at + 0.6, 5.0)
+        };
+        let both = Some((pos2(10.0, 10.0), pos2(10.0, 90.0)));
+        let mut two = TwoFingerHold::default();
+        two.settle(1, true);
+        two.feed(&[touch(1, Start, 50.0, 50.0)], 0.0, 5.0);
+        // Back on the headers frames later: the lost finger is forgotten, two fingers hold.
+        assert_eq!(held(&mut two, 9, 5.0), both);
+        // And when the frames ran on but no finger touches the screen.
+        let mut two = TwoFingerHold::default();
+        two.settle(1, true);
+        two.feed(&[touch(1, Start, 50.0, 50.0)], 0.0, 5.0);
+        two.settle(2, false);
+        two.feed(&[], 0.1, 5.0);
+        assert_eq!(held(&mut two, 3, 5.0), both);
+        // Before the fix the same fingers read as three: no hold.
+        let mut stuck = TwoFingerHold::default();
+        stuck.feed(&[touch(1, Start, 50.0, 50.0)], 0.0, 5.0);
+        stuck.feed(&[touch(2, Start, 10.0, 10.0), touch(3, Start, 10.0, 90.0)], 5.0, 5.0);
+        assert_eq!(stuck.feed(&[], 5.6, 5.0), None);
     }
 }
 

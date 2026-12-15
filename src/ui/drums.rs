@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use eframe::egui::{
     Align, Align2, Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
 };
-use honeydew_audio::sample_edit::{speed_semitones, speed_step};
+use honeydew_audio::sample_edit::speed_semitones;
 
 use crate::icons::IconId;
 use crate::metrics::{FontSize, Metrics};
@@ -324,7 +324,7 @@ fn page_specs(page: StripPage) -> &'static [Spec] {
     }
 }
 
-/// `Pitch`'s text: the slot's Speed step trunc(48v − 24) by the audio's fused law, a plain integer.
+/// `Pitch`'s text: the semitones the pad plays ([`speed_semitones`]), a plain integer: one a step, while dragged too.
 pub fn pitch_text(v: f32) -> String {
     speed_semitones(v).to_string()
 }
@@ -808,13 +808,7 @@ fn control(
             let s = if spec.ctl == Ctl::Start { 0.5 } else { 1.0 };
             let param = |v| pspec.map_or_else(String::new, |s| s.display_text(v));
             let text = |v| text.map_or_else(|| param(v), |text| text(v));
-            let changed = widgets::strip_knob(ui, cx, &c, &mut slot.params[p], s, text).changed();
-            // `Pitch`: a step dragged, stepped or typed to plays its own semitone (0.0.35): at nine of the 49 steps
-            // k/48 reads as a neighbour's, so 1, −2 and the others could not be picked.
-            if changed && spec.ctl == Ctl::Pitch {
-                slot.params[p] = speed_step(slot.params[p]);
-            }
-            changed
+            widgets::strip_knob(ui, cx, &c, &mut slot.params[p], s, text).changed()
         }
         (Kind::Knob(_), None) => return held_knob(ui, cx, &c, spec.ctl, row, slot, state),
         (Kind::Icon, _) => {

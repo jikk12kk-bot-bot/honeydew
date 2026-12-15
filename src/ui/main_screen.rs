@@ -877,8 +877,7 @@ impl MainScreen {
         // and menu.
         self.multi
             .retain(|id| app.song.channels.iter().any(|c| c.id == *id));
-        let (events, now) = ui.input(|i| (i.events.clone(), i.time));
-        let two = self.two.feed(&events, now, m.u(gesture::CALM_U));
+        let two = self.two.feed_ui(ui, m.u(gesture::CALM_U));
         if self.two.active() {
             self.hold = None;
             ui.ctx().request_repaint();

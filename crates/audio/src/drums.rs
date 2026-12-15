@@ -471,7 +471,7 @@ impl PadSampler {
         };
         let pan = 2.0 * params[PAN] - 1.0;
         let out = [level * (1.0 - pan.max(0.0)), level * (1.0 + pan.min(0.0))];
-        // Speed: exp2f(s/12), s = trunc(fma_f32(v, 48, −24)) whole semitones.
+        // Speed: exp2f(s/12), s = trunc(48v − 24) whole semitones.
         let step = speed_ratio(params[SPEED]) * self.bend * rate * f64::from(sample.sample_rate())
             / f64::from(self.sample_rate);
         let (decay, sustain, release) = (

@@ -613,11 +613,12 @@ fn speed_truncates_between_steps() {
     assert!(close(period_at(11.4 / 48.0), 200.0, 0.2));
     assert!(close(period_at(24.9 / 48.0), 100.0, 0.1));
     assert!(close(period_at(23.1 / 48.0), 100.0, 0.1));
-    // The fused law at the steps: k = 25 plays 0 semitones and k = 40 plays +15, not +1 and +16.
-    assert!(close(period_at(25.0 / 48.0), 100.0, 0.1));
-    let fifteen = 100.0 / (15.0f32 / 12.0).exp2();
+    // Each step plays its own semitone (0.0.36; the fused law played k = 25 at 0 and k = 40 at +15).
+    let one = 100.0 / (1.0f32 / 12.0).exp2();
+    assert!(close(period_at(25.0 / 48.0), one, 0.1));
+    let sixteen = 100.0 / (16.0f32 / 12.0).exp2();
     assert!(
-        close(period_at(40.0 / 48.0), fifteen, 0.1),
+        close(period_at(40.0 / 48.0), sixteen, 0.1),
         "{}",
         period_at(40.0 / 48.0)
     );
