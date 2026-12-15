@@ -147,6 +147,55 @@ pub fn backdrop_alpha(ctx: &egui::Context) -> f32 {
     }
 }
 
+/// `color` as a view's backdrop fill (0.0.35): times [`backdrop_alpha`]. Every editor paints its rows, lanes and
+/// columns through this, so they stay see-through over the background at every zoom: the after-the-fact pass in
+/// [`behind`] only knows a backdrop by its size, and a row zoomed out thinner than [`BACKDROP_THICK`] stayed solid.
+pub fn backdrop(ctx: &egui::Context, color: Color32) -> Color32 {
+    color.gamma_multiply(backdrop_alpha(ctx))
+}
+
+/// Tests: the picture lies behind the views this pass, as [`under_views`] notes it with a background shown.
+#[cfg(test)]
+pub fn mark_behind(ctx: &egui::Context) {
+    let pass = Some(ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.insert_temp(Id::new(BEHIND), pass));
+}
+
+/// Tests: the fills of `shapes` the background pass ([`behind`]) would leave solid over the picture though they are a
+/// view's backdrop: a fill of one of `backdrops` (the theme's background, control and module colours) [`BACKDROP_LONG`]
+/// long one way and, the other, at least `min_px` points (thicker than the lines between rows) but thinner than
+/// [`BACKDROP_THICK`], `u` points a U. Thicker ones the pass makes see-through itself; these each view must draw
+/// through [`backdrop`]. An editor drawn with [`mark_behind`] must leave none, at any zoom (0.0.35).
+#[cfg(test)]
+pub fn solid_backdrops(
+    shapes: &[egui::epaint::ClippedShape],
+    backdrops: &[Color32],
+    u: f32,
+    min_px: f32,
+) -> Vec<Rect> {
+    fn walk(shape: &Shape, missed: &dyn Fn(&egui::epaint::RectShape) -> bool, out: &mut Vec<Rect>) {
+        match shape {
+            Shape::Vec(shapes) => {
+                for s in shapes {
+                    walk(s, missed, out);
+                }
+            }
+            Shape::Rect(r) if missed(r) => out.push(r.rect),
+            _ => {}
+        }
+    }
+    let missed = |r: &egui::epaint::RectShape| {
+        let (w, h) = (r.rect.width(), r.rect.height());
+        let thin = w.min(h) >= min_px && w.min(h) < u * BACKDROP_THICK;
+        thin && w.max(h) >= u * BACKDROP_LONG && r.brush.is_none() && backdrops.contains(&r.fill)
+    };
+    let mut out = Vec::new();
+    for s in shapes {
+        walk(&s.shape, &missed, &mut out);
+    }
+    out
+}
+
 /// Each frame before the views: loads what the settings show and moves the video to the transport (`tick` at `bpm`).
 pub fn frame(
     state: &mut State,

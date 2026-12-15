@@ -41,6 +41,32 @@ fn range(params: &[f32]) -> (f32, f32) {
     (a.min(b), a.max(b))
 }
 
+/// The bands as runs `(first, last)` of neighbours with the same level. Low down several bands are narrower than one
+/// of the detector's bins (23 Hz at 48 kHz) and read the same one, so their levels go up in steps (0.0.34 drew a
+/// steep step at the bottom end); a run is drawn as one point ([`run_hz`]).
+fn runs(level: &dyn Fn(usize) -> f32) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::with_capacity(BANDS);
+    for k in 0..BANDS {
+        match runs.last_mut() {
+            Some(run) if level(run.1) == level(k) => run.1 = k,
+            _ => runs.push((k, k)),
+        }
+    }
+    runs
+}
+
+/// Where run `a..=b` is drawn: its middle on the log axis, but the first at 20 Hz and the last at the top band, so the
+/// line still spans the display.
+fn run_hz(a: usize, b: usize) -> f32 {
+    if a == 0 {
+        band_hz(0)
+    } else if b == BANDS - 1 {
+        band_hz(b)
+    } else {
+        (band_hz(a) * band_hz(b)).sqrt()
+    }
+}
+
 /// The display: grid, the range's shade, the reductions, the input and output levels, the threshold and the clip.
 fn graph(
     ui: &mut Ui,
@@ -121,10 +147,19 @@ fn graph(
             l if l.is_finite() => l,
             _ => FLOOR_DB,
         };
+        // A point per run of bands that read the same bin, so the low end slopes instead of stepping.
+        let spans = runs(&level);
         let line = |shift: &dyn Fn(usize) -> f32| -> Vec<_> {
-            (0..BANDS)
-                .map(|k| pos2(x_of(band_hz(k)), y_of(level(k) - shift(k))))
-                .collect()
+            let point = |&(a, b): &(usize, usize)| {
+                let mean = (a..=b).map(shift).sum::<f32>() / (b - a + 1) as f32;
+                pos2(x_of(run_hz(a, b)), y_of(level(a) - mean))
+            };
+            let mut points: Vec<_> = spans.iter().map(point).collect();
+            // One run (all silent): from end to end still.
+            if let [only] = points[..] {
+                points.push(pos2(rect.right(), only.y));
+            }
+            points
         };
         let faint = Stroke::new(m.u(FAINT_U), ink.gamma_multiply(0.45));
         painter.add(Shape::line(line(&|_| 0.0), faint));
@@ -159,6 +194,30 @@ fn graph(
     Vec::new()
 }
 
+/// Why an Analyzer after it can read a hit lower than the display does (0.0.35).
+const ABOUT: &str = "This display reads each hit as the Ceiling does. An Analyzer after it averages over its own \
+     window and Reactivity, so short hits such as hi-hats can read lower there: that is not extra cutting.";
+
+/// The RANGE page's note ([`ABOUT`]), wrapped, faint, in 6 pt.
+fn about(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    _id: Id,
+    rect: Rect,
+    _module: &mut ModuleInstance,
+    _state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let m = cx.m;
+    let inner = rect.shrink(m.u(0.15));
+    let font = m.font_id(FontSize::Pt6);
+    let color = ink.gamma_multiply(0.7);
+    let painter = ui.painter().with_clip_rect(rect);
+    let galley = painter.layout(ABOUT.to_string(), font, color, inner.width());
+    painter.galley(inner.left_top(), galley, color);
+    Vec::new()
+}
+
 /// Pages `CEILING` (0), `TIME` (1) and `RANGE` (2).
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
@@ -184,7 +243,11 @@ pub(in crate::panels) fn panel() -> Panel {
         hstack([
             knob(10, "Low").p(LOW),
             knob(11, "High").p(HIGH),
-            vstack([toggle_right(12, "Delta").p(DELTA).h(Size::U(1.25))]).w(Size::U(3.0)),
+            vstack([
+                toggle_right(12, "Delta").p(DELTA).h(Size::U(1.25)),
+                display(13).draw(about),
+            ])
+            .w(Size::U(9.0)),
         ])
         .h(Size::U(4.0))
         .show(Show::Tab(2)),
@@ -202,5 +265,26 @@ mod tests {
         (params[LOW], params[HIGH]) = (1.0, 0.0);
         assert_eq!(range(&params), (20.0, 20_000.0));
         assert_eq!(value(&[f32::NAN; 11], THRESHOLD), DEFAULTS[THRESHOLD]);
+    }
+
+    #[test]
+    fn bands_that_read_one_bin_are_one_point_so_the_low_end_slopes() {
+        // Bands 1–3 share a bin (−30 dB), 4–5 the next (−24 dB); above, every band its own.
+        let level = |k: usize| match k {
+            0 => -36.0,
+            1..=3 => -30.0,
+            4..=5 => -24.0,
+            k => -20.0 + k as f32 * 0.1,
+        };
+        let got = runs(&level);
+        assert_eq!(got[..4], [(0, 0), (1, 3), (4, 5), (6, 6)]);
+        assert_eq!(got.len(), BANDS - 3);
+        assert_eq!(got.last(), Some(&(BANDS - 1, BANDS - 1)));
+        // The shared runs sit at their middles: the line climbs steadily, a step nowhere.
+        assert!((run_hz(1, 3) / band_hz(2) - 1.0).abs() < 1e-4);
+        assert_eq!(run_hz(0, 0), 20.0);
+        assert_eq!(run_hz(BANDS - 1, BANDS - 1), band_hz(BANDS - 1));
+        // All silent: one run.
+        assert_eq!(runs(&|_| FLOOR_DB), [(0, BANDS - 1)]);
     }
 }

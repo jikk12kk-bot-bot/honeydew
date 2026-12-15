@@ -1259,6 +1259,8 @@ impl StepSeqView {
         }
         take_rows(&mut view.rows, was[Y], axes[Y], u);
         hold_edge_scroll(ui, id(), body, &mut view.rows, rows, u);
+        let edges = (body, rows, loop_beats);
+        self.box_edge_scroll(ui, laid.grid(), edges, (beat_w(view.k), u), &mut view);
         let grid = ui.interact(laid.grid(), id().with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
         let bw = beat_w(view.k);
@@ -1742,16 +1744,14 @@ impl StepSeqView {
         for step in l.visible_steps() {
             let x = l.span(l.x0, l.step_w, step);
             let in_loop = step as f64 <= loop_beats * d as f64;
-            let fill = if !in_loop || (step / d).is_multiple_of(2) {
+            let shade = if !in_loop || (step / d).is_multiple_of(2) {
                 colors.control_fill
             } else {
                 colors.module_fill
             };
-            painter.rect_filled(
-                Rect::from_x_y_ranges(x, values.y_range()),
-                0.0,
-                fill.to_color32(),
-            );
+            // See-through over the Displayer's background, however narrow the steps get zoomed out (0.0.35).
+            let fill = crate::ui::views::displayer::backdrop(painter.ctx(), shade.to_color32());
+            painter.rect_filled(Rect::from_x_y_ranges(x, values.y_range()), 0.0, fill);
         }
         graph_lane::drum_band(&painter, values, prop, cx);
         let tints = hit_tints(colors, color, prop);
@@ -2026,7 +2026,12 @@ impl StepSeqView {
         if let Some(marquee) = &mut self.boxing {
             self.scroller.yield_touch();
             marquee.follow(pos, l.u);
-            let region = marquee.region(l.grid());
+            // Its touch-down unclamped: an edge scroll ([`Self::box_edge_scroll`]) may have taken it off the grid,
+            // and the steps it started on stay in the box.
+            let region = match marquee.dragged {
+                true => Rect::from_two_pos(marquee.from, l.grid().clamp(marquee.to)),
+                false => marquee.region(l.grid()),
+            };
             let ((r0, s0), (r1, s1)) = (l.cell_at(region.min), l.cell_at(region.max));
             let cells = (r0.min(r1)..=r0.max(r1))
                 .flat_map(|row| (s0.min(s1)..=s0.max(s1)).map(move |s| (row as u8, s)));
@@ -2042,6 +2047,41 @@ impl StepSeqView {
             }
         }
         action
+    }
+
+    /// The box dragged near the grid's edges scrolls `view` (0.0.35), as the piano roll's and the drum grid's do
+    /// ([`gesture::edge_scroll`]), within the scroller's ranges: sideways over [0, 2L] and through the rows. Its
+    /// touch-down moves with the content, so the box keeps hold of the steps it started on. `body` is the rows' area,
+    /// `rows` their count and `loop_beats` the clip's loop L; `beat_w` points a beat, `u` points a U.
+    fn box_edge_scroll(
+        &mut self,
+        ui: &Ui,
+        grid: Rect,
+        (body, rows, loop_beats): (Rect, usize, f64),
+        (beat_w, u): (f32, f32),
+        view: &mut ClipView,
+    ) {
+        let Some(marquee) = self.boxing.as_mut().filter(|b| b.dragged) else {
+            return;
+        };
+        let (pos, dt, down) =
+            ui.input(|i| (i.pointer.interact_pos(), i.stable_dt, i.pointer.any_down()));
+        let Some(p) = pos.filter(|_| down) else {
+            return;
+        };
+        let want = gesture::edge_scroll(grid, p, u, dt);
+        if want == egui::Vec2::ZERO || beat_w <= 0.0 {
+            return;
+        }
+        ui.ctx().request_repaint();
+        let x_max = (2.0 * loop_beats - f64::from(grid.width() / beat_w)).max(view.x);
+        let x = (view.x + f64::from(want.x / beat_w)).clamp(0.0, x_max.max(0.0));
+        let axis = rows_axis(view.rows, rows, body, u);
+        let y_max = ((axis.max() / axis.zoom) as f32 / u).max(view.rows.scroll);
+        let y = (view.rows.scroll + want.y / u).clamp(0.0, y_max.max(0.0));
+        let shift = vec2((x - view.x) as f32 * beat_w, (y - view.rows.scroll) * u);
+        (view.x, view.rows.scroll) = (x, y);
+        marquee.from -= shift;
     }
 
     /// Step `step`'s cell in row `row` as the last frame laid it out.

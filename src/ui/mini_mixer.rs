@@ -648,8 +648,10 @@ fn strip(
     for &(leaf, r) in placed.iter().filter(|p| p.0 <= SOLO) {
         let id = control_id(channel, leaf);
         let menu = ParamMenu::bound(links::has(&linked, 0, leaf as i32));
+        // Level and pan end their menu with `Fine tune control`, as the mixer's (0.0.35).
         let control = |default| Control {
             menu,
+            fine_tune: crate::ui::fine_tune::channel_param(leaf as i32),
             ..Control::new(id, r, "", ink, default)
         };
         let none = |_| String::new();
@@ -754,6 +756,7 @@ fn sub_slider(
     let id = Id::new("mini_mixer").with((row.channel, row.lane, SLIDER));
     let control = Control {
         menu: ParamMenu::bound(links::has(&linked, target.instance_id, target.param)),
+        fine_tune: crate::ui::fine_tune::module_param(spec),
         value_above: Some(Align::Min),
         ..Control::new(id, r, "", ink, spec.default)
     };

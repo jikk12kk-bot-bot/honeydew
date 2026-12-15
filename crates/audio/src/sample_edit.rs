@@ -16,6 +16,29 @@ pub fn speed_semitones(speed: f32) -> i32 {
     48.0f32.mul_add(speed, -24.0).trunc() as i32
 }
 
+/// The Speed slot param that plays `semitones` (−24 … 24, clamped) by [`speed_semitones`]: f32((s + 24)/48), or the
+/// f32 next to it where the fused law lands just inside the integer (k = 16, 19, 22: one below; k = 25, 28, …, 40: one
+/// above). So every semitone has a step (0.0.35: −8, −5, −2, 1, 4, 7, 10, 13 and 16 had none, their steps reading as
+/// a neighbour's) and a value saved before plays as it did.
+pub fn speed_value(semitones: i32) -> f32 {
+    let s = semitones.clamp(-24, 24);
+    let mut v = (s + 24) as f32 / 48.0;
+    for _ in 0..8 {
+        match speed_semitones(v).cmp(&s) {
+            std::cmp::Ordering::Less => v = v.next_up(),
+            std::cmp::Ordering::Greater => v = v.next_down(),
+            std::cmp::Ordering::Equal => break,
+        }
+    }
+    v
+}
+
+/// `speed` on its nearest of the 49 steps, as [`speed_value`] gives it: what a knob's drag, step or typed value
+/// lands on (k/48 itself reads as a neighbour's semitone at nine steps).
+pub fn speed_step(speed: f32) -> f32 {
+    speed_value((48.0 * speed.clamp(0.0, 1.0)).round() as i32 - 24)
+}
+
 /// The Speed slot param as a playback-rate ratio: exp2f(s · 1/12) in f32, with s = [`speed_semitones`] and 1/12 the
 /// f32 1/12.
 pub fn speed_ratio(speed: f32) -> f64 {

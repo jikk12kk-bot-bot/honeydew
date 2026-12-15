@@ -619,9 +619,11 @@ fn strip_controls_edit_their_slot_params() {
     // Pitch: Speed snaps to its 49 steps; Start is the other bound knob.
     rig.state.page = StripPage::Pitch;
     rig.frame(vec![]);
-    // 60 points up is +0.075: 0.575 lands on step 28 of 48.
+    // 60 points up is +0.075: 0.575 lands on step 28 of 48, +4 semitones (0.0.35: 28/48 itself read +3).
     rig.drag(rig.at(1, Ctl::Pitch), vec2(0.0, -60.0));
-    assert_eq!(rig.kit.slots[1].params[2], 28.0 / 48.0);
+    let speed = rig.kit.slots[1].params[2];
+    assert_eq!(speed, honeydew_audio::sample_edit::speed_value(4));
+    assert_eq!(pitch_text(speed), "4");
     // Start drags at half the knob law: 0.12 of the range per inch.
     let all = rig.drag(rig.at(2, Ctl::Start), vec2(0.0, KNOB_QUARTER));
     assert!(all.contains(&Param { slot: 2, param: 10 }));

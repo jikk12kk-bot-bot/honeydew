@@ -1057,8 +1057,10 @@ impl AutomationEditor {
         let (grid, value) = (f.grid, f.value);
         // 1, 2.
         let painter = ui.painter_at(f.ruler.union(f.column).union(grid));
-        painter.rect_filled(painter.clip_rect(), 0.0, bg);
-        painter.rect_filled(grid, 0.0, c.control_fill.to_color32());
+        // See-through over the Displayer's background at every zoom (0.0.35).
+        let backdrop = |color| crate::ui::views::displayer::backdrop(painter.ctx(), color);
+        painter.rect_filled(painter.clip_rect(), 0.0, backdrop(bg));
+        painter.rect_filled(grid, 0.0, backdrop(c.control_fill.to_color32()));
         let gp = ui.painter_at(grid);
         // A line of w px down the grid starts ⌊w/2⌋ px left of its x (the drum grid's marks).
         let vline = |x: f32, w: f32, color| {

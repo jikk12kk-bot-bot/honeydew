@@ -1,3 +1,29 @@
+# Honeydew 0.0.35: see-through editors at every zoom, a playable Slicer and a Spectral Ceiling that catches hits
+
+## Background video and pictures
+- **The editors stay see-through at every zoom.** Zoomed out, the piano roll's rows (and the graph lanes' step columns in the piano roll, the drum grid and the step sequencer) got too thin for the see-through pass to recognise, so they went solid over the background. Each editor now draws its own backgrounds see-through. The automation editor does too.
+- New tests check the piano roll and the drum grid for any solid background over the picture at several zoom levels, so this kind of regression gets caught.
+
+## Spectral Ceiling
+- **Hits are turned down from their start, not after their peak.** The ratio reduction read a window centred about 21 ms back, so a hi-hat's first 15 ms or so went through untouched and its tail got cut 20 to 45 ms in. The Ceiling now always looks ahead 27 ms (1280 samples), as Clip already did, so the ratio's cut lands on the hit. Delay compensation lines up the rest of the song, and exports are not delayed. A negative Attack adds its own lookahead on top. At 192 kHz the most negative Attack is about -14.6 ms.
+- The RANGE page has a short note: an Analyzer placed after the Ceiling averages over its own window and Reactivity, so it can show short hits lower than the Ceiling's display. That isn't extra cutting.
+- At the low end of the display, several bands read the same analysis bin, so the line went up in steps. Those runs are now drawn as one point, and the line slopes smoothly.
+
+## Slicer
+- **Every key plays a slice.** Before, keys below the first note or past the last slice played nothing and showed greyed out. The slices now repeat up and down the keyboard from the first note: with 8 slices from C5, B4 plays slice 8 and G#5 plays slice 1 again.
+
+## Drum pads
+- **Pitch no longer skips values.** At nine of its 49 steps (−8, −5, −2, +1, +4, +7, +10, +13 and +16), the stored value read as the semitone next to it, so dragging went 2 → 0 → 0 → −1 and some values couldn't be picked or typed. Every step now plays its own semitone. Saved kits sound as they did.
+
+## Step sequencer
+- **A selection box dragged near the grid's edge scrolls the view**, sideways and up or down, as the piano roll's box does. The box keeps hold of the step it started on.
+
+## Playlist mixer
+- The level and pan sliders in the playlist's track column now offer **Fine tune control** in their long-press menu, as the mixer's do. So does a sub-track's module slider.
+
+## Export
+- The export screen's waveform is smaller: 10 × 1.6 U instead of 16 × 4 U.
+
 # Honeydew 0.0.34: Spectral Ceiling's Clip is a clean per-frequency ceiling again
 
 ## Spectral Ceiling

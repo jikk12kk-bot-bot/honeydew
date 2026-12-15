@@ -163,6 +163,7 @@ use crate::ui::popup::{self, PopupItem};
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y, Zones};
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect, vline_px};
+use crate::ui::views::displayer;
 use crate::ui::widgets::{self, SnapTouch};
 use crate::ui::{Finger, UiCtx, fingers, focus_lost, gesture, pinch_press, primary_down_live};
 
@@ -2035,7 +2036,8 @@ impl PianoRoll {
                 _ => bottom - h * p,
             })
         };
-        painter.rect_filled(values, 0.0, colors.control_fill.to_color32());
+        let fill = displayer::backdrop(painter.ctx(), colors.control_fill.to_color32());
+        painter.rect_filled(values, 0.0, fill);
         // The value grid while its snap is on (#32), as the automation editor's, in place of the guides: `text` lines
         // on the caps' rows, when at least 0.25 U apart.
         let lines = (land.grid())
@@ -2862,10 +2864,13 @@ fn paint_grid(
         return;
     }
     let area = Rect::from_x_y_ranges(xs, keys).intersect(grid);
-    painter.rect_filled(area, 0.0, c.control_fill.to_color32());
+    // See-through over the Displayer's background at every zoom (0.0.35): zoomed out, the rows were too thin for the
+    // background pass to know them, and the light ones stayed solid.
+    let backdrop = |color: Rgba| displayer::backdrop(painter.ctx(), color.to_color32());
+    painter.rect_filled(area, 0.0, backdrop(c.control_fill));
     let shown = (g.key(grid.bottom()).unwrap_or(0)..=g.key(grid.top()).unwrap_or(TOP_KEY)).rev();
     let row = |key: u8| Rect::from_x_y_ranges(xs, g.y(key)..=g.y(key) + g.row_h);
-    let light = c.module_fill.to_color32();
+    let light = backdrop(c.module_fill);
     for key in shown.clone().filter(|&k| rows.light[usize::from(k)]) {
         painter.rect_filled(row(key), 0.0, light);
     }

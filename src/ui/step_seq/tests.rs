@@ -2040,6 +2040,33 @@ impl Rig {
 }
 
 #[test]
+fn a_box_dragged_to_the_grids_edge_scrolls_and_keeps_its_start() {
+    // 0.0.35: as the piano roll's and the drum grid's boxes, near the grid's right edge the view scrolls on (here
+    // within [0, 2L], 8 beats), the box's start moving with the steps it began on.
+    let mut rig = Rig::new(pattern());
+    let from = rig.cell(1, 1);
+    rig.hold(from);
+    let edge = pos2(rig.layout().grid().right() - 1.0, from.y);
+    for _ in 0..8 {
+        rig.frame(vec![egui::Event::PointerMoved(edge)]);
+    }
+    assert!(rig.clip_view().x > 0.0, "scrolled: {:?}", rig.clip_view().x);
+    let start = rig.cell(1, 1);
+    assert!(start.x < from.x - 1.0, "step 1 went left: {from:?} → {start:?}");
+    // Still from step 1 of the Snare's row: its two hits, nothing above or below.
+    assert_eq!(rig.selection(), [(1, 4), (1, 12)]);
+    rig.release(edge);
+    assert_eq!(rig.selection(), [(1, 4), (1, 12)]);
+    // Clear of the edges, no scroll.
+    let mut rig = Rig::new(pattern());
+    rig.hold(rig.cell(1, 1));
+    for _ in 0..4 {
+        rig.frame(vec![egui::Event::PointerMoved(rig.cell(2, 5))]);
+    }
+    assert_eq!(rig.clip_view().x, 0.0);
+}
+
+#[test]
 fn a_tap_on_a_hit_deletes_it_when_it_alone_is_selected_else_only_deselects() {
     // In step mode the touch-down makes the hit the selection, so a tap deletes it ...
     let mut rig = Rig::new(pattern());

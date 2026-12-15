@@ -192,12 +192,19 @@ fn key_first_plus_k_plays_slice_k_to_its_end_with_a_512_frame_fade() {
 }
 
 #[test]
-fn keys_outside_the_slices_play_nothing() {
-    let (mut slicer, _) = loaded(ramp(5000), 44_100, &[0, 1000, 3000]);
-    for key in [0, 47, 51, 127] {
+fn every_key_plays_a_slice_repeating_from_the_first_note() {
+    // Three slices from key 48 (0.0.35; before, the keys outside 48–50 played nothing): 47 is the last slice, 51
+    // the first again, 0 and 127 too.
+    let slice = |key: u8| {
+        let (mut slicer, _) = loaded(ramp(5000), 44_100, &[0, 1000, 3000]);
         slicer.note_on(key, 1.0, 0.5);
+        render(&mut slicer, 2500).0
+    };
+    for (key, same) in [(47, 50), (51, 48), (45, 48), (54, 48), (0, 48), (127, 49)] {
+        assert_eq!(slice(key), slice(same), "key {key}");
     }
-    assert!(render(&mut slicer, 5000).0.iter().all(|&s| s == 0.0));
+    assert!(slice(47).iter().any(|&s| s != 0.0));
+    assert_ne!(slice(48), slice(49));
 }
 
 #[test]

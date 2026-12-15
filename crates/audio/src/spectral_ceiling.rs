@@ -14,14 +14,13 @@
 //!   the larger of the ratio's and the Clip's). Where a peak is and how loud are read between the bins (a parabola
 //!   through the loudest bin and its neighbours), and the two bells either side of it share its cut, solved over the
 //!   bells' real shapes ([`CLIP_PASSES`] Gauss–Seidel passes), so it lands on the ceiling within about a dB wherever it
-//!   falls. While Clip is on the audio waits [`CLIP_LOOK`] frames, so the detector's window is centred on what is
-//!   heard and the cut is in place when a hit arrives. It never clips the waveform: what is under the ceiling is left
+//!   falls. The audio waits [`LOOK`] frames, so the detector's window is centred on what is heard and the cut
+//!   is in place when a hit arrives. It never clips the waveform: what is under the ceiling is left
 //!   as it is (0.0.34; 0.0.31–0.0.33 clipped the samples of eight wide bands, which a broad sound such as a hi-hat
 //!   hit far under the line).
 //! - Depth `30v` dB, the most the ratio lowers a band.
 //! - Attack −20 to 100 ms ([`crate::spectral_ducker::attack_ms`]), Release `10·100^v` ms (10–1000), the ratio's
-//!   reduction's ballistics. Below 0 ms the reduction is at once and the audio waits that long (lookahead, which the
-//!   engine's delay compensation lines the rest of the song up with); at 0 ms and below a second, fast detector
+//!   reduction's ballistics. Below 0 ms the reduction is at once and the audio waits that much longer; at 0 ms and below a second, fast detector
 //!   ([`FAST`]-point, every [`TICK`] samples) watches the high bands, so a sudden high resonance is caught within a few
 //!   ms. Its bins are eight times as wide as the main detector's, so a broad sound reads [`FAST_WIDE_DB`] hotter in
 //!   them: that much comes off what it reads.
@@ -33,15 +32,17 @@
 //! the user reads off the Analyzer at the same tilt. Each of [`BANDS`] bands, 1/10 octave apart from 20 Hz, takes the
 //! loudest tilted bin under it.
 //!
-//! **No latency.** The audio itself never goes through the FFT: it runs through a cascade of minimum-phase peaking
+//! **Lookahead, no other latency.** The audio itself never goes through the FFT: it runs through a cascade of minimum-phase peaking
 //! filters, one per band (RBJ bells 1/10 octave wide, so neighbours meet at half their cut and sum to about the cut
 //! between them), each at minus its band's reduction. Neighbouring bells add up where they overlap, so each band's cut
 //! gives back half of what its neighbours already cut there ([`SPREAD`]): a lone resonance gets its whole cut, a broad
 //! region about what was asked, not half again as much. A band at 0 dB is the identity, exactly, and skipped; so the
-//! output is not delayed (but by a negative attack's or the Clip's lookahead), live or rendered, and frequencies under
-//! the line are untouched. Only the detector looks back (its window is centred [`FRAME`]/2 samples ago), which makes
-//! the ratio's reduction answer a few tens of ms late at most; the lookahead lines each part up with the audio
-//! (the ratio's as at the Attack alone, the Clip's on its window's centre).
+//! output is only delayed by the lookahead, live or rendered (the engine's delay compensation lines the rest of the
+//! song up with it), and frequencies under the line are untouched. The detector looks back (its window is centred
+//! [`FRAME`]/2 samples ago), so the audio always waits [`LOOK`] (27 ms at 48 kHz) and a negative attack's on top: the
+//! ratio's reduction is heard as at the Attack alone and the Clip's on its window's centre. (0.0.31–0.0.34 waited
+//! only with the Clip on or a negative attack, so the ratio turned a hi-hat's hit down a few tens of ms late: its
+//! start through, its tail lowered.)
 //!
 //! Nothing allocates while it runs: [`SpectralCeilingState::new`] makes every buffer.
 
@@ -89,8 +90,9 @@ pub const FAST: usize = 256;
 const FAST_BINS: usize = FAST / 2 + 1;
 /// How much hotter a broad sound reads in the fast detector's bins than in the main one's (`10·log10(FRAME/FAST)`).
 pub const FAST_WIDE_DB: f32 = 9.031;
-/// The Clip's lookahead, frames: the main detector's window centred on what is heard, a hop early at most.
-pub const CLIP_LOOK: usize = FRAME / 2 + HOP;
+/// The lookahead, frames: the main detector's window centred on what is heard, a hop early at most. The audio always
+/// waits it (0.0.35; before, only with the Clip on, and the ratio's reduction came half a window late).
+pub const LOOK: usize = FRAME / 2 + HOP;
 /// The most the Clip lowers a band, dB.
 const CLIP_MOST_DB: f64 = 60.0;
 /// How fast the Clip's cut lets go, per tick (it comes in at once).
@@ -366,15 +368,18 @@ impl SpectralCeilingState {
         let coefficient = |samples: f64| 1.0 - (-(TICK as f64) / samples.max(1.0)).exp();
         let attack = crate::spectral_ducker::attack_ms(v(ATTACK));
         self.attack = coefficient(ms(attack));
-        // The audio waits for the longer of the attack's lookahead and the Clip's; each part is then delayed by what
-        // the other adds, so the ratio's acts as at its attack alone and the Clip's on its window's centre.
-        let ahead = ms(-attack).max(0.0);
-        let clip_look = if self.clip.is_some() { CLIP_LOOK } else { 0 };
-        self.look.set(ahead.max(clip_look as f64));
+        // The audio waits for the detectors' windows to be centred on what is heard ([`LOOK`]), and a negative attack's
+        // lookahead on top (0.0.35: the ratio's reduction read a window centred half a window back, so a hit's start
+        // went through and its tail was turned down). The ratio's is heard as it is asked for, its attack's time
+        // early; the Clip's, which comes in at once, that much later: on its window's centre.
+        // (At 192 kHz the wait's room cuts −20 ms to about −14.6.)
+        let room = (crate::spectral_ducker::LOOK_FRAMES - 1 - LOOK) as f64;
+        let ahead = ms(-attack).clamp(0.0, room);
+        self.look.set(LOOK as f64 + ahead);
         let look = self.look.delay;
         let ticks = |frames: usize| ((frames + TICK / 2) / TICK).min(RING - 1);
-        self.ratio_ago = ticks(look.saturating_sub(ahead.round() as usize));
-        self.clip_ago = ticks(look.saturating_sub(CLIP_LOOK));
+        self.ratio_ago = ticks(look.saturating_sub(LOOK + ahead.round() as usize));
+        self.clip_ago = ticks(look.saturating_sub(LOOK));
         self.fast_on = attack <= 0.0;
         self.release = coefficient(ms(10.0 * 100f32.powf(v(RELEASE))));
         self.low = 20.0 * 1000f32.powf(v(LOW));
@@ -396,7 +401,7 @@ impl SpectralCeilingState {
         }
     }
 
-    /// How late the audio comes out, frames: the lookahead of a negative attack or of the Clip.
+    /// How late the audio comes out, frames: [`LOOK`], and a negative attack's lookahead on top.
     pub fn latency(&self) -> usize {
         self.look.delay
     }
@@ -481,7 +486,7 @@ impl SpectralCeilingState {
 
     /// One frame of `l` and `r` in; the same frame out, with what pokes over the line turned down.
     pub fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32) {
-        // The detector hears it now; the audio, at a negative attack or with the Clip, comes that much later.
+        // The detector hears it now; the audio comes its lookahead later.
         self.input[self.at] = 0.5 * (l + r);
         let (l, r) = self.look.run(l, r);
         self.at = (self.at + 1) % FRAME;
@@ -508,11 +513,12 @@ impl SpectralCeilingState {
         }
     }
 
-    /// The fast detector, every tick at 0 ms and below: the last [`FAST`] mids, each band it reads asking as the main
-    /// detector's would (less [`FAST_WIDE_DB`]).
+    /// The fast detector, every tick at 0 ms and below: [`FAST`] mids centred on what is heard [`LOOK`] from now (its
+    /// attack's time early, as the audio waits that much more), each band it reads asking as the main detector's
+    /// would (less [`FAST_WIDE_DB`]).
     fn detect_fast(&mut self) {
         for i in 0..FAST {
-            let at = (self.at + FRAME - FAST + i) % FRAME;
+            let at = (self.at + FRAME - LOOK - FAST / 2 + i) % FRAME;
             self.fast_re[i] = f64::from(self.input[at]) * self.fast_window[i];
         }
         self.fast_im.fill(0.0);
@@ -789,11 +795,13 @@ mod tests {
 
     #[test]
     fn under_the_line_nothing_changes_at_all() {
-        // −40 dB at 1 kHz under a −30 dB line (tilt 0 reads it as is): bit for bit the input, no delay.
+        // −40 dB at 1 kHz under a −30 dB line (tilt 0 reads it as is): bit for bit the input, its lookahead later.
         let mut params = DEFAULTS;
         params[TILT] = 0.5;
         let input: Vec<f32> = (0..RATE as usize).map(|i| sine(1000.0, 0.01, i)).collect();
-        assert_eq!(run(&params, &input), input);
+        let output = run(&params, &input);
+        assert!(output[..LOOK].iter().all(|&x| x == 0.0));
+        assert_eq!(output[LOOK..], input[..input.len() - LOOK]);
     }
 
     #[test]
@@ -848,10 +856,10 @@ mod tests {
     }
 
     #[test]
-    fn the_module_has_no_latency_and_cuts_in_place() {
+    fn the_module_says_its_lookahead_and_cuts() {
         use crate::{AudioEffect, ProcessContext};
         let mut effect = AudioEffect::new(SPECTRAL_CEILING, RATE).unwrap();
-        assert_eq!(effect.latency_samples(), 0);
+        assert_eq!(effect.latency_samples(), LOOK);
         effect.set_parameter(CLIP, 0.0).unwrap();
         let context = ProcessContext {
             sample_rate: RATE,
@@ -876,8 +884,8 @@ mod tests {
         let wet = run(&params, &input);
         params[DELTA] = 1.0;
         let delta = run(&params, &input);
-        // The Clip's lookahead: the input as heard comes that much later.
-        let heard = (0..input.len()).map(|i| i.checked_sub(CLIP_LOOK).map_or(0.0, |j| input[j]));
+        // The lookahead: the input as heard comes that much later.
+        let heard = (0..input.len()).map(|i| i.checked_sub(LOOK).map_or(0.0, |j| input[j]));
         for ((x, w), d) in heard.zip(&wet).zip(&delta) {
             assert!((x - w - d).abs() < 1e-6);
         }
@@ -904,8 +912,8 @@ mod tests {
         params[CLIP] = 0.0;
         let input = noise(0.2, RATE as usize);
         let output = run(&params, &input);
-        assert!(output[..CLIP_LOOK].iter().all(|&x| x == 0.0));
-        assert_eq!(output[CLIP_LOOK..], input[..input.len() - CLIP_LOOK]);
+        assert!(output[..LOOK].iter().all(|&x| x == 0.0));
+        assert_eq!(output[LOOK..], input[..input.len() - LOOK]);
     }
 
     #[test]
@@ -919,7 +927,7 @@ mod tests {
             .map(|i| sine(1000.0, 1.0, i))
             .collect();
         let output = run(&params, &input);
-        let peak = output[CLIP_LOOK + 480..]
+        let peak = output[LOOK + 480..]
             .iter()
             .fold(0.0f32, |a, &b| a.max(b.abs()));
         assert!(peak < 0.1, "the peak got through at {peak}");
@@ -952,24 +960,18 @@ mod tests {
     }
 
     #[test]
-    fn the_clip_waits_its_lookahead() {
+    fn it_always_waits_its_lookahead_and_a_negative_attacks_on_top() {
+        let latency = |params: &[f32], rate: f32| SpectralCeilingState::new(params, rate).latency();
         let mut params = DEFAULTS;
-        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), 0);
+        assert_eq!(latency(&params[..], RATE), LOOK);
         params[CLIP] = 0.5;
-        assert_eq!(
-            SpectralCeilingState::new(&params, RATE).latency(),
-            CLIP_LOOK
-        );
-        // −20 ms: 960 frames at 48 kHz, under the Clip's; 1920 at 96 kHz, over it.
+        assert_eq!(latency(&params[..], RATE), LOOK);
+        // −20 ms: 960 frames more at 48 kHz, 1920 at 96 kHz; at 192 kHz what room is left.
         params[ATTACK] = 0.0;
-        assert_eq!(
-            SpectralCeilingState::new(&params, RATE).latency(),
-            CLIP_LOOK
-        );
-        assert_eq!(
-            SpectralCeilingState::new(&params, 2.0 * RATE).latency(),
-            1920
-        );
+        assert_eq!(latency(&params[..], RATE), LOOK + 960);
+        assert_eq!(latency(&params[..], 2.0 * RATE), LOOK + 1920);
+        let most = crate::spectral_ducker::LOOK_FRAMES - 1;
+        assert_eq!(latency(&params[..], 4.0 * RATE), most);
     }
 
     #[test]
@@ -977,16 +979,49 @@ mod tests {
         let mut params = DEFAULTS;
         params[TILT] = 0.5;
         params[ATTACK] = 0.0;
-        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), 960);
+        let wait = LOOK + 960;
+        assert_eq!(SpectralCeilingState::new(&params, RATE).latency(), wait);
         let input: Vec<f32> = (0..RATE as usize).map(|i| sine(1000.0, 0.01, i)).collect();
         let output = run(&params, &input);
-        assert!(output[..960].iter().all(|&x| x == 0.0));
-        assert_eq!(output[960..], input[..input.len() - 960]);
+        assert!(output[..wait].iter().all(|&x| x == 0.0));
+        assert_eq!(output[wait..], input[..input.len() - wait]);
         let mut effect = crate::AudioEffect::new(SPECTRAL_CEILING, RATE).unwrap();
         effect.set_parameter(ATTACK, 0.0).unwrap();
-        assert_eq!(effect.running_latency(), 960);
+        assert_eq!(effect.running_latency(), wait);
         effect.set_parameter(0, 0.0).unwrap();
         assert_eq!(effect.running_latency(), 0);
+    }
+
+    #[test]
+    fn the_ratio_turns_a_hit_down_from_its_start_not_its_tail() {
+        // A hi-hat's kind of hit: a 5120 Hz burst (a band's centre) out of silence, 24 dB over the line, Clip off,
+        // the default 4:1 and 5 ms attack, Depth 30 dB: 18 dB off. 0.0.34 left its first ~15 ms alone and turned it
+        // down 20–45 ms in, after the Analyzer had shown its peak; now its first 20 ms come down as much as the rest.
+        let mut params = DEFAULTS;
+        params[TILT] = 0.5;
+        params[DEPTH] = 1.0;
+        let onset = RATE as usize / 5;
+        let burst = RATE as usize / 10;
+        let input: Vec<f32> = (0..RATE as usize / 2)
+            .map(|i| match i.checked_sub(onset) {
+                Some(t) if t < burst => sine(5120.0, 0.5, t),
+                _ => 0.0,
+            })
+            .collect();
+        let output = run(&params, &input);
+        let ms = |x: usize| x * RATE as usize / 1000;
+        let level = |x: &[f32], from: usize, to: usize| {
+            let part = &x[from..to];
+            (part.iter().map(|v| v * v).sum::<f32>() / part.len() as f32).sqrt()
+        };
+        let change = |from: usize, to: usize| {
+            let heard = level(&output, LOOK + onset + from, LOOK + onset + to);
+            20.0 * (heard / level(&input, onset + from, onset + to)).log10()
+        };
+        let start = change(ms(2), ms(20));
+        let rest = change(ms(40), ms(90));
+        assert!(start < -8.0, "the start only came down {start} dB");
+        assert!(start < rest + 3.0, "the start {start} dB, the rest {rest} dB");
     }
 
     #[test]
