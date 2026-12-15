@@ -523,7 +523,11 @@ mod two_tap_tests {
         use TouchPhase::Start;
         let held = |two: &mut TwoFingerHold, frame: u64, at: f64| {
             two.settle(frame, true);
-            two.feed(&[touch(2, Start, 10.0, 10.0), touch(3, Start, 10.0, 90.0)], at, 5.0);
+            two.feed(
+                &[touch(2, Start, 10.0, 10.0), touch(3, Start, 10.0, 90.0)],
+                at,
+                5.0,
+            );
             two.settle(frame + 1, true);
             two.feed(&[], at + 0.6, 5.0)
         };
@@ -543,7 +547,11 @@ mod two_tap_tests {
         // Before the fix the same fingers read as three: no hold.
         let mut stuck = TwoFingerHold::default();
         stuck.feed(&[touch(1, Start, 50.0, 50.0)], 0.0, 5.0);
-        stuck.feed(&[touch(2, Start, 10.0, 10.0), touch(3, Start, 10.0, 90.0)], 5.0, 5.0);
+        stuck.feed(
+            &[touch(2, Start, 10.0, 10.0), touch(3, Start, 10.0, 90.0)],
+            5.0,
+            5.0,
+        );
         assert_eq!(stuck.feed(&[], 5.6, 5.0), None);
     }
 }
