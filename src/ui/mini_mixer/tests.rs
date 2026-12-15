@@ -618,7 +618,9 @@ fn level_and_pan_offer_fine_tune_control_and_its_pick_reaches_the_app() {
             texts.iter().any(|t| t.0 == "Add automation track"),
             "the menu is open"
         );
-        let item = (texts.iter()).find(|t| t.0 == "Fine tune control").map(|t| t.3.center());
+        let item = (texts.iter())
+            .find(|t| t.0 == "Fine tune control")
+            .map(|t| t.3.center());
         (rig, item)
     };
     assert!(menu(MUTE).1.is_none());
@@ -626,7 +628,9 @@ fn level_and_pan_offer_fine_tune_control_and_its_pick_reaches_the_app() {
         let (mut rig, item) = menu(id);
         rig.touch = None;
         rig.tap(item.expect("Fine tune control"));
-        let pick = rig.touch.map(|(channel, t)| (channel, t.target.param, t.pick));
+        let pick = rig
+            .touch
+            .map(|(channel, t)| (channel, t.target.param, t.pick));
         let fine = Some(crate::ui::ctrl_menu::CtrlAction::FineTune);
         assert_eq!(pick, Some((1, param, fine)), "{id}");
     }

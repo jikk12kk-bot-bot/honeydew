@@ -996,8 +996,12 @@ fn over_the_displayers_background_the_grid_is_see_through_at_every_zoom() {
     let solid = |rig: &Rig| {
         let left = rig.view.last.unwrap().grid_left();
         // On the grid (not the header column's sliders), thicker than the lines between rows.
-        let found = crate::ui::views::displayer::solid_backdrops(&rig.shapes, &backdrops, 32.0, 6.0);
-        found.into_iter().filter(|r| r.left() >= left).collect::<Vec<Rect>>()
+        let found =
+            crate::ui::views::displayer::solid_backdrops(&rig.shapes, &backdrops, 32.0, 6.0);
+        found
+            .into_iter()
+            .filter(|r| r.left() >= left)
+            .collect::<Vec<Rect>>()
     };
     // Zoomed all the way out: an 8-point step, thinner than 0.3 U.
     for k in [K_RANGE[1], 0.5, 0.25] {

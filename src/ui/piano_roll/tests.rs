@@ -4000,14 +4000,25 @@ mod see_through {
                     }
                     let painter = ctx.layer_painter(LayerId::background());
                     let color = Rgba::rgb(1.0, 0.0, 0.0);
-                    paint_grid(&painter, grid, &g, &rows, color, (sig(4, 4), GridSize::Auto), &cx);
+                    paint_grid(
+                        &painter,
+                        grid,
+                        &g,
+                        &rows,
+                        color,
+                        (sig(4, 4), GridSize::Auto),
+                        &cx,
+                    );
                 });
                 // Thicker than the lines between the rows and the 4 px bar marks.
                 displayer::solid_backdrops(&out.shapes, &backdrops, u, 6.0)
             };
             // Thinner than the background pass knows: a light row it would leave solid, but for the grid's own alpha.
             if row_u < 0.3 {
-                assert!(!paint(false).is_empty(), "rows {row_u} U: the check sees them");
+                assert!(
+                    !paint(false).is_empty(),
+                    "rows {row_u} U: the check sees them"
+                );
             }
             assert_eq!(paint(true), Vec::<Rect>::new(), "rows {row_u} U");
         }

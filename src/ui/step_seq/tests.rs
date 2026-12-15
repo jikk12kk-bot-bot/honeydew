@@ -2052,7 +2052,10 @@ fn a_box_dragged_to_the_grids_edge_scrolls_and_keeps_its_start() {
     }
     assert!(rig.clip_view().x > 0.0, "scrolled: {:?}", rig.clip_view().x);
     let start = rig.cell(1, 1);
-    assert!(start.x < from.x - 1.0, "step 1 went left: {from:?} → {start:?}");
+    assert!(
+        start.x < from.x - 1.0,
+        "step 1 went left: {from:?} → {start:?}"
+    );
     // Still from step 1 of the Snare's row: its two hits, nothing above or below.
     assert_eq!(rig.selection(), [(1, 4), (1, 12)]);
     rig.release(edge);

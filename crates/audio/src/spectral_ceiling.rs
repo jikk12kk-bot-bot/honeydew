@@ -1021,7 +1021,10 @@ mod tests {
         let start = change(ms(2), ms(20));
         let rest = change(ms(40), ms(90));
         assert!(start < -8.0, "the start only came down {start} dB");
-        assert!(start < rest + 3.0, "the start {start} dB, the rest {rest} dB");
+        assert!(
+            start < rest + 3.0,
+            "the start {start} dB, the rest {rest} dB"
+        );
     }
 
     #[test]

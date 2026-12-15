@@ -1,7 +1,7 @@
 use honeydew_audio::sample_edit::{
     SUMMARY_FRAMES, clear, copy_to, delete_space, duplicate, fade_in, fade_out, frame_at,
-    insert_silence, move_to, normalize, peaks, speed_ratio, speed_semitones, speed_step, speed_value,
-    summarize, trim,
+    insert_silence, move_to, normalize, peaks, speed_ratio, speed_semitones, speed_step,
+    speed_value, summarize, trim,
 };
 
 /// A stereo buffer: left 1, 2, 3…, right the negatives.
@@ -341,7 +341,11 @@ fn every_semitone_has_a_step_and_the_old_values_keep_theirs() {
     for s in -24..=24 {
         let v = speed_value(s);
         assert_eq!(speed_semitones(v), s, "{s}");
-        assert_eq!((48.0 * v).round() as i32 - 24, s, "{s}: still its step's place on the knob");
+        assert_eq!(
+            (48.0 * v).round() as i32 - 24,
+            s,
+            "{s}: still its step's place on the knob"
+        );
         assert!((v - (s + 24) as f32 / 48.0).abs() <= f32::EPSILON, "{s}");
         // A drag, step or typed value on step k lands on it.
         assert_eq!(speed_step((s + 24) as f32 / 48.0), v, "{s}");
