@@ -564,7 +564,11 @@ impl SongAudioEngine {
         let offset = (self.frame % CHUNK as u64) as usize;
         let frames = (frames.min(self.buffers[0].left.len())).min(self.buffers[0].right.len());
         let window = (SETTLE_S * self.sample_rate) as u64;
-        let settled = settled(self.saved.since, self.saved.played.saturating_sub(offset as u64), window);
+        let settled = settled(
+            self.saved.since,
+            self.saved.played.saturating_sub(offset as u64),
+            window,
+        );
         let ok = on()
             && !paused()
             && self.rolling()
