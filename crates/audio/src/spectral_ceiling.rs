@@ -955,8 +955,10 @@ mod tests {
         let output = run(&params, &between);
         let change = 20.0 * (rms(&output) / rms(&between)).log10();
         assert!((-32.0..-28.0).contains(&change), "{change} dB");
+        // Clip off, 1:1, Depth 0: the input as it was, its lookahead later.
         params[CLIP] = 1.0;
-        assert_eq!(run(&params, &input), input);
+        let output = run(&params, &input);
+        assert_eq!(output[LOOK..], input[..input.len() - LOOK]);
     }
 
     #[test]
