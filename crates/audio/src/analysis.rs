@@ -1384,7 +1384,11 @@ mod tests {
         let mut analyzer = effect(26, &[]);
         analyzer.set_analyzer(Setting::Channel(3)).unwrap();
         run(&mut analyzer, 48_000, true, left_only);
-        assert!(near(peak_1k(&analyzer), -12.04, 1.5), "{}", peak_1k(&analyzer));
+        assert!(
+            near(peak_1k(&analyzer), -12.04, 1.5),
+            "{}",
+            peak_1k(&analyzer)
+        );
         let mut analyzer = effect(26, &[]);
         analyzer.set_analyzer(Setting::Channel(3)).unwrap();
         run(&mut analyzer, 48_000, true, sine(1000.0, 0.5));

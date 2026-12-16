@@ -71,9 +71,14 @@ pub const RESOLUTION_ITEMS: [&str; RESOLUTIONS + 1] = [
 /// An effect's `Resolution` param `v` (normalized, [`RESOLUTION_ITEMS`]' item round(6v)): `None` for `Default`, else the
 /// resolution.
 pub fn resolution_param(v: f32) -> Option<usize> {
-    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let v = if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let item = (v * RESOLUTIONS as f32).round() as usize;
-    item.checked_sub(1).map(|choice| choice.min(RESOLUTIONS - 1))
+    item.checked_sub(1)
+        .map(|choice| choice.min(RESOLUTIONS - 1))
 }
 
 /// The floor of a level, dB.
@@ -268,7 +273,12 @@ impl Stft {
                 self.level[k] = db(self.side_re[k], self.side_im[k], self.norm);
             }
         } else {
-            mid_levels(&self.re[..n], &self.im[..n], self.norm, &mut self.level[..=n / 2]);
+            mid_levels(
+                &self.re[..n],
+                &self.im[..n],
+                self.norm,
+                &mut self.level[..=n / 2],
+            );
         }
     }
 
@@ -348,7 +358,11 @@ pub(crate) fn band_bins(hz: f32, edge: f32, n: usize, rate: f32) -> (usize, usiz
     let nearest = ((hz / bin_hz).round() as usize).clamp(1, top);
     let lo = ((hz / edge / bin_hz).ceil() as usize).clamp(1, top);
     let hi = ((hz * edge / bin_hz).floor() as usize).clamp(1, top);
-    if lo <= hi { (lo, hi) } else { (nearest, nearest) }
+    if lo <= hi {
+        (lo, hi)
+    } else {
+        (nearest, nearest)
+    }
 }
 
 #[cfg(test)]
@@ -391,7 +405,9 @@ mod tests {
 
     #[test]
     fn gains_of_one_give_the_input_back_bit_for_bit_one_fft_late() {
-        let input: Vec<f32> = (0..10_000).map(|i| (i as f32 * 0.013).sin() * 0.7).collect();
+        let input: Vec<f32> = (0..10_000)
+            .map(|i| (i as f32 * 0.013).sin() * 0.7)
+            .collect();
         let output = run(1024, &input, |_| 1.0);
         assert!(output[..1024].iter().all(|&x| x == 0.0));
         assert_eq!(output[1024..], input[..input.len() - 1024]);

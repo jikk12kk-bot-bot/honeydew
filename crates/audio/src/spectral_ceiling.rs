@@ -319,7 +319,13 @@ impl SpectralCeilingState {
             &self.stft.level[..bins]
         };
         excess(own, octaves, tilt, line, &mut self.clip_new[..bins]);
-        excess(&self.stft.level[..bins], octaves, tilt, line, &mut self.ratio_new[..bins]);
+        excess(
+            &self.stft.level[..bins],
+            octaves,
+            tilt,
+            line,
+            &mut self.ratio_new[..bins],
+        );
         let fall = FALL_DB_S * hop as f32 / rate;
         let edge = band_edge();
         for (k, shown) in self.shown.iter_mut().enumerate() {
@@ -511,7 +517,10 @@ mod tests {
             params[CLIP] = 0.25;
             let output = run(&params, &input);
             let peak = loudest(&output, LATE + 4 * N, N, tilt_db, 170);
-            assert!((-24.6..=-23.5).contains(&peak), "Clip +6, tilt {tilt_db}: {peak} dB");
+            assert!(
+                (-24.6..=-23.5).contains(&peak),
+                "Clip +6, tilt {tilt_db}: {peak} dB"
+            );
         }
     }
 

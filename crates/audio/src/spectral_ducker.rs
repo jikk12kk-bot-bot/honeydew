@@ -145,10 +145,7 @@ impl SpectralDuckerState {
         self.release_ms = 10.0 * 100f32.powf(v(RELEASE));
         self.look
             .set(f64::from(-self.attack_ms) * 1e-3 * f64::from(sample_rate));
-        let (a, b) = (
-            20.0 * 1000f32.powf(v(LOW)),
-            20.0 * 1000f32.powf(v(HIGH)),
-        );
+        let (a, b) = (20.0 * 1000f32.powf(v(LOW)), 20.0 * 1000f32.powf(v(HIGH)));
         (self.low, self.high) = (a.min(b), a.max(b));
         self.choice = resolution_param(v(RESOLUTION));
         if sample_rate != self.rate && sample_rate > 0.0 {

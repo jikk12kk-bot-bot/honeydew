@@ -457,7 +457,11 @@ impl Compensation {
     pub fn with_capacity(mixer: &Mixer, frames: usize) -> Self {
         let frames = frames.max(MAX_DELAY);
         let sends = (mixer.channels.iter())
-            .map(|c| (c.sends.iter()).map(|_| SendDelay::with_capacity(frames)).collect())
+            .map(|c| {
+                (c.sends.iter())
+                    .map(|_| SendDelay::with_capacity(frames))
+                    .collect()
+            })
             .collect();
         let n = mixer.channels.len();
         Self {
@@ -516,9 +520,7 @@ impl Compensation {
             let out = self.arrive[c] + self.latency[c];
             for (send, delay) in mixer.channels[c].sends.iter().zip(&mut self.sends[c]) {
                 let want = match send.target < n {
-                    true => self.arrive[send.target]
-                        .saturating_sub(out)
-                        .min(self.most),
+                    true => self.arrive[send.target].saturating_sub(out).min(self.most),
                     false => 0,
                 };
                 changed |= delay.delay != want;

@@ -1141,7 +1141,9 @@ const SPECTRUM_Y: [&[f32]; 3] = [
     &[
         12.0, 6.0, 0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -50.0, -60.0, -75.0,
     ],
-    &[12.0, 6.0, 0.0, -12.0, -24.0, -36.0, -48.0, -60.0, -75.0, -90.0],
+    &[
+        12.0, 6.0, 0.0, -12.0, -24.0, -36.0, -48.0, -60.0, -75.0, -90.0,
+    ],
     &[12.0, 0.0, -20.0, -40.0, -60.0, -80.0, -100.0, -120.0],
 ];
 const SPECTRUM_X: [f32; 8] = [50.0, 150.0, 450.0, 1000.0, 2000.0, 4000.0, 7000.0, 12000.0];
@@ -1911,8 +1913,7 @@ pub const REFERENCE: Reference = Reference {
                     .items("-60 dB · -90 dB · -120 dB"),
                 row(TILT, Widget::Spinner, "Tilt", [7.0, 0.0, 3.5, 3.37])
                     .items("White · Pink · Default · Brown · Custom"),
-                row(TILT_STEP, Widget::Knob, "dB/oct", [10.5, 0.0, 3.5, 3.37])
-                    .value("+4.5 dB/oct"),
+                row(TILT_STEP, Widget::Knob, "dB/oct", [10.5, 0.0, 3.5, 3.37]).value("+4.5 dB/oct"),
                 SETTINGS_CHANNEL,
                 SETTINGS_TIME,
                 SETTINGS_AVERAGE,
@@ -2059,7 +2060,10 @@ mod live {
                 "20 kHz"
             ]
         );
-        let ys = labels(&ticks(&Axis::linear(-60.0, 6.0), SPECTRUM_Y[0], 7), db_label);
+        let ys = labels(
+            &ticks(&Axis::linear(-60.0, 6.0), SPECTRUM_Y[0], 7),
+            db_label,
+        );
         assert_eq!(
             ys,
             [
@@ -2093,7 +2097,10 @@ mod live {
                 y.hi
             );
             let ys = labels(&ticks(&y, SPECTRUM_Y[item as usize], 7), db_label);
-            assert_eq!(ys.first().map(String::as_str), Some(db_label(bottom, 0).as_str()));
+            assert_eq!(
+                ys.first().map(String::as_str),
+                Some(db_label(bottom, 0).as_str())
+            );
             assert_eq!(ys.last().map(String::as_str), Some("+6 dB"));
         }
         let (_, y) = spectrum_full(&PanelState::default());
