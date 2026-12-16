@@ -1,3 +1,29 @@
+# Honeydew 0.0.37: a Spectral Ceiling that holds the line, finer spectral resolution, a smoother Analyzer and one-press Delete Track
+
+## Spectral Ceiling
+- **Peaks stay at the line.** The Ceiling now works on each frequency point separately, not on wide bands. A peak that crosses the line is pulled down to it (with Clip on) and its neighbours are left alone, so a 7 kHz peak on a −20 dB line reads −20 dB on an Analyzer, not a few dB over. With Clip off, Ratio and Depth still decide how much it is turned down.
+- The note under the graph on the RANGE page is gone.
+
+## Spectral Ducker
+- **Ducks only what the key plays.** The Ducker also works on each frequency point now, so a kick in the key turns down the kick's own frequencies in the track and leaves the rest as it was.
+
+## Spectral Ceiling and Ducker
+- **Attack reaches 0.1 to 0.9 ms.** The knob used to jump from 0 ms straight to 1 ms. Songs saved at 0 ms stay at 0 ms.
+- **New Resolution setting** (RANGE page on the Ceiling, beside the knobs on the Ducker): how many Hz apart the frequency points are, from 94 Hz down to 2.9 Hz. **Default** follows the app setting below. Finer resolution separates close notes and deep bass better, but reacts more slowly and delays the sound more. The rest of the song, sends included, is delayed to match, during playback and in exports.
+
+## Settings
+- **Spectral resolution** (under Analyzer refresh limit): the resolution of every Analyzer and of each Spectral Ceiling and Ducker set to Default. 23 Hz, as before, unless you change it.
+
+## Analyzer
+- **Time replaces Reactivity:** Fastest, Fast, Medium, Slow, Slower, Slowest (the default) and Hold set how fast the spectrum falls. Peaks show at once, and the fall takes the same time whatever the refresh rate. Saved Analyzers keep their feel: Slow becomes Hold, Medium becomes Slowest, Fast becomes Medium.
+- **Average:** the spectrum rises at the Time's pace too, instead of jumping up to each peak.
+- **Channel Side** shows what differs between left and right.
+- **Range:** the spectrum's floor at −60 dB (the default), −90 dB or −120 dB.
+- The curve is sharper. Where several points share a column of the screen, the column shows the loudest, so narrow peaks are never lost. Between points the curve draws a straight line.
+
+## Playlist
+- **Delete Track deletes in one press.** An empty track goes at once. A track with clips asks first, then goes with its clips. One undo brings it back.
+
 # Honeydew 0.0.36: drum Pitch is plain semitones, one seed per press, a loop settles its saved playback, and the two-finger hold keeps working
 
 ## Drum pads and audio clips

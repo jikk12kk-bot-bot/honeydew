@@ -1,8 +1,8 @@
 //! The Analyzer's (ID 26) analysis: the spectrum, the oscilloscope's samples, the
 //! loudness history, the vectorscope with its interferometer, and the pitch track, all of the module's input.
 //!
-//! The panel's `Channel`, `Reactivity`, `DC Block`, `Input Gain` and LOUDNESS `Mode` arrive as [`Setting`]s (the engine's
-//! `SetSetting`); a new module analyses `L + R` at ×1, DC Block off, `Medium`.
+//! The panel's `Channel`, `Time`, `Average`, `DC Block`, `Input Gain` and LOUDNESS `Mode` arrive as [`Setting`]s (the
+//! engine's `SetSetting`); a new module analyses `L + R` at ×1, DC Block off, `Slowest`, peaks (not averaged).
 //!
 //! Details:
 //! - DC Block and Input Gain condition both channels, so they reach the vectorscope too; `Channel` picks the source of the
@@ -12,8 +12,11 @@
 //!   reads as the stereo sum of a mono signal did).
 //! - A LOUDNESS `Mode` change resets the meter: the five histories, their maxima, integrated loudness and range, and the
 //!   momentary and short-term windows. The spectrum, scope, vectorscope and pitch keep theirs.
-//! - The spectrum is a Hann-windowed 2048-point FFT every 1024 samples, its magnitude normalised so a full-scale sine
-//!   reads 0 dB.
+//! - The spectrum is a Hann-windowed FFT at Settings `Spectral resolution` ([`crate::spectral`]: 2048 points at 48 kHz by
+//!   default, 512 up to 16384), every half FFT or every 1024 samples at 48 kHz, whichever is sooner, its magnitude
+//!   normalised so a full-scale sine reads 0 dB. Each bin rises at once and falls at `Time` ([`TIME_MS`], the same
+//!   whatever the resolution or the refresh), or with `Average` follows both ways at it (0.0.37; before, `Reactivity`'s
+//!   three weights per FFT).
 //! - The oscilloscope keeps the last second as the min, max and last sample of each quarter millisecond.
 //! - The loudness meters (one entry each 50 ms): Peak and RMS over the entry; True Peak 4× oversampled (Catmull-Rom);
 //!   LUFS momentary (0.4 s) and short-term (3 s) of BS.1770's K-weighted channel sum. Integrated loudness gates the
@@ -29,10 +32,17 @@ use std::sync::atomic::Ordering;
 
 use super::{ANALYZER_DRAWN, Correlation, Detector, LIGHT_PITCH, PETAL_BINS, Petal, SKIP_HIDDEN};
 use crate::biquad::flush;
+use crate::spectral;
 
-/// FFT size and its bins.
-pub const FFT: usize = 2048;
-pub const BINS: usize = FFT / 2 + 1;
+/// The spectrum's bins the slab holds: 0 to 24 kHz at the finest resolution, at any rate (the FFT's first `BINS`, or all
+/// `FFT/2 + 1` of a smaller one).
+pub const BINS: usize = 8193;
+/// `Time`'s falls, ms: Fastest (at once), Fast, Medium, Slow, Slower, Slowest, Hold.
+pub const TIME_MS: [f32; 7] = [0.0, 15.0, 30.0, 70.0, 160.0, 290.0, 15_000.0];
+/// The vectorscope's fall at each `Time`, per its frame.
+const PETAL_FALL: [f32; 7] = [0.2, 0.35, 0.5, 0.7, 0.82, 0.9, 0.99];
+/// A new module's `Time`: Slowest.
+pub const DEFAULT_TIME: usize = 5;
 /// Oscilloscope buckets: one per quarter millisecond over 1 s (finer than the default 0.1 s span's 2 px columns).
 pub const SCOPE: usize = 4000;
 /// Buckets per millisecond.
@@ -48,9 +58,9 @@ pub const CORRELATIONS: usize = 188;
 /// The floor of every dB value: silence, or no data.
 pub const FLOOR: f32 = -120.0;
 
-/// The slab's layout: offsets of each part.
+/// The slab's layout: offsets of each part. The spectrum's first value is its FFT size, then its [`BINS`].
 pub const SPECTRUM_AT: usize = 0;
-pub const SCOPE_AT: usize = SPECTRUM_AT + BINS;
+pub const SCOPE_AT: usize = SPECTRUM_AT + 1 + BINS;
 pub const LOUDNESS_AT: usize = SCOPE_AT + 1 + 3 * SCOPE;
 /// After the loudness histories: the 5 running maxima, then integrated loudness and loudness range.
 pub const SUMMARY_AT: usize = LOUDNESS_AT + 1 + METERS * LOUDNESS;
@@ -62,10 +72,13 @@ pub const LEN: usize = PITCH_AT + 1 + PITCH;
 /// The panel's settings the analysis takes, as the engine's `SetSetting` brings them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Setting {
-    /// `Channel`, the source of every view but the vectorscope: 0 Left, 1 Right, 2 L + R ((L + R)/2).
+    /// `Channel`, the source of every view but the vectorscope: 0 Left, 1 Right, 2 L + R ((L + R)/2), 3 Side
+    /// ((L − R)/2).
     Channel(usize),
-    /// `Reactivity`, the falling smoothing: 0 Slow, 1 Medium, 2 Fast.
-    Reactivity(usize),
+    /// `Time`, the spectrum's fall ([`TIME_MS`]): 0 Fastest … 5 Slowest, 6 Hold.
+    Time(usize),
+    /// `Average`: the spectrum follows at `Time` both ways, rather than rising at once.
+    Average(bool),
     /// `DC Block` on.
     DcBlock(bool),
     /// `Input Gain` as a factor, ×0.1…×10.
@@ -211,26 +224,35 @@ fn db(level: f64) -> f32 {
 }
 
 pub(super) struct Analyzer {
-    // Settings: the source (0 Left, 1 Right, 2 L + R), the spectrum's falling weight, the input gain, the DC blocker
+    // Settings: the source (0 Left, 1 Right, 2 L + R, 3 Side), `Time` and `Average`, the input gain, the DC blocker
     // (its pole, and per channel its last input and output, while on) and the loudness mode.
     source: usize,
-    falling: f32,
+    time: usize,
+    average: bool,
     gain: f32,
     dc_pole: f32,
     dc: Option<[[f32; 2]; 2]>,
     mode: usize,
-    // Spectrum.
+    // Spectrum: the rate, the FFT size now and the one Settings asks for, the largest at the rate, the hop and how much
+    // of the old value a falling bin keeps per hop.
+    rate: f32,
+    fft: usize,
+    wanted: usize,
+    largest: usize,
+    hop: usize,
+    keep: f32,
     window: Vec<f32>,
+    /// The last [`Self::largest`] samples.
     ring: Vec<f32>,
-    /// The ring slot the next sample goes to, and whether the ring has been round once.
+    /// The ring slot the next sample goes to, and how many samples it holds (up to its length).
     written: usize,
-    filled: bool,
+    heard: usize,
     since_fft: usize,
     re: Vec<f32>,
     im: Vec<f32>,
+    /// `cos` and `sin` of `2πi/largest`, i < largest/2: every size's twiddles.
     cos: Vec<f32>,
     sin: Vec<f32>,
-    reversed: Vec<u16>,
     norm: f32,
     // Oscilloscope.
     bucket: usize,
@@ -271,36 +293,32 @@ const HIDE_AFTER_S: f32 = 0.5;
 
 impl Analyzer {
     pub(super) fn new(sample_rate: f32) -> Self {
-        let n = FFT as f32;
-        let window: Vec<f32> = (0..FFT)
-            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n).cos())
-            .collect();
-        let norm = 2.0 / window.iter().sum::<f32>();
-        let bits = FFT.trailing_zeros();
-        Self {
+        let largest = spectral::largest_fft(sample_rate);
+        let turn = |i: usize| std::f64::consts::TAU * i as f64 / largest as f64;
+        let mut analyzer = Self {
             source: 2,
-            falling: 0.95,
+            time: DEFAULT_TIME,
+            average: false,
             gain: 1.0,
             dc_pole: (-std::f32::consts::TAU * 10.0 / sample_rate).exp(),
             dc: None,
             mode: 0,
-            window,
-            ring: vec![0.0; FFT],
+            rate: sample_rate,
+            fft: 0,
+            wanted: spectral::fft_size(spectral::resolution(), sample_rate),
+            largest,
+            hop: 1,
+            keep: 0.0,
+            window: vec![0.0; largest],
+            ring: vec![0.0; largest],
             written: 0,
-            filled: false,
+            heard: 0,
             since_fft: 0,
-            re: vec![0.0; FFT],
-            im: vec![0.0; FFT],
-            cos: (0..FFT / 2)
-                .map(|i| (std::f32::consts::TAU * i as f32 / n).cos())
-                .collect(),
-            sin: (0..FFT / 2)
-                .map(|i| (std::f32::consts::TAU * i as f32 / n).sin())
-                .collect(),
-            reversed: (0..FFT)
-                .map(|i| ((i as u32).reverse_bits() >> (32 - bits)) as u16)
-                .collect(),
-            norm,
+            re: vec![0.0; largest],
+            im: vec![0.0; largest],
+            cos: (0..largest / 2).map(|i| turn(i).cos() as f32).collect(),
+            sin: (0..largest / 2).map(|i| turn(i).sin() as f32).collect(),
+            norm: 1.0,
             bucket: ((sample_rate / SCOPE as f32).round() as usize).max(1),
             in_bucket: 0,
             low: f32::INFINITY,
@@ -325,7 +343,36 @@ impl Analyzer {
             since_check: 0,
             drawn: ANALYZER_DRAWN.load(Ordering::Relaxed),
             undrawn: 0,
+        };
+        analyzer.resize();
+        analyzer
+    }
+
+    /// Takes the FFT size Settings asks for ([`Self::wanted`]): its window, hop and fall. The ring keeps what it heard;
+    /// the caller starts the spectrum's bins over.
+    fn resize(&mut self) {
+        let n = self.wanted.clamp(16, self.largest);
+        self.fft = n;
+        let size = n as f32;
+        for (i, w) in self.window[..n].iter_mut().enumerate() {
+            *w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / size).cos();
         }
+        self.norm = 2.0 / self.window[..n].iter().sum::<f32>();
+        // Every half FFT, or as often as the default's (1024 at 48 kHz), whichever is sooner.
+        let default = spectral::fft_size(spectral::DEFAULT_RESOLUTION, self.rate);
+        self.hop = (n / 2).min(default / 2).max(1);
+        self.since_fft = 0;
+        self.set_keep();
+    }
+
+    /// How much of the old value a falling bin keeps per hop at `Time`.
+    fn set_keep(&mut self) {
+        let ms = TIME_MS[self.time];
+        self.keep = if ms > 0.0 {
+            (-(self.hop as f32) / (ms * 1e-3 * self.rate)).exp()
+        } else {
+            0.0
+        };
     }
 
     /// Every [`CHECK`] frames: whether the display's work runs (a panel drew within [`HIDE_AFTER_S`], or Settings
@@ -344,12 +391,13 @@ impl Analyzer {
             true => self.entry.max(Detector::HOP),
             false => Detector::HOP,
         };
+        self.wanted = spectral::fft_size(spectral::resolution(), self.rate);
     }
 
     /// Back to rest: nothing heard. The settings stay.
     pub(super) fn reset(&mut self, slab: &mut [f32]) {
         self.ring.fill(0.0);
-        (self.written, self.filled, self.since_fft) = (0, false, 0);
+        (self.written, self.heard, self.since_fft) = (0, 0, 0);
         (self.in_bucket, self.in_entry) = (0, 0);
         (self.low, self.high) = (f32::INFINITY, f32::NEG_INFINITY);
         (self.peak, self.true_peak, self.squares, self.k_energy) = (0.0, 0.0, 0.0, 0.0);
@@ -365,8 +413,14 @@ impl Analyzer {
         self.detector.reset();
         self.pitch = 0.0;
         slab.fill(0.0);
-        slab[SPECTRUM_AT..SPECTRUM_AT + BINS].fill(FLOOR);
+        Self::clear_spectrum(slab, self.fft);
         self.reset_loudness(slab);
+    }
+
+    /// The spectrum's part of `slab` at FFT size `fft`: nothing heard.
+    fn clear_spectrum(slab: &mut [f32], fft: usize) {
+        slab[SPECTRUM_AT] = fft as f32;
+        slab[SPECTRUM_AT + 1..SPECTRUM_AT + 1 + BINS].fill(FLOOR);
     }
 
     /// The loudness meter back to rest: its histories, maxima, summary and windows.
@@ -382,12 +436,13 @@ impl Analyzer {
     /// Takes `setting`; an index past the last item is the last.
     pub(super) fn set(&mut self, slab: &mut [f32], setting: Setting) {
         match setting {
-            Setting::Channel(source) => self.source = source.min(2),
-            Setting::Reactivity(item) => {
-                let item = item.min(2);
-                self.falling = [0.999, 0.95, 0.7][item];
-                self.petal.falling = [0.99, 0.9, 0.5][item];
+            Setting::Channel(source) => self.source = source.min(3),
+            Setting::Time(item) => {
+                self.time = item.min(TIME_MS.len() - 1);
+                self.petal.falling = PETAL_FALL[self.time];
+                self.set_keep();
             }
+            Setting::Average(on) => self.average = on,
             Setting::DcBlock(on) => {
                 if on != self.dc.is_some() {
                     self.dc = on.then_some([[0.0; 2]; 2]);
@@ -427,21 +482,27 @@ impl Analyzer {
         let mono = match self.source {
             0 => l,
             1 => r,
+            3 => 0.5 * (l - r),
             _ => 0.5 * (l + r),
         };
         self.since_check += 1;
         if self.since_check >= CHECK {
             self.check();
+            if self.wanted != self.fft {
+                // Settings `Spectral resolution` moved: the new size's bins start over.
+                self.resize();
+                Self::clear_spectrum(slab, self.fft);
+            }
         }
         // Spectrum.
         self.ring[self.written] = mono;
-        self.written = (self.written + 1) % FFT;
-        self.filled |= self.written == 0;
+        self.written = (self.written + 1) % self.largest;
+        self.heard = (self.heard + 1).min(self.largest);
         self.since_fft += 1;
-        if self.since_fft >= FFT / 2 && self.filled {
+        if self.since_fft >= self.hop && self.heard >= self.fft {
             self.since_fft = 0;
             if self.shown {
-                self.spectrum(&mut slab[SPECTRUM_AT..SPECTRUM_AT + BINS]);
+                self.spectrum(&mut slab[SPECTRUM_AT..SPECTRUM_AT + 1 + BINS]);
             }
         }
         if self.shown {
@@ -549,18 +610,21 @@ impl Analyzer {
         ) = (0, 0.0, 0.0, 0.0, 0.0);
     }
 
-    /// The FFT of the last [`FFT`] samples into the smoothed spectrum `out` (dB): rising with old-value weight 0.7,
-    /// falling with `Reactivity`'s.
+    /// The FFT of the last [`Self::fft`] samples into the smoothed spectrum `out` (its size, then dB per bin): each bin
+    /// rising at once and falling at `Time`, or with `Average` following both ways at it.
     fn spectrum(&mut self, out: &mut [f32]) {
-        for i in 0..FFT {
-            let j = usize::from(self.reversed[i]);
-            self.re[j] = self.ring[(self.written + i) % FFT] * self.window[i];
+        let (n, largest) = (self.fft, self.largest);
+        let bits = n.trailing_zeros();
+        let start = self.written + largest - n;
+        for i in 0..n {
+            let j = ((i as u32).reverse_bits() >> (32 - bits)) as usize;
+            self.re[j] = self.ring[(start + i) % largest] * self.window[i];
             self.im[j] = 0.0;
         }
         let mut size = 2;
-        while size <= FFT {
-            let (half, step) = (size / 2, FFT / size);
-            for start in (0..FFT).step_by(size) {
+        while size <= n {
+            let (half, step) = (size / 2, largest / size);
+            for start in (0..n).step_by(size) {
                 for k in 0..half {
                     let (c, s) = (self.cos[k * step], -self.sin[k * step]);
                     let (a, b) = (start + k, start + k + half);
@@ -574,11 +638,18 @@ impl Analyzer {
             }
             size *= 2;
         }
-        for (bin, shown) in out.iter_mut().enumerate() {
-            let magnitude = (self.re[bin].hypot(self.im[bin]) * self.norm).max(1e-6);
+        out[0] = n as f32;
+        let (keep, average) = (self.keep, self.average);
+        let bins = (n / 2 + 1).min(BINS);
+        let spectrum = self.re[..bins].iter().zip(&self.im[..bins]);
+        for (shown, (re, im)) in out[1..=bins].iter_mut().zip(spectrum) {
+            let magnitude = (re.hypot(*im) * self.norm).max(1e-6);
             let new = (20.0 * magnitude.log10()).max(FLOOR);
-            let weight = if new > *shown { 0.7 } else { self.falling };
-            *shown = flush(weight * *shown + (1.0 - weight) * new);
+            *shown = if new > *shown && !average {
+                new
+            } else {
+                flush(keep * *shown + (1.0 - keep) * new)
+            };
         }
     }
 }
@@ -593,9 +664,9 @@ mod tests {
         let mut analyzer = Analyzer::new(48_000.0);
         let mut slab = vec![0.0; LEN];
         analyzer.reset(&mut slab);
-        for _ in 0..3 * FFT + 7 {
+        for _ in 0..3 * analyzer.largest + 7 {
             analyzer.frame(&mut slab, (0.1, 0.1));
-            assert!(analyzer.written < FFT, "{}", analyzer.written);
+            assert!(analyzer.written < analyzer.largest, "{}", analyzer.written);
             let detector = &analyzer.detector;
             assert!(
                 detector.written < detector.ring.len(),

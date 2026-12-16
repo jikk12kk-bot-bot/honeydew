@@ -110,10 +110,11 @@ impl Kit {
     }
 
     /// Per pad, the positions of its own rack's effects among its channel's, after the channel's own rack's
-    /// ([`PlaybackChannel::chain`]): the pad runs them on its sound alone.
-    pub fn set_pad_effects(&mut self, runs: Vec<std::ops::Range<usize>>) {
+    /// ([`PlaybackChannel::chain`]): the pad runs them on its sound alone; its delay compensation up to `capacity`
+    /// − 1 frames (`SendDelay::with_capacity`).
+    pub fn set_pad_effects(&mut self, runs: Vec<std::ops::Range<usize>>, capacity: usize) {
         self.delays = (runs.iter())
-            .map(|run| (!run.is_empty()).then(SendDelay::new))
+            .map(|run| (!run.is_empty()).then(|| SendDelay::with_capacity(capacity)))
             .collect();
         self.pad_effects = runs;
     }

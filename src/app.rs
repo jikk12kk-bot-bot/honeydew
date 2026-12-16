@@ -2464,13 +2464,16 @@ impl HoneydewApp {
         // Once per frame; screens take it by reference.
         let metrics = Metrics::new(ctx, self.settings.ui_scale);
         crate::ui::anim::set_mode(ctx, self.settings.animations, self.settings.inertia);
-        // The analyzers' cost: Settings `Analyzer refresh limit`, and the Analyzer's global switches (its GLOBAL
-        // page), which the settings keep across launches. Process-wide: the tests' apps leave them alone, so the
-        // engine tests running beside them see every analysis.
+        // The analyzers' cost: Settings `Analyzer refresh limit` and `Spectral resolution`, and the Analyzer's global
+        // switches (its GLOBAL page), which the settings keep across launches. Process-wide: the tests' apps leave them
+        // alone, so the engine tests running beside them see every analysis.
         #[cfg(not(test))]
         {
             honeydew_audio::device::set_analysis_limit(u32::from(
                 self.settings.analyzer_refresh_hz,
+            ));
+            honeydew_audio::spectral::set_resolution(usize::from(
+                self.settings.spectral_resolution,
             ));
             let (skip_hidden, light_pitch) = honeydew_audio::analysis::analyzer_options();
             self.settings.analyzer_skip_hidden = skip_hidden;

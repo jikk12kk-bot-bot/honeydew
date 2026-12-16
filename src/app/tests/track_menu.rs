@@ -365,7 +365,7 @@ fn clone_and_insert_on_the_master_leave_it_first_and_alone() {
 }
 
 #[test]
-fn delete_track_deletes_an_empty_track_and_only_empties_one_with_clips() {
+fn delete_track_deletes_an_empty_track_at_once_and_asks_for_one_with_clips() {
     let mut rig = Rig::with_drums_and_synth();
     rig.track_menu(2, ADD_TRACK);
     rig.track_menu(2, ADD_TRACK);
@@ -375,12 +375,19 @@ fn delete_track_deletes_an_empty_track_and_only_empties_one_with_clips() {
     rig.track_menu(4, DELETE_TRACK);
     assert_eq!(lanes(&rig, 2).len(), 2);
     assert_eq!(rig.overlays(), []);
-    // One with clips loses them and stays: no question.
+    // One with clips asks; No keeps it as it was.
     rig.track_menu(3, DELETE_TRACK);
-    assert!(rig.app.song.channels[2].lanes[1].clips.is_empty());
+    assert_eq!(rig.message(), ["Delete this track and its clips?"]);
+    rig.answer(false);
     assert_eq!(lanes(&rig, 2).len(), 2);
-    assert_eq!(rig.overlays(), []);
+    assert_eq!(rig.app.song.channels[2].lanes[1].clips.len(), 1);
+    // Yes deletes it with its clips; one undo brings both back.
+    rig.track_menu(3, DELETE_TRACK);
+    rig.answer(true);
+    assert_eq!(lanes(&rig, 2).len(), 1);
+    assert!(rig.app.song.channels[2].lanes[0].clips.is_empty());
     rig.frame(undo());
+    assert_eq!(lanes(&rig, 2).len(), 2);
     assert_eq!(rig.app.song.channels[2].lanes[1].clips.len(), 1);
 }
 

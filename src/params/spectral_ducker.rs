@@ -40,6 +40,12 @@ static PARAM_SPECS: [P; PARAMS] = {
     );
     p[LOW] = P::cont("Low", DEFAULTS[LOW], FREQ);
     p[HIGH] = P::cont("High", DEFAULTS[HIGH], FREQ);
+    // 0.0.37: `Default` follows Settings `Spectral resolution`.
+    p[RESOLUTION] = P::menu(
+        "Resolution",
+        DEFAULTS[RESOLUTION],
+        &honeydew_audio::spectral::RESOLUTION_ITEMS,
+    );
     p
 };
 

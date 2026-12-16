@@ -3,7 +3,7 @@
 
 use honeydew_audio::spectral_ceiling::{
     self as d, ATTACK, CLIP, DEFAULTS, DELTA, DEPTH, HIGH, LOW, OLD_ATTACK, PARAMS, RATIO, RELEASE,
-    THRESHOLD, TILT,
+    RESOLUTION, THRESHOLD, TILT,
 };
 
 use super::{At, Display, Fmt, ModuleSpec, ParamSpec as P, Sign};
@@ -64,6 +64,12 @@ static PARAM_SPECS: [P; PARAMS] = {
     );
     p[LOW] = P::cont("Low", DEFAULTS[LOW], FREQ);
     p[HIGH] = P::cont("High", DEFAULTS[HIGH], FREQ);
+    // 0.0.37: `Default` follows Settings `Spectral resolution`.
+    p[RESOLUTION] = P::menu(
+        "Resolution",
+        DEFAULTS[RESOLUTION],
+        &honeydew_audio::spectral::RESOLUTION_ITEMS,
+    );
     p[DELTA] = P::toggle("Delta", DEFAULTS[DELTA]);
     p
 };

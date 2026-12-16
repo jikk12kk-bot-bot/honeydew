@@ -292,6 +292,9 @@ enum Choice {
     /// `Plugin editor resolution:`, in percent ([`crate::settings::EDITOR_RESOLUTIONS`]): what the full-screen plugin
     /// editor paints at.
     EditorResolution,
+    /// `Spectral resolution:` (0.0.37): Hz per point of the Analyzers and of the Spectral Ceilings and Duckers at
+    /// `Default` ([`honeydew_audio::spectral::RESOLUTION_TEXT`]).
+    SpectralResolution,
 }
 
 /// `Screen orientation:`, after `Animation:` where the app can lock the screen's orientation
@@ -399,6 +402,7 @@ const ROWS: [Row; 73] = {
         row("Saved playback memory:", Dropdown(Choice::SavedMemory)),
         // The modules' displays' cost on the audio thread (Honeydew's own).
         row("Analyzer refresh limit", AnalyzerRefresh),
+        row("Spectral resolution:", Dropdown(Choice::SpectralResolution)),
         row("Recording:", Header),
         row("Audio input:", AudioInput),
         row("Input gain", InputGain),
@@ -1011,6 +1015,10 @@ impl SettingsTab {
                 }
                 if matches!(choice, Choice::EditorResolution) {
                     let tip = "How sharp the full-screen plugin editor is painted. A lower resolution paints faster, so the editor lags less in landscape and with the virtual mouse's zoom, and looks softer.";
+                    crate::ui::tooltip::tip(ui, button_rect, tip, None);
+                }
+                if matches!(choice, Choice::SpectralResolution) {
+                    let tip = "How finely the Analyzers, and the Spectral Ceilings and Duckers set to Default, tell frequencies apart. Finer resolution separates close notes and low bass, but reacts more slowly; the effects delay the sound more, and the rest of the song is delayed to match.";
                     crate::ui::tooltip::tip(ui, button_rect, tip, None);
                 }
                 if matches!(choice, Choice::VersionSize) {
@@ -1689,6 +1697,10 @@ impl Choice {
                 .map(|&label| label.to_owned())
                 .enumerate()
                 .collect(),
+            Choice::SpectralResolution => (honeydew_audio::spectral::RESOLUTION_TEXT.iter())
+                .map(|&label| label.to_owned())
+                .enumerate()
+                .collect(),
         }
     }
 
@@ -1712,6 +1724,7 @@ impl Choice {
             Choice::VersionSize => s.version_size_limit as usize,
             Choice::EditorResolution => usize::from(s.plugin_editor_resolution),
             Choice::AudioDriver => usize::from(s.audio_driver),
+            Choice::SpectralResolution => usize::from(s.spectral_resolution),
         }
     }
 
@@ -1732,6 +1745,7 @@ impl Choice {
             Choice::VersionSize => s.version_size_limit = value as u32,
             Choice::EditorResolution => s.plugin_editor_resolution = value as u8,
             Choice::AudioDriver => s.audio_driver = value as u8,
+            Choice::SpectralResolution => s.spectral_resolution = value as u8,
         }
     }
 

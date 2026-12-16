@@ -13,6 +13,7 @@ pub enum TrackOp {
     ChannelSettings,
     CloneChannel,
     InsertChannel,
+    /// `Delete Track`: an empty track goes at once; one with clips asks first, then goes with them.
     DeleteTrack,
     DeleteChannel,
     /// `Import MIDI Tracks`: a MIDI file into the channel, or through the MIDI import dialog.

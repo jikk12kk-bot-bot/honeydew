@@ -10,7 +10,7 @@ use eframe::egui::{Color32, Id, Rect, Shape, Stroke, Ui, pos2};
 use honeydew_audio::analysis;
 use honeydew_audio::spectral_ceiling::{
     ATTACK, BANDS, BANDS_PER_OCTAVE, CLIP, DEFAULTS, DELTA, DEPTH, FLOOR_DB, HIGH, LOW, RATIO,
-    RELEASE, THRESHOLD, TILT, band_hz,
+    RELEASE, RESOLUTION, THRESHOLD, TILT, band_hz,
 };
 
 use super::live_analysis;
@@ -194,30 +194,6 @@ fn graph(
     Vec::new()
 }
 
-/// Why an Analyzer after it can read a hit lower than the display does (0.0.35).
-const ABOUT: &str = "This display reads each hit as the Ceiling does. An Analyzer after it averages over its own \
-     window and Reactivity, so short hits such as hi-hats can read lower there: that is not extra cutting.";
-
-/// The RANGE page's note ([`ABOUT`]), wrapped, faint, in 6 pt.
-fn about(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    _id: Id,
-    rect: Rect,
-    _module: &mut ModuleInstance,
-    _state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let m = cx.m;
-    let inner = rect.shrink(m.u(0.15));
-    let font = m.font_id(FontSize::Pt6);
-    let color = ink.gamma_multiply(0.7);
-    let painter = ui.painter().with_clip_rect(rect);
-    let galley = painter.layout(ABOUT.to_string(), font, color, inner.width());
-    painter.galley(inner.left_top(), galley, color);
-    Vec::new()
-}
-
 /// Pages `CEILING` (0), `TIME` (1) and `RANGE` (2).
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
@@ -245,7 +221,7 @@ pub(in crate::panels) fn panel() -> Panel {
             knob(11, "High").p(HIGH),
             vstack([
                 toggle_right(12, "Delta").p(DELTA).h(Size::U(1.25)),
-                display(13).draw(about),
+                spinner(13, "Resolution").p(RESOLUTION),
             ])
             .w(Size::U(9.0)),
         ])

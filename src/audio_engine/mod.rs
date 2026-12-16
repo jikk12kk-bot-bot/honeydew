@@ -298,7 +298,14 @@ impl SongAudioEngine {
         let (mixes, routing) = routing::build(song);
         let midi_sends = midi_sends::build(song);
         let mixer = Mixer::new(&mixes).map_err(EngineError::Mixer)?;
-        let pdc = Compensation::new(&mixer);
+        // The rings hold the longest any path can wait: every module that can wait long counted (0.0.37: a 2.9 Hz
+        // Spectral Ceiling waits 427 ms at 48 kHz).
+        let delay_capacity = honeydew_audio::mixer::MAX_DELAY
+            + (song.channels.iter())
+                .flat_map(|channel| &channel.rack.modules)
+                .map(|module| honeydew_audio::most_latency(module.type_id, sample_rate))
+                .sum::<usize>();
+        let pdc = Compensation::with_capacity(&mixer, delay_capacity);
         for &(channel, instance_id, source) in &routing.keyed {
             // An effect that does not run here (a plugin's left out) keys nothing.
             let _ = bridge
@@ -405,7 +412,7 @@ impl SongAudioEngine {
                     at += count;
                     at - count..at
                 });
-                kit.set_pad_effects(runs.collect());
+                kit.set_pad_effects(runs.collect(), delay_capacity);
             }
             for module in &channel.rack.modules {
                 let id = module.instance_id;

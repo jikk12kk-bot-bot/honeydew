@@ -228,13 +228,16 @@ const PITCHER_NEW: [u8; 20] = [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0
 /// setting itself. Its value is 0 for none, k for band k (1 Low, 2 Mid, 3 High).
 pub(crate) const MULTIBAND_SOLO_BAND: u32 = 38;
 
-/// Analyzer (26), 128 bytes, all required: 11 slots, then each display's view state (kept as it was). Slot 0 is the
-/// tab strip #19: its value is the page, which the panel keeps in [`PanelState::tab`](super::PanelState), not in
-/// the settings, so the wiring copies it between the map's #19 and `tab` (a map without it keeps the saved page).
+/// Analyzer (26), 144 bytes, of which the first 128 are required: 11 slots, each display's view state (kept as it
+/// was), then 4 more slots. Slot 0 is the tab strip #19: its value is the page, which the panel keeps in
+/// [`PanelState::tab`](super::PanelState), not in the settings, so the wiring copies it between the map's #19 and `tab`
+/// (a map without it keeps the saved page).
+///
+/// Slots 1 and 2 were `Channel` (Left, Right, L + R) and `Reactivity` (Slow, Medium, Fast) before 0.0.37 and are kept
+/// as they were; `Channel` (now with Side) and `Time` live at 128 and 132. A blob without them (an older song) loads
+/// its Channel from slot 1 and its Time from slot 2 ([`ANALYZER_OLD`]).
 pub(crate) const ANALYZER: &[Field] = &[
     f("tab strip", 0, 19, Items(6), 0.0),
-    f("Channel", 4, 14, Items(3), 2.0),
-    f("Reactivity", 8, 15, Items(3), 1.0),
     f("DC Block", 12, 16, Items(2), 1.0),
     f("Input Gain", 16, 17, Norm, 0.5),
     f("SPECTRUM Mode", 20, 3, Items(2), 0.0),
@@ -243,10 +246,24 @@ pub(crate) const ANALYZER: &[Field] = &[
     f("LOUDNESS Mode", 32, 8, Items(5), 0.0),
     f("Target", 36, 9, Norm, 1.0),
     f("Reference", 40, 12, Norm, 0.5),
+    f("Channel", 128, 14, Items(4), 2.0),
+    f("Time", 132, 15, Items(7), 5.0),
+    f("Average", 136, 22, Items(2), 0.0),
+    f("Range", 140, 23, Items(3), 0.0),
 ];
+/// The slots an Analyzer blob from before 0.0.37 held its source and smoothing in: `Channel` (Left, Right, L + R)
+/// and `Reactivity` (Slow, Medium, Fast).
+const ANALYZER_OLD: [Field; 2] = [
+    f("old Channel", 4, 14, Items(3), 2.0),
+    f("Reactivity", 8, 15, Items(3), 1.0),
+];
+/// The `Time` an old `Reactivity` reads as: Slow held its peaks for seconds (Hold), Medium fell like Slowest, Fast like
+/// Medium.
+const REACTIVITY_TIME: [f32; 3] = [6.0, 5.0, 2.0];
 /// A new Analyzer: the slots' new values, then the view state of Spectrum, Spectrogram, Oscilloscope (trigger
-/// first), Loudness and Pitch track as x, w, y, h (the Vectorscope writes none).
-const ANALYZER_NEW: [u8; 128] = le_words([
+/// first), Loudness and Pitch track as x, w, y, h (the Vectorscope writes none), then Channel L + R, Time Slowest,
+/// Average off and Range −60 dB.
+const ANALYZER_NEW: [u8; 144] = le_words([
     bits(0.0),
     bits(1.0),
     bits(0.5),
@@ -284,6 +301,11 @@ const ANALYZER_NEW: [u8; 128] = le_words([
     bits(0.5),
     bits(0.285_714_27),
     bits(0.5),
+    // Channel, Time, Average, Range
+    bits(2.0 / 3.0),
+    bits(5.0 / 6.0),
+    bits(0.0),
+    bits(0.0),
 ]);
 
 /// Slicer (33): the `SENS` chunk's sensitivity, the `Sensitivity` knob (`3.1`). Its `AUTO` byte is kept (see
@@ -404,6 +426,12 @@ pub fn settings_from_cstm(type_id: u16, blob: &[u8]) -> Option<HashMap<u32, f32>
         .map(|f| (f.n, f.read(&bytes).unwrap_or(f.default)))
         .chain(notes.iter().map(|f| (f.n, f.default)))
         .collect();
+    // An Analyzer from before 0.0.37: its source and smoothing from the old slots.
+    if type_id == ANALYZER_ID && blob.len() < ANALYZER_NEW.len() {
+        let [channel, reactivity] = ANALYZER_OLD.map(|f| f.read(blob).unwrap_or(f.default));
+        settings.insert(14, channel);
+        settings.insert(15, REACTIVITY_TIME[setting_item(reactivity).min(2)]);
+    }
     // The Slicer's knob shows the Sensitivity the engine slices at, whole `SENS` or not.
     if type_id == 33 {
         settings.insert(SLICER[0].n, slicer_sensitivity(blob));
@@ -423,7 +451,11 @@ pub fn cstm_from_settings(
 ) -> Option<Vec<u8>> {
     let loaded = previous.and_then(|p| Some((p, settings_from_cstm(type_id, p)?)));
     match layout(type_id)? {
-        Layout::Fixed { new, fields, .. } => {
+        Layout::Fixed {
+            new,
+            required,
+            fields,
+        } => {
             if let Some((p, _)) = loaded
                 && p.len() >= new.map_or(0, <[u8]>::len)
             {
@@ -434,6 +466,13 @@ pub fn cstm_from_settings(
             let mut values = loaded.map(|(_, s)| s).unwrap_or_default();
             values.extend(settings);
             let mut out = new?.to_vec();
+            // A blob shorter than a new one but whole enough to load (an Analyzer from before its last slots) keeps
+            // its bytes, and gets the new module's after them.
+            if let Some((p, _)) = loaded
+                && required > 0
+            {
+                out[..p.len()].copy_from_slice(p);
+            }
             put(fields, &values, &mut out);
             Some(out)
         }
@@ -726,6 +765,13 @@ mod tests {
 
     /// An Analyzer blob with distinct values in every slot and a recognisable view state.
     fn analyzer_blob() -> Vec<u8> {
+        let mut blob = old_analyzer_blob();
+        blob.extend(le(&[1.0 / 3.0, 2.0 / 6.0, 1.0, 0.5]));
+        blob
+    }
+
+    /// An Analyzer blob from before 0.0.37 (128 bytes): `Channel` Right in slot 1, `Reactivity` Fast in slot 2.
+    fn old_analyzer_blob() -> Vec<u8> {
         let mut blob = le(&[0.6, 0.5, 1.0, 0.0, 0.7, 1.0, 0.0, 0.2, 0.75, 0.4, 0.9]);
         blob.extend((0..84).map(|i| i as u8 ^ 0xA5));
         blob
@@ -834,6 +880,8 @@ mod tests {
                     (19, 3.0),
                     (14, 1.0),
                     (15, 2.0),
+                    (22, 1.0),
+                    (23, 1.0),
                     (16, 0.0),
                     (17, 0.7),
                     (3, 1.0),
@@ -873,6 +921,7 @@ mod tests {
         assert_eq!(default_blob(25), pitcher);
         let mut analyzer = le(&[0.0, 1.0, 0.5, 1.0, 0.5, 0.0, 0.0, 0.5, 0.0, 1.0, 0.5]);
         analyzer.extend(analyzer_view());
+        analyzer.extend(le(&[2.0 / 3.0, 5.0 / 6.0, 0.0, 0.0]));
         assert_eq!(default_blob(26), analyzer);
         // A Slicer writes no blob of its own: only one with a loop, which the wiring makes.
         assert_eq!(cstm_from_settings(33, &map([(3100, 0.6)]), None), None);
@@ -1101,11 +1150,13 @@ mod tests {
         let analyzer = analyzer_blob();
         let blob = cstm_from_settings(26, &map([(6, 0.9), (14, 0.0), (19, 5.0)]), Some(&analyzer))
             .unwrap();
-        assert_eq!(blob[44..], analyzer[44..]);
-        assert_eq!(blob[..12], le(&[1.0, 0.0, 1.0])[..]);
+        assert_eq!(blob[44..128], analyzer[44..128]);
+        assert_eq!(blob[..12], le(&[1.0, 0.5, 1.0])[..]);
         assert_eq!(blob[12..28], analyzer[12..28]);
         assert_eq!(blob[28..32], 0.9f32.to_le_bytes());
         assert_eq!(blob[32..44], analyzer[32..44]);
+        assert_eq!(blob[128..132], 0.0f32.to_le_bytes());
+        assert_eq!(blob[132..], analyzer[132..]);
 
         // A longer fixed blob keeps its tail; the opaque ones come back as they were.
         let mut gm = default_blob(2);
@@ -1260,6 +1311,28 @@ mod tests {
         // A blob the format rejects leaves the card as it is.
         let (_, state) = seeded(24, Some(vec![1; 3]));
         assert_eq!(state, PanelState::new(panel_for(24).unwrap()));
+    }
+
+    #[test]
+    fn an_old_analyzer_loads_its_channel_and_reactivity_and_saves_whole() {
+        // Slot 1 Right, slot 2 Fast: Channel Right and Time Medium; Average off, Range −60 dB.
+        let old = old_analyzer_blob();
+        let settings = settings_from_cstm(26, &old).unwrap();
+        assert_eq!(
+            (settings[&14], settings[&15], settings[&22], settings[&23]),
+            (1.0, 2.0, 0.0, 0.0)
+        );
+        // Slow holds (Hold), Medium falls like Slowest.
+        for (reactivity, time) in [(0.0, 6.0), (0.5, 5.0), (1.0, 2.0)] {
+            let mut blob = old.clone();
+            blob[8..12].copy_from_slice(&f32::to_le_bytes(reactivity));
+            assert_eq!(settings_from_cstm(26, &blob).unwrap()[&15], time);
+        }
+        // Saving keeps all 128 bytes and adds the new slots as it loaded them.
+        let saved = cstm_from_settings(26, &settings, Some(&old)).unwrap();
+        assert_eq!(saved[..128], old[..]);
+        assert_eq!(saved[128..], le(&[1.0 / 3.0, 2.0 / 6.0, 0.0, 0.0])[..]);
+        assert_eq!(settings_from_cstm(26, &saved), Some(settings));
     }
 
     #[test]

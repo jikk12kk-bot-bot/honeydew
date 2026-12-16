@@ -79,9 +79,9 @@ pub(super) fn saved(song: &Song) -> Vec<(usize, i32, u32, f32)> {
 /// - Pitcher (25): a note button C…B (#5–#16, on from 0.5) sets that note enable. Scale (#20) and Key (#21) only set
 ///   The panel's spinners; the buttons they rewrite arrive as their own keys.
 /// - Multiband (36): [`MULTIBAND_SOLO_BAND`] solos band k − 1 for k = 1…3, none for 0.
-/// - Analyzer (26): `Channel` (#14), `Reactivity` (#15) and `DC Block` (#16, On is item 0) by item, `Input Gain` (#17)
-///   as ×10^(2v − 1), LOUDNESS `Mode` (#8) by item, which resets the meter when it changes. Its other settings are the
-///   panel's alone.
+/// - Analyzer (26): `Channel` (#14), `Time` (#15), `Average` (#22, on at item 1) and `DC Block` (#16, On is item 0)
+///   by item, `Input Gain` (#17) as ×10^(2v − 1), LOUDNESS `Mode` (#8) by item, which resets the meter when it changes.
+///   Its other settings are the panel's alone.
 pub(super) fn apply(effect: &mut AudioEffect, key: u32, value: f32) {
     match effect.type_id() {
         25 => {
@@ -96,7 +96,8 @@ pub(super) fn apply(effect: &mut AudioEffect, key: u32, value: f32) {
             let item = value.max(0.0).round() as usize;
             let setting = match key {
                 14 => Setting::Channel(item),
-                15 => Setting::Reactivity(item),
+                15 => Setting::Time(item),
+                22 => Setting::Average(item == 1),
                 16 => Setting::DcBlock(item == 0),
                 17 => Setting::InputGain(10f32.powf(2.0 * value.clamp(0.0, 1.0) - 1.0)),
                 8 => Setting::LoudnessMode(item),
@@ -254,8 +255,8 @@ mod tests {
         let effect = engine.audio.effect(1, SLOT).unwrap();
         let view = honeydew_audio::analysis::analyzer(effect.analysis()).unwrap();
         assert_eq!(view.maxima[0], honeydew_audio::analysis::analyzer::FLOOR);
-        // `Reactivity` (#15) Fast (item 2): a second of silence takes the +8 dB peak far down (Medium holds about −30).
-        engine.set_setting(1, SLOT, 15, 2.0);
+        // `Time` (#15) Fast (item 1): a second of silence takes the +8 dB peak to the floor.
+        engine.set_setting(1, SLOT, 15, 1.0);
         let view = analysed(&mut engine, 1, |_| (0.0, 0.0));
         let peak = view.spectrum.iter().copied().fold(f32::MIN, f32::max);
         assert!(peak < -80.0, "{peak}");

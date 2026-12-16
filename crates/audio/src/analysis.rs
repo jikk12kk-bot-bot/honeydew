@@ -805,7 +805,10 @@ pub fn note_echo(slab: &[f32]) -> Option<bool> {
 /// The Analyzer's data ([`analyzer`]), each history oldest first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnalyzerView {
-    /// The smoothed spectrum, dB per bin k at k·rate/2048 Hz ([`analyzer::BINS`]).
+    /// The spectrum's FFT size (Settings `Spectral resolution`: 2048 at 48 kHz by default).
+    pub fft: usize,
+    /// The smoothed spectrum, dB per bin k at k·rate/[`Self::fft`] Hz: all `fft/2 + 1` bins, or the first
+    /// [`analyzer::BINS`] (0–24 kHz) of a larger FFT.
     pub spectrum: Vec<f32>,
     /// The last second as (min, max, last sample) per quarter millisecond ([`analyzer::SCOPE_PER_MS`]).
     pub scope: Vec<(f32, f32, f32)>,
@@ -849,8 +852,16 @@ pub fn analyzer(slab: &[f32]) -> Option<AnalyzerView> {
             .collect()
     });
     let summary = |i: usize| Some(slab[SUMMARY_AT + METERS + i]).filter(|v| v.is_finite());
+    let fft = slab[SPECTRUM_AT];
+    let fft = if fft.is_finite() && fft >= 16.0 {
+        fft as usize
+    } else {
+        2048
+    };
+    let bins = (fft / 2 + 1).min(BINS);
     Some(AnalyzerView {
-        spectrum: slab[SPECTRUM_AT..SPECTRUM_AT + BINS].to_vec(),
+        fft,
+        spectrum: slab[SPECTRUM_AT + 1..SPECTRUM_AT + 1 + bins].to_vec(),
         scope,
         loudness,
         maxima: std::array::from_fn(|m| slab[SUMMARY_AT + m]),
@@ -1315,15 +1326,18 @@ mod tests {
     }
 
     #[test]
-    fn a_spectrum_bin_decays_after_the_tone_stops_at_the_reactivity() {
+    fn a_spectrum_bin_decays_after_the_tone_stops_at_the_time() {
         use analyzer::Setting;
-        // Falling, a bin keeps `weight` of its old value per hop (1024 samples): Slow 0.999, Medium 0.95, Fast 0.7. Two
-        // hops after the tone the window is all silence, which reads the −120 dB floor.
-        for (reactivity, weight) in [(0, 0.999f32), (1, 0.95), (2, 0.7)] {
+        // Falling, a bin keeps exp(−hop/time) of its old value per hop (1024 samples at 48 kHz): Fast 15 ms to Hold
+        // 15 s, and Fastest none. Two hops after the tone the window is all silence, which reads the −120 dB floor.
+        for (time, &ms) in analyzer::TIME_MS.iter().enumerate() {
+            let keep = if ms > 0.0 {
+                (-1024.0 / (ms * 48.0)).exp()
+            } else {
+                0.0
+            };
             let mut analyzer = effect(26, &[]);
-            analyzer
-                .set_analyzer(Setting::Reactivity(reactivity))
-                .unwrap();
+            analyzer.set_analyzer(Setting::Time(time)).unwrap();
             run(&mut analyzer, 40 * 1024, true, sine(1000.0, 0.5));
             let on = peak_1k(&analyzer);
             run(&mut analyzer, 1024, true, |_| (0.0, 0.0));
@@ -1331,15 +1345,50 @@ mod tests {
             run(&mut analyzer, 1024, true, |_| (0.0, 0.0));
             let after = super::analyzer(analyzer.analysis()).unwrap().spectrum;
             for bin in 41..=44 {
-                let want = weight * half[bin] + (1.0 - weight) * analyzer::FLOOR;
+                let want = keep * half[bin] + (1.0 - keep) * analyzer::FLOOR;
                 assert!(
                     near(after[bin], want, 1e-3),
-                    "{reactivity} bin {bin}: {} {want}",
+                    "{time} bin {bin}: {} {want}",
                     after[bin]
                 );
             }
-            assert!(peak_1k(&analyzer) < on, "{reactivity}");
+            assert!(peak_1k(&analyzer) < on, "{time}");
         }
+    }
+
+    #[test]
+    fn the_spectrum_rises_at_once_and_with_average_at_the_time() {
+        use analyzer::Setting;
+        // A tone out of silence at Slowest (290 ms): peaks read it in full within two hops; averaged, it has only come
+        // part of the way up, and gets there in a couple of seconds.
+        let mut peaks = effect(26, &[]);
+        run(&mut peaks, 4096, true, |_| (0.0, 0.0));
+        run(&mut peaks, 3 * 1024, true, sine(1000.0, 0.5));
+        assert!(peak_1k(&peaks) > -8.0, "{}", peak_1k(&peaks));
+        let mut average = effect(26, &[]);
+        average.set_analyzer(Setting::Average(true)).unwrap();
+        run(&mut average, 4096, true, |_| (0.0, 0.0));
+        run(&mut average, 3 * 1024, true, sine(1000.0, 0.5));
+        let early = peak_1k(&average);
+        assert!(early < -30.0, "{early}");
+        run(&mut average, 2 * 48_000, true, sine(1000.0, 0.5));
+        let settled = peak_1k(&average);
+        assert!(settled > -8.0, "{settled}");
+    }
+
+    #[test]
+    fn the_side_channel_reads_what_differs() {
+        use analyzer::Setting;
+        // Side is (L − R)/2: a −6 dBFS tone on the left alone reads −12 dB, the same tone on both nothing.
+        let left_only = |i| (sine(1000.0, 0.5)(i).0, 0.0);
+        let mut analyzer = effect(26, &[]);
+        analyzer.set_analyzer(Setting::Channel(3)).unwrap();
+        run(&mut analyzer, 48_000, true, left_only);
+        assert!(near(peak_1k(&analyzer), -12.04, 1.5), "{}", peak_1k(&analyzer));
+        let mut analyzer = effect(26, &[]);
+        analyzer.set_analyzer(Setting::Channel(3)).unwrap();
+        run(&mut analyzer, 48_000, true, sine(1000.0, 0.5));
+        assert!(peak_1k(&analyzer) < -100.0, "{}", peak_1k(&analyzer));
     }
 
     #[test]
