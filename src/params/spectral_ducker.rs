@@ -3,6 +3,7 @@
 
 use honeydew_audio::spectral_ducker::{
     self as d, AMOUNT, ATTACK, DEFAULTS, HIGH, LOW, OLD_ATTACK, PARAMS, RELEASE,
+    RESOLUTION,
 };
 
 use super::{At, Display, ModuleSpec, ParamSpec as P};

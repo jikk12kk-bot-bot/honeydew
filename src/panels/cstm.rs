@@ -463,12 +463,13 @@ pub fn cstm_from_settings(
                 put(fields, settings, &mut out);
                 return Some(out);
             }
+            let kept = loaded.as_ref().map(|&(p, _)| p);
             let mut values = loaded.map(|(_, s)| s).unwrap_or_default();
             values.extend(settings);
             let mut out = new?.to_vec();
             // A blob shorter than a new one but whole enough to load (an Analyzer from before its last slots) keeps
             // its bytes, and gets the new module's after them.
-            if let Some((p, _)) = loaded
+            if let Some(p) = kept
                 && required > 0
             {
                 out[..p.len()].copy_from_slice(p);

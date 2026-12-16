@@ -360,7 +360,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 73] = {
+const ROWS: [Row; 74] = {
     use Kind::*;
     [
         row("MIDI:", Header),
