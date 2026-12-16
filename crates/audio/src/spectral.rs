@@ -205,11 +205,11 @@ impl Stft {
             &mut self.side,
             &mut self.out_left,
             &mut self.out_right,
-            &mut self.kept_re,
-            &mut self.kept_im,
         ] {
             ring.fill(0.0);
         }
+        self.kept_re.fill(0.0);
+        self.kept_im.fill(0.0);
         (self.at, self.count) = (0, 0);
         self.level.fill(FLOOR_DB);
         self.gain.fill(1.0);
