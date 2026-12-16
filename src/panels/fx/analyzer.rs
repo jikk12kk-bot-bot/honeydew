@@ -2101,7 +2101,9 @@ mod live {
                 ys.first().map(String::as_str),
                 Some(db_label(bottom, 0).as_str())
             );
-            assert_eq!(ys.last().map(String::as_str), Some("+6 dB"));
+            // −120 dB's grid is 20 dB a step: its top label is 0 dB.
+            let top = if item == 2.0 { "0 dB" } else { "+6 dB" };
+            assert_eq!(ys.last().map(String::as_str), Some(top));
         }
         let (_, y) = spectrum_full(&PanelState::default());
         assert!((y.lo + 90.0).abs() < 1e-3 && (y.hi - 12.0).abs() < 1e-3);

@@ -457,8 +457,13 @@ mod tests {
             let (_, _, due) = reader.push(v, v, v);
             if due {
                 reader.analyze(false);
+                // What the Analyzer shows, and the module works on by default: 20 Hz to 20 kHz.
                 for k in 1..=n / 2 {
-                    let octave = (k as f32 * RATE / n as f32 / 1000.0).log2();
+                    let hz = k as f32 * RATE / n as f32;
+                    if !(20.0..=20_000.0).contains(&hz) {
+                        continue;
+                    }
+                    let octave = (hz / 1000.0).log2();
                     most = most.max(tilt.mul_add(octave, reader.level[k]));
                 }
             }
@@ -496,10 +501,11 @@ mod tests {
 
     #[test]
     fn every_peak_sits_on_the_line_as_the_analyzer_reads_it() {
-        // Tones at 1 kHz, 3333 Hz and 7 kHz, 24 dB over a −30 dB line, over noise under it, Clip 0 dB: the Analyzer
+        // Tones at 1 kHz, 3333 Hz and 7 kHz, 24 dB over a −30 dB line, over noise under it (at 4.5 dB/octave too),
+        // Clip 0 dB: the Analyzer
         // reads no point of the output over the line, at the default tilt or none, wherever its frames fall; with Clip
         // at +6 dB, none over −24 dB. (0.0.36's bells left the 7 kHz one well over.)
-        let input: Vec<f32> = noise(0.05, 2 * RATE as usize)
+        let input: Vec<f32> = noise(0.02, 2 * RATE as usize)
             .iter()
             .enumerate()
             .map(|(i, &x)| x + sine(1000.0, 0.5, i) + sine(3333.0, 0.5, i) + sine(7000.0, 0.5, i))

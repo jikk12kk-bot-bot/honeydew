@@ -2099,7 +2099,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(3500.0)
+            Self::with_height(4000.0)
         }
 
         fn with_height(height: f32) -> Self {
