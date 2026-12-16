@@ -41,6 +41,7 @@ pub mod sequencer;
 pub mod sfz;
 pub mod slicer;
 pub mod soundfont;
+pub mod spectral;
 pub mod spectral_ceiling;
 pub mod spectral_ducker;
 mod spreader;
@@ -139,6 +140,19 @@ pub fn takes_key(id: u16) -> bool {
             | modulator::MODULATOR
             | spectral_ducker::SPECTRAL_DUCKER
     )
+}
+
+/// The most module type `id` can delay its sound at `sample_rate`, frames, beyond what [`mixer::MAX_DELAY`] covers:
+/// Spectral Ceiling's and Ducker's finest resolution and longest lookahead (0.0.37: up to 2.9 Hz, 427 ms at 48 kHz),
+/// 0 for the rest. The engine sizes its delay compensation's rings with it, before anything plays.
+pub fn most_latency(id: u16, sample_rate: f32) -> usize {
+    let fft = spectral::largest_fft(sample_rate);
+    let look = spectral_ducker::LOOK_FRAMES;
+    match id {
+        spectral_ceiling::SPECTRAL_CEILING => fft + fft / 4 + look,
+        spectral_ducker::SPECTRAL_DUCKER => fft + look,
+        _ => 0,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

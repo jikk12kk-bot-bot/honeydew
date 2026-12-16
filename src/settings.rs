@@ -501,6 +501,11 @@ pub struct Settings {
     /// (`honeydew_audio::device::set_analysis_limit`), not after every small buffer. 60 by default.
     #[serde(rename = "analyzerRefreshHz")]
     pub analyzer_refresh_hz: u16,
+    /// `Spectral resolution` (our own key, 0.0.37): Hz per point of every Analyzer's spectrum and of each Spectral
+    /// Ceiling and Ducker whose `Resolution` is `Default`, an index into [`honeydew_audio::spectral::RESOLUTION_TEXT`]
+    /// (`honeydew_audio::spectral::set_resolution`). 23 Hz by default.
+    #[serde(rename = "spectralResolution")]
+    pub spectral_resolution: u8,
     /// The Analyzer's global `Pause hidden` (our own key; on the Analyzer's SETTINGS page, not the SETTINGS tab): an Analyzer whose panel is closed skips its display's work
     /// (`honeydew_audio::analysis::set_analyzer_options`); its loudness meter runs on. On by default.
     #[serde(rename = "analyzerSkipHidden")]
@@ -637,6 +642,7 @@ impl Default for Settings {
             input_gain_db: 0.0,
             library_folders: Vec::new(),
             analyzer_refresh_hz: 60,
+            spectral_resolution: honeydew_audio::spectral::DEFAULT_RESOLUTION as u8,
             analyzer_skip_hidden: true,
             analyzer_light_pitch: true,
             folder_shortcuts: Vec::new(),
@@ -743,6 +749,9 @@ impl Settings {
         }
         if s.analyzer_refresh_hz > ANALYZER_REFRESH_MAX {
             s.analyzer_refresh_hz = d.analyzer_refresh_hz;
+        }
+        if usize::from(s.spectral_resolution) >= honeydew_audio::spectral::RESOLUTIONS {
+            s.spectral_resolution = d.spectral_resolution;
         }
         if usize::from(s.audio_driver) >= AUDIO_DRIVERS.len() {
             s.audio_driver = d.audio_driver;
@@ -1204,6 +1213,7 @@ mod tests {
             input_gain_db: 6.5,
             library_folders: vec!["/storage/emulated/0/Music".into()],
             analyzer_refresh_hz: 0,
+            spectral_resolution: 5,
             analyzer_skip_hidden: !d.analyzer_skip_hidden,
             analyzer_light_pitch: !d.analyzer_light_pitch,
             folder_shortcuts: vec!["Songs|My Samples/Drums".into()],

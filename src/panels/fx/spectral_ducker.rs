@@ -9,7 +9,8 @@
 use eframe::egui::{Color32, Id, Rect, Shape, Stroke, Ui, pos2};
 use honeydew_audio::analysis;
 use honeydew_audio::spectral_ducker::{
-    AMOUNT, ATTACK, BANDS, BANDS_PER_OCTAVE, DEFAULTS, FLOOR_DB, HIGH, LOW, RELEASE, band_hz,
+    AMOUNT, ATTACK, BANDS, BANDS_PER_OCTAVE, DEFAULTS, FLOOR_DB, HIGH, LOW, RELEASE, RESOLUTION,
+    band_hz,
 };
 
 use super::live_analysis;
@@ -150,6 +151,7 @@ pub(in crate::panels) fn panel() -> Panel {
             knob(4, "Release").p(RELEASE),
             knob(5, "Low").p(LOW),
             knob(6, "High").p(HIGH),
+            spinner(7, "Resolution").p(RESOLUTION).w(Size::U(3.0)),
         ])
         .h(Size::U(4.0)),
     ]))

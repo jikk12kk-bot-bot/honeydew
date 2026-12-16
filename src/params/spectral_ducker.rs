@@ -2,7 +2,7 @@
 //! engine's order and laws.
 
 use honeydew_audio::spectral_ducker::{
-    self as d, AMOUNT, ATTACK, DEFAULTS, HIGH, LOW, OLD_ATTACK, PARAMS, RELEASE,
+    self as d, AMOUNT, ATTACK, DEFAULTS, HIGH, LOW, OLD_ATTACK, PARAMS, RELEASE, RESOLUTION,
 };
 
 use super::{At, Display, ModuleSpec, ParamSpec as P};
@@ -40,6 +40,12 @@ static PARAM_SPECS: [P; PARAMS] = {
     );
     p[LOW] = P::cont("Low", DEFAULTS[LOW], FREQ);
     p[HIGH] = P::cont("High", DEFAULTS[HIGH], FREQ);
+    // 0.0.37: `Default` follows Settings `Spectral resolution`.
+    p[RESOLUTION] = P::menu(
+        "Resolution",
+        DEFAULTS[RESOLUTION],
+        &honeydew_audio::spectral::RESOLUTION_ITEMS,
+    );
     p
 };
 

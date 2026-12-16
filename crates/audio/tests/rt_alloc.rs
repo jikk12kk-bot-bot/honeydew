@@ -165,14 +165,18 @@ fn sweep_the_rest(rig: &mut Rig) {
             rig.render(120.0, SETTLE);
         }
     }
-    // Analyzer settings: a source, the reactivities, the DC blocker on and off, a gain, a loudness mode (a reset).
+    // Analyzer settings: the sources, the times and averaging, the DC blocker on and off, a gain, a loudness mode (a
+    // reset).
     for setting in [
         Setting::Channel(0),
-        Setting::Reactivity(0),
+        Setting::Time(0),
         Setting::DcBlock(true),
         Setting::InputGain(10.0),
         Setting::LoudnessMode(3),
-        Setting::Reactivity(2),
+        Setting::Time(6),
+        Setting::Average(true),
+        Setting::Channel(3),
+        Setting::Average(false),
         Setting::DcBlock(false),
         Setting::Channel(2),
     ] {

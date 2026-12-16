@@ -23,8 +23,12 @@
 //! - Contributor feature (PR #87): `Tilt` on the SETTINGS page is the Spectrum's tilt around 1 kHz, in
 //!   dB/octave: White (0), Pink (+3), Default (+4.5, the default), Brown (+6), or `Custom`, which
 //!   reads the `dB/oct` knob beside it continuously from −12 to +12. The Spectrogram's columns and the marker read with
-//!   the same tilt. It takes the place of the two SETTINGS spacers: DC Block and Tilt (and the knob)
-//!   share the first row, Channel, Reactivity and Input Gain the second (3.37 U each).
+//!   the same tilt. DC Block, Range and Tilt (and the knob) share the first row, Channel, Time, Average and Input Gain
+//!   the second (3.37 U each).
+//! - `Range` (0.0.37) is the Spectrum's bottom, −60 (the default), −90 or −120 dB; `Time` (Fastest … Hold) is how fast
+//!   its bins fall, `Average` makes them rise at that pace too, and `Channel` Side reads (L − R)/2. The spectrum's FFT
+//!   size is Settings `Spectral resolution`; a column over several bins draws the highest, one between two bins the
+//!   line between them.
 //! - The GLOBAL page (Honeydew's own) holds the `Pause hidden` and `Light pitch` switches, every Analyzer's at once,
 //!   each with what it does under it ([`global_switches`]).
 //! - The marker's value is the drawn curve's at its x (the scope's a column's last sample); without a curve point there
@@ -99,6 +103,7 @@ pub fn panel() -> Option<Panel> {
             // Both rows share the width evenly and are equally tall, so the knobs line up.
             hstack([
                 spinner(16, "DC Block").items(&["On", "Off"]).default(1.0),
+                spinner(RANGE, "Range").items(&RANGE_TEXT),
                 spinner(TILT, "Tilt").items(&TILT_TEXT).default(2.0),
                 knob(TILT_STEP, "dB/oct")
                     .default(TILT_STEP_DEFAULT)
@@ -109,11 +114,12 @@ pub fn panel() -> Option<Panel> {
             .show(Show::Tab(5)),
             hstack([
                 spinner(14, "Channel")
-                    .items(&["Left", "Right", "L + R"])
+                    .items(&["Left", "Right", "L + R", "Side"])
                     .default(2.0),
-                spinner(15, "Reactivity")
-                    .items(&["Slow", "Medium", "Fast"])
-                    .default(1.0),
+                spinner(15, "Time")
+                    .items(&TIME_TEXT)
+                    .default(engine::DEFAULT_TIME as f32),
+                toggle(AVERAGE, "Average"),
                 knob(17, "Input Gain").default(0.5).value_fn(gain),
             ])
             .h(Size::U(3.37))
@@ -125,6 +131,13 @@ pub fn panel() -> Option<Panel> {
         tabs(19, TAB_NAMES).h(Size::U(1.25)),
     ])))
 }
+
+/// `Time`'s items: how fast the spectrum falls ([`engine::TIME_MS`]), from at once to holding its peaks.
+const TIME_TEXT: [&str; 7] = [
+    "Fastest", "Fast", "Medium", "Slow", "Slower", "Slowest", "Hold",
+];
+/// The `Average` setting: the spectrum follows at `Time` both ways rather than jumping up to each peak.
+const AVERAGE: u32 = 22;
 
 /// The pages' tabs.
 const TAB_NAMES: &str = "SPECTRUM · SCOPE · LOUDNESS · STEREO · PITCH · SETTINGS · GLOBAL";
@@ -577,8 +590,8 @@ struct Graph {
     marker: Option<Vec2>,
 }
 
-/// The spectrogram's history: spectra by input time, one per 0.1 s, kept for 5 s.
-type History = Vec<(f64, Arc<Vec<f32>>)>;
+/// The spectrogram's history: spectra by input time with their Hz per bin, one per 0.1 s, kept for 5 s.
+type History = Vec<(f64, f32, Arc<Vec<f32>>)>;
 
 /// An Analyzer card's graph frames, kept in egui temp data between frames ([`Self::load`], [`Self::store`]).
 #[derive(Clone, Debug)]
@@ -1055,32 +1068,38 @@ fn freq_axis(state: &PanelState) -> Axis {
     }
 }
 
-/// The Spectrum's full ranges: 20–20 000 Hz and −90…+12 dB.
+/// The `Range` setting: the Spectrum's bottom, −60, −90 or −120 dB.
+const RANGE: u32 = 23;
+const RANGE_DB: [f32; 3] = [-60.0, -90.0, -120.0];
+const RANGE_TEXT: [&str; 3] = ["-60 dB", "-90 dB", "-120 dB"];
+
+/// The Spectrum's bottom at its `Range`.
+fn range_db(state: &PanelState) -> f32 {
+    RANGE_DB[setting_item(setting(state, RANGE, 0.0)).min(RANGE_DB.len() - 1)]
+}
+
+/// The Spectrum's full ranges: 20–20 000 Hz, and the dB span in which its default selection ([`DB_Y`], [`DB_H`])
+/// shows `Range` up to +6 dB: −90…+12 dB at −60.
 fn spectrum_full(state: &PanelState) -> (Axis, Axis) {
-    (freq_axis(state), Axis::linear(-90.0, 12.0))
+    let bottom = range_db(state);
+    let span = (6.0 - bottom) / DB_H;
+    let lo = bottom - DB_Y * span;
+    (freq_axis(state), Axis::linear(lo, lo + span))
 }
 
-/// The spectrum's level at `f` Hz: its bins (k·rate/2048 Hz) read at a fractional bin, Catmull-Rom with the Log scale
-/// and linearly with Lin, plus `tilt` dB/octave around 1 kHz ([`tilt`]).
-fn level_at(bins: &[f32], f: f32, rate: f32, smooth: bool, tilt: f32) -> f32 {
-    let x = f * engine::FFT as f32 / rate;
+/// The spectrum's level at `f` Hz: its bins (k·`bin_hz` Hz) read linearly at a fractional bin, plus `tilt` dB/octave
+/// around 1 kHz ([`tilt`]).
+fn level_at(bins: &[f32], f: f32, bin_hz: f32, tilt: f32) -> f32 {
+    let x = f / bin_hz;
     let i = (x.floor() as isize).clamp(0, bins.len() as isize - 2);
-    let t = x - i as f32;
+    let t = (x - i as f32).clamp(0.0, 1.0);
     let b = |k: isize| bins[k.clamp(0, bins.len() as isize - 1) as usize];
-    let v = if smooth {
-        let (p0, p1, p2, p3) = (b(i - 1), b(i), b(i + 1), b(i + 2));
-        0.5 * (2.0 * p1
-            + (p2 - p0) * t
-            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
-            + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
-    } else {
-        b(i) + (b(i + 1) - b(i)) * t
-    };
-    v + tilt * (f / 1000.0).log2()
+    b(i) + (b(i + 1) - b(i)) * t + tilt * (f.max(1.0) / 1000.0).log2()
 }
 
-/// The Spectrum's curve in P: one point every 2 px, the highest level over the column (narrow peaks survive), held
-/// down to P's bottom and, with `clamp_top`, to its top.
+/// The Spectrum's curve in P: one point every 2 px. A column over bins takes the highest of them, so narrow peaks
+/// survive however many bins share it; a column between two bins reads the line between them. Held down to P's bottom
+/// and, with `clamp_top`, to its top. `bin_hz` is the spectrum's Hz per bin (rate / FFT size).
 #[allow(clippy::too_many_arguments)]
 fn spectrum_points(
     p: Rect,
@@ -1088,11 +1107,13 @@ fn spectrum_points(
     x: &Axis,
     y: &Axis,
     bins: &[f32],
-    rate: f32,
-    smooth: bool,
+    bin_hz: f32,
     clamp_top: bool,
     tilt: f32,
 ) -> Vec<Pos2> {
+    if bins.len() < 2 {
+        return Vec::new();
+    }
     columns(p, ppp, 2.0)
         .into_iter()
         .map(|(from, to)| {
@@ -1100,17 +1121,14 @@ fn spectrum_points(
                 x.value((from - p.left()) / p.width()),
                 x.value((to - p.left()) / p.width()),
             );
-            let mut level = level_at(bins, f1, rate, smooth, tilt);
             let (k0, k1) = (
-                (f0 * engine::FFT as f32 / rate).ceil() as usize,
-                (f1 * engine::FFT as f32 / rate) as usize,
+                ((f0 / bin_hz).ceil().max(1.0) as usize),
+                ((f1 / bin_hz) as usize).min(bins.len() - 1),
             );
-            for (k, &bin) in bins.iter().enumerate().take(k1 + 1).skip(k0) {
-                let f = k as f32 * rate / engine::FFT as f32;
-                if f >= f0.max(1.0) {
-                    level = level.max(bin + tilt * (f / 1000.0).log2());
-                }
-            }
+            let level = (k0..=k1)
+                .map(|k| bins[k] + tilt * (k as f32 * bin_hz / 1000.0).log2())
+                .reduce(f32::max)
+                .unwrap_or_else(|| level_at(bins, f1, bin_hz, tilt));
             let q = y.pos(level).max(0.0);
             let q = if clamp_top { q.min(1.0) } else { q };
             pos2(to, p.bottom() - q * p.height())
@@ -1118,8 +1136,15 @@ fn spectrum_points(
         .collect()
 }
 
-const SPECTRUM_Y: [f32; 11] = [
-    12.0, 6.0, 0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -50.0, -60.0, -75.0,
+/// The Spectrum's dB labels at each `Range`.
+const SPECTRUM_Y: [&[f32]; 3] = [
+    &[
+        12.0, 6.0, 0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -50.0, -60.0, -75.0,
+    ],
+    &[
+        12.0, 6.0, 0.0, -12.0, -24.0, -36.0, -48.0, -60.0, -75.0, -90.0,
+    ],
+    &[12.0, 0.0, -20.0, -40.0, -60.0, -80.0, -100.0, -120.0],
 ];
 const SPECTRUM_X: [f32; 8] = [50.0, 150.0, 450.0, 1000.0, 2000.0, 4000.0, 7000.0, 12000.0];
 const SPECTROGRAM_X: [f32; 8] = [50.0, 200.0, 500.0, 1000.0, 2000.0, 4000.0, 7000.0, 12000.0];
@@ -1130,8 +1155,8 @@ fn spectrum_marker<const O: i32>(f: f32, db: f32) -> String {
     format!("{f:.0} Hz ({}) : {db:.1} dB", note_name::<O>(note))
 }
 
-/// #1, the Spectrum: its selection of 20–20 000 Hz and −90…+12 dB (−60…+6 dB at first), filled G at 20 % under a 1 px
-/// G line.
+/// #1, the Spectrum: its selection of 20–20 000 Hz and its full dB span (`Range`…+6 dB at first), filled G at 20 % under
+/// a 1 px G line.
 fn spectrum(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -1144,18 +1169,19 @@ fn spectrum(
     let mut graphs = Graphs::load(ui, module, state);
     let (x, y) = graphs.axes(View::Spectrum, spectrum_full(state));
     let log = x.log.is_some();
+    let range = setting_item(setting(state, RANGE, 0.0)).min(RANGE_DB.len() - 1);
     let frame = Frame {
         x,
         y,
         x_labels: Some((if log { &SPECTRUM_X } else { &[] }, hz_label)),
-        y_labels: Some((&SPECTRUM_Y, db_label)),
+        y_labels: Some((SPECTRUM_Y[range], db_label)),
         grid: (true, true),
     };
     let p = frame.draw(ui, cx, r, ink);
     let mut curve = Vec::new();
     if let Some(view) = graphs.data(View::Spectrum, ui, module) {
-        let (ppp, rate) = (cx.m.ppp(), rate(ui));
-        curve = spectrum_points(p, ppp, &x, &y, &view.spectrum, rate, log, true, tilt(state));
+        let (ppp, bin_hz) = (cx.m.ppp(), rate(ui) / view.fft as f32);
+        curve = spectrum_points(p, ppp, &x, &y, &view.spectrum, bin_hz, true, tilt(state));
         let look = (ink.gamma_multiply(0.2), ink, 1.0 / ppp);
         fill_and_line(ui.painter(), &curve, p.bottom(), look, |_, _| true);
     }
@@ -1216,20 +1242,21 @@ fn spectrogram(
     let history = &mut graphs.history;
     if !frozen {
         if let Some(view) = &feed
-            && history.last().is_none_or(|(t, _)| now - t >= 0.1)
+            && history.last().is_none_or(|(t, _, _)| now - t >= 0.1)
         {
-            history.push((now, Arc::new(view.spectrum.clone())));
+            let bin_hz = rate(ui) / view.fft as f32;
+            history.push((now, bin_hz, Arc::new(view.spectrum.clone())));
         }
-        history.retain(|(t, _)| now - t <= 5.2);
+        history.retain(|(t, _, _)| now - t <= 5.2);
     }
-    let (ppp, px, rate) = (cx.m.ppp(), 1.0 / cx.m.ppp(), rate(ui));
+    let (ppp, px) = (cx.m.ppp(), 1.0 / cx.m.ppp());
     let control = cx.theme.colors.control_fill.to_color32();
     for i in (0..12).rev() {
         let d = i as f32 / 11.0;
         let back = 5.0 * f64::from(d);
         let age = |t: f64| (now - t - back).abs();
-        let Some((_, spectrum)) = (history.iter())
-            .filter(|(t, _)| age(*t) <= 0.1)
+        let Some((_, bin_hz, spectrum)) = (history.iter())
+            .filter(|(t, _, _)| age(*t) <= 0.1)
             .min_by(|a, b| age(a.0).total_cmp(&age(b.0)))
         else {
             continue;
@@ -1253,8 +1280,7 @@ fn spectrogram(
             &x,
             &level,
             spectrum,
-            rate,
-            log,
+            *bin_hz,
             false,
             tilt(state),
         );
@@ -1787,6 +1813,19 @@ const fn slider(id: u32, label: &'static str) -> Row {
         .margins(0.0, 0.0, 0.6, 0.0)
 }
 
+/// The SETTINGS page's second row.
+#[cfg(test)]
+const SETTINGS_CHANNEL: Row = row(14, Widget::Spinner, "Channel", [0.0, 3.37, 3.5, 3.37])
+    .items("Left · Right · L + R · Side");
+#[cfg(test)]
+const SETTINGS_TIME: Row = row(15, Widget::Spinner, "Time", [3.5, 3.37, 3.5, 3.37])
+    .items("Fastest · Fast · Medium · Slow · Slower · Slowest · Hold");
+#[cfg(test)]
+const SETTINGS_AVERAGE: Row = row(AVERAGE, Widget::Toggle, "Average", [7.0, 3.37, 3.5, 3.37]);
+#[cfg(test)]
+const SETTINGS_GAIN: Row =
+    row(17, Widget::Knob, "Input Gain", [10.5, 3.37, 3.5, 3.37]).value("×1.00");
+
 #[cfg(test)]
 pub const REFERENCE: Reference = Reference {
     size: [14.0, 7.99],
@@ -1799,9 +1838,11 @@ pub const REFERENCE: Reference = Reference {
         (9, 1.0),
         (12, 0.5),
         (14, 2.0),
-        (15, 1.0),
+        (15, 5.0),
         (16, 1.0),
         (17, 0.5),
+        (AVERAGE, 0.0),
+        (RANGE, 0.0),
         // The Spectrum's tilt: the default, and the continuous `dB/oct` value used by `Custom`.
         (TILT, 2.0),
         (TILT_STEP, TILT_STEP_DEFAULT),
@@ -1867,16 +1908,16 @@ pub const REFERENCE: Reference = Reference {
             tab: 5,
             settings: &[(TILT, 4.0)],
             rows: &[
-                row(16, Widget::Spinner, "DC Block", [0.0, 0.0, 4.66, 3.37]).items("On · Off"),
-                row(TILT, Widget::Spinner, "Tilt", [4.66, 0.0, 4.67, 3.37])
+                row(16, Widget::Spinner, "DC Block", [0.0, 0.0, 3.5, 3.37]).items("On · Off"),
+                row(RANGE, Widget::Spinner, "Range", [3.5, 0.0, 3.5, 3.37])
+                    .items("-60 dB · -90 dB · -120 dB"),
+                row(TILT, Widget::Spinner, "Tilt", [7.0, 0.0, 3.5, 3.37])
                     .items("White · Pink · Default · Brown · Custom"),
-                row(TILT_STEP, Widget::Knob, "dB/oct", [9.33, 0.0, 4.67, 3.37])
-                    .value("+4.5 dB/oct"),
-                row(14, Widget::Spinner, "Channel", [0.0, 3.37, 4.66, 3.37])
-                    .items("Left · Right · L + R"),
-                row(15, Widget::Spinner, "Reactivity", [4.66, 3.37, 4.67, 3.37])
-                    .items("Slow · Medium · Fast"),
-                row(17, Widget::Knob, "Input Gain", [9.33, 3.37, 4.67, 3.37]).value("×1.00"),
+                row(TILT_STEP, Widget::Knob, "dB/oct", [10.5, 0.0, 3.5, 3.37]).value("+4.5 dB/oct"),
+                SETTINGS_CHANNEL,
+                SETTINGS_TIME,
+                SETTINGS_AVERAGE,
+                SETTINGS_GAIN,
                 TABS,
             ],
             ..Case::DEFAULT
@@ -1885,14 +1926,15 @@ pub const REFERENCE: Reference = Reference {
             name: "SETTINGS",
             tab: 5,
             rows: &[
-                row(16, Widget::Spinner, "DC Block", [0.0, 0.0, 7.0, 3.37]).items("On · Off"),
-                row(TILT, Widget::Spinner, "Tilt", [7.0, 0.0, 7.0, 3.37])
+                row(16, Widget::Spinner, "DC Block", [0.0, 0.0, 4.66, 3.37]).items("On · Off"),
+                row(RANGE, Widget::Spinner, "Range", [4.66, 0.0, 4.67, 3.37])
+                    .items("-60 dB · -90 dB · -120 dB"),
+                row(TILT, Widget::Spinner, "Tilt", [9.33, 0.0, 4.67, 3.37])
                     .items("White · Pink · Default · Brown · Custom"),
-                row(14, Widget::Spinner, "Channel", [0.0, 3.37, 4.66, 3.37])
-                    .items("Left · Right · L + R"),
-                row(15, Widget::Spinner, "Reactivity", [4.66, 3.37, 4.67, 3.37])
-                    .items("Slow · Medium · Fast"),
-                row(17, Widget::Knob, "Input Gain", [9.33, 3.37, 4.67, 3.37]).value("×1.00"),
+                SETTINGS_CHANNEL,
+                SETTINGS_TIME,
+                SETTINGS_AVERAGE,
+                SETTINGS_GAIN,
                 TABS,
             ],
             ..Case::DEFAULT
@@ -2018,7 +2060,10 @@ mod live {
                 "20 kHz"
             ]
         );
-        let ys = labels(&ticks(&Axis::linear(-60.0, 6.0), &SPECTRUM_Y, 7), db_label);
+        let ys = labels(
+            &ticks(&Axis::linear(-60.0, 6.0), SPECTRUM_Y[0], 7),
+            db_label,
+        );
         assert_eq!(
             ys,
             [
@@ -2034,6 +2079,50 @@ mod live {
         // The log map: 1 kHz is (ln 981 / ln 19981)² of the way.
         let want = (981f32.ln() / 19_981f32.ln()).powi(2);
         assert!((x.pos(1000.0) - want).abs() < 1e-5 && (x.value(want) - 1000.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_range_is_the_spectrums_bottom() {
+        // At each Range the default view shows Range…+6 dB; at −60 dB the full span is the old −90…+12 dB.
+        for (item, bottom) in [(0.0, -60.0), (1.0, -90.0), (2.0, -120.0)] {
+            let state = PanelState {
+                settings: [(RANGE, item)].into_iter().collect(),
+                ..PanelState::default()
+            };
+            let (_, y) = View::Spectrum.fresh().of(spectrum_full(&state));
+            assert!(
+                (y.lo - bottom).abs() < 1e-3 && (y.hi - 6.0).abs() < 1e-3,
+                "{item}: {} {}",
+                y.lo,
+                y.hi
+            );
+            let ys = labels(&ticks(&y, SPECTRUM_Y[item as usize], 7), db_label);
+            assert_eq!(
+                ys.first().map(String::as_str),
+                Some(db_label(bottom, 0).as_str())
+            );
+            // −120 dB's grid is 20 dB a step: its top label is 0 dB.
+            let top = if item == 2.0 { "0 dB" } else { "+6 dB" };
+            assert_eq!(ys.last().map(String::as_str), Some(top));
+        }
+        let (_, y) = spectrum_full(&PanelState::default());
+        assert!((y.lo + 90.0).abs() < 1e-3 && (y.hi - 12.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_column_draws_its_loudest_bin_or_the_line_between_two() {
+        // 10 Hz bins: a lone peak at bin 50 (500 Hz) shows in a column 200 Hz wide, and a column between bins 10 and 11
+        // reads halfway along their line.
+        let mut bins = vec![-100.0; 200];
+        bins[50] = -10.0;
+        let (x, y) = (Axis::linear(20.0, 2020.0), Axis::linear(-120.0, 0.0));
+        let p = Rect::from_min_size(pos2(0.0, 0.0), vec2(20.0, 120.0));
+        let points = spectrum_points(p, 1.0, &x, &y, &bins, 10.0, true, 0.0);
+        let top = points.iter().map(|q| q.y).fold(f32::MAX, f32::min);
+        assert!((top - 10.0).abs() < 1e-3, "{points:?}");
+        bins[10] = -60.0;
+        bins[11] = -40.0;
+        assert!((level_at(&bins, 105.0, 10.0, 0.0) + 50.0).abs() < 1e-3);
     }
 
     #[test]
@@ -2618,7 +2707,8 @@ mod live {
         assert_eq!(rows(&card), 2);
         // A spectrum far above the dB range: every row's segments would leave P's top, so none is drawn.
         let mut loud = slab(1.0, tone(1000.0, 0.5));
-        loud[engine::SPECTRUM_AT..engine::SPECTRUM_AT + engine::BINS].fill(200.0);
+        // The spectrum's bins follow its FFT size.
+        loud[engine::SPECTRUM_AT + 1..engine::SPECTRUM_AT + 1 + engine::BINS].fill(200.0);
         let card = Card::new(0, &[(3, 1.0)], Some(loud));
         assert_eq!(rows(&card), 0);
         assert!(

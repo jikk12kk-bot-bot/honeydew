@@ -24,6 +24,9 @@ use crate::ui::views::sample_picker::{playing, replace_sample};
 use crate::ui::views::{self, Nav, Overlay, SongEdit, View};
 
 const DELETE_CHANNEL_TAG: &str = "delete channel";
+const DELETE_TRACK_TAG: &str = "delete track";
+/// `Delete Track`'s question for a track with clips.
+const DELETE_TRACK_QUESTION: &str = "Delete this track and its clips?";
 const REPLACE_TAG: &str = "replace sample";
 /// `Burn Notes to Track`'s loading screen.
 const BURNING: &str = "Burning notes to track...";
@@ -34,6 +37,8 @@ const BURNING: &str = "Burning notes to track...";
 pub(super) enum Asked {
     /// `Delete channel?` (or the FX channel's question): yes deletes it.
     DeleteChannel(i32),
+    /// `Delete this track and its clips?` for track `lane` of the channel with id `channel`: yes deletes it.
+    DeleteTrack { channel: i32, lane: usize },
     /// `Replace sample...`'s `Replace the sample in N clips?` (issue #64): yes gives every clip playing `from` the file
     /// at `path` ([`replace_sample`]).
     ReplaceSample {
@@ -48,6 +53,7 @@ impl Asked {
     fn tag(&self) -> &'static str {
         match self {
             Self::DeleteChannel(_) => DELETE_CHANNEL_TAG,
+            Self::DeleteTrack { .. } => DELETE_TRACK_TAG,
             Self::ReplaceSample { .. } => REPLACE_TAG,
         }
     }
@@ -269,14 +275,18 @@ impl HoneydewApp {
                 let question = delete_question(&self.song, channel);
                 self.ask(asked, DELETE_CHANNEL_TAG, question);
             }
-            // An empty track goes at once; one with clips loses them and stays, asking nothing.
-            TrackOp::DeleteTrack => {
-                match ch.lanes.get_mut(lane).map(|l| std::mem::take(&mut l.clips)) {
-                    Some(clips) if clips.is_empty() => self.delete_track(channel, lane, tick),
-                    Some(_) => self.song_edited(SongEdit::Final, tick),
-                    None => {}
+            // An empty track goes at once; one with clips asks first, then goes with them (one undo step either way).
+            TrackOp::DeleteTrack => match ch.lanes.get(lane).map(|l| l.clips.is_empty()) {
+                Some(true) => self.delete_track(channel, lane, tick),
+                Some(false) => {
+                    let asked = Asked::DeleteTrack {
+                        channel: ch.id,
+                        lane,
+                    };
+                    self.ask(asked, DELETE_TRACK_TAG, DELETE_TRACK_QUESTION);
                 }
-            }
+                None => {}
+            },
             TrackOp::AddTrack => {
                 let kind = ch.lanes.first().map_or(LaneKind::Notes, |l| l.kind);
                 self.add_track(channel, kind, DrumGrid::Steps, tick);
@@ -798,6 +808,11 @@ impl HoneydewApp {
             Asked::DeleteChannel(id) => {
                 if let Some(channel) = index(id).filter(|_| yes) {
                     self.delete_channel(channel, tick);
+                }
+            }
+            Asked::DeleteTrack { channel, lane } => {
+                if let Some(channel) = index(channel).filter(|_| yes) {
+                    self.delete_track(channel, lane, tick);
                 }
             }
             Asked::ReplaceSample { from, path, tempo } if yes => {

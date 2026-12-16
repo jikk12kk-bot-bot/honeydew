@@ -343,7 +343,8 @@ pub fn level_gain(level: f32) -> f32 {
     10.0_f32.powf((66.0 * level.powf(0.6) - 60.0) / 20.0)
 }
 
-/// The most one send's compensation delays, frames: 170 ms at 48 kHz.
+/// The most one send's compensation delays, frames, before the song's modules that can wait longer are counted
+/// ([`Compensation::with_capacity`]): 170 ms at 48 kHz.
 pub const MAX_DELAY: usize = 8192;
 
 /// One send's delay compensation: a ring of what it carried, read `delay` frames back.
@@ -364,17 +365,28 @@ impl Default for SendDelay {
 impl SendDelay {
     /// A delay line of up to [`MAX_DELAY`] − 1 frames, at 0.
     pub fn new() -> Self {
+        Self::with_capacity(MAX_DELAY)
+    }
+
+    /// A delay line of up to `frames` − 1 frames (at least [`MAX_DELAY`]), at 0.
+    pub fn with_capacity(frames: usize) -> Self {
+        let frames = frames.max(MAX_DELAY);
         Self {
             delay: 0,
-            left: vec![0.0; MAX_DELAY].into_boxed_slice(),
-            right: vec![0.0; MAX_DELAY].into_boxed_slice(),
+            left: vec![0.0; frames].into_boxed_slice(),
+            right: vec![0.0; frames].into_boxed_slice(),
             at: 0,
         }
     }
 
-    /// Sets the delay, frames (at most [`MAX_DELAY`] − 1).
+    /// The most it delays, frames.
+    pub fn most(&self) -> usize {
+        self.left.len() - 1
+    }
+
+    /// Sets the delay, frames (at most [`Self::most`]).
     pub fn set(&mut self, delay: usize) {
-        self.delay = delay.min(MAX_DELAY - 1);
+        self.delay = delay.min(self.most());
     }
 
     /// Delays `left` and `right` in place by the delay set; at 0 they are left alone (and nothing is written, so a
@@ -383,12 +395,13 @@ impl SendDelay {
         if self.delay == 0 {
             return;
         }
+        let len = self.left.len();
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             self.left[self.at] = *l;
             self.right[self.at] = *r;
-            let from = (self.at + MAX_DELAY - self.delay) % MAX_DELAY;
+            let from = (self.at + len - self.delay) % len;
             (*l, *r) = (self.left[from], self.right[from]);
-            self.at = (self.at + 1) % MAX_DELAY;
+            self.at = (self.at + 1) % len;
         }
     }
 
@@ -401,20 +414,21 @@ impl SendDelay {
         to_right: &mut [f32],
         gain: f32,
     ) {
+        let len = self.left.len();
         let into = to_left.iter_mut().zip(to_right.iter_mut());
         for ((&l, &r), (to_l, to_r)) in left.iter().zip(right).zip(into) {
             self.left[self.at] = l;
             self.right[self.at] = r;
-            let from = (self.at + MAX_DELAY - self.delay) % MAX_DELAY;
+            let from = (self.at + len - self.delay) % len;
             *to_l += gain * self.left[from];
             *to_r += gain * self.right[from];
-            self.at = (self.at + 1) % MAX_DELAY;
+            self.at = (self.at + 1) % len;
         }
     }
 }
 
-/// Delay compensation (0.0.31): a module that looks ahead (a limiter, Spectral Ceiling at a negative attack or with its
-/// Clip on) delays its channel's sound; every other path into the same bus is delayed to match, through its send, so
+/// Delay compensation (0.0.31): a module that looks ahead (a limiter, Spectral Ceiling and Ducker: an FFT's worth) delays
+/// its channel's sound; every other path into the same bus is delayed to match, through its send, so
 /// the bus hears them all together. Channels in parallel line up with the latest one, modules one after another add
 /// up, and the master's own latency adds to all of it: the output is [`Self::latency`] frames late, which an export
 /// trims. A channel out of the mix (muted, soloed out) and a send that is off count for nothing.
@@ -428,13 +442,26 @@ pub struct Compensation {
     latency: Vec<usize>,
     arrive: Vec<usize>,
     total: usize,
+    /// The most a send delays, a channel's rack counts, or the output comes late, frames.
+    most: usize,
 }
 
 impl Compensation {
-    /// For `mixer`'s channels and sends, no delay yet.
+    /// For `mixer`'s channels and sends, no delay yet, each send up to [`MAX_DELAY`] − 1 frames.
     pub fn new(mixer: &Mixer) -> Self {
+        Self::with_capacity(mixer, MAX_DELAY)
+    }
+
+    /// [`Self::new`], each send up to `frames` − 1 frames (at least [`MAX_DELAY`]): [`MAX_DELAY`] and the most each of
+    /// the song's modules can wait (`honeydew_audio::most_latency`), so a 2.9 Hz Spectral Ceiling still lines up.
+    pub fn with_capacity(mixer: &Mixer, frames: usize) -> Self {
+        let frames = frames.max(MAX_DELAY);
         let sends = (mixer.channels.iter())
-            .map(|c| c.sends.iter().map(|_| SendDelay::new()).collect())
+            .map(|c| {
+                (c.sends.iter())
+                    .map(|_| SendDelay::with_capacity(frames))
+                    .collect()
+            })
             .collect();
         let n = mixer.channels.len();
         Self {
@@ -442,12 +469,14 @@ impl Compensation {
             latency: vec![0; n],
             arrive: vec![0; n],
             total: 0,
+            most: frames - 1,
         }
     }
 
-    /// The same channels and sends as `other`: an edit's engine may take its rings over.
+    /// The same channels and sends as `other`, as long: an edit's engine may take its rings over.
     pub fn same_shape(&self, other: &Self) -> bool {
-        self.sends.len() == other.sends.len()
+        self.most == other.most
+            && self.sends.len() == other.sends.len()
             && (self.sends.iter().zip(&other.sends)).all(|(a, b)| a.len() == b.len())
     }
 
@@ -469,8 +498,8 @@ impl Compensation {
         let n = self.latency.len().min(mixer.channels.len());
         for c in 0..n {
             let on = c == 0 || mixer.channels[c].level > 0.0;
-            self.latency[c] = if on { rack(c).min(MAX_DELAY - 1) } else { 0 };
-            self.arrive[c] = if on { input(c).min(MAX_DELAY - 1) } else { 0 };
+            self.latency[c] = if on { rack(c).min(self.most) } else { 0 };
+            self.arrive[c] = if on { input(c).min(self.most) } else { 0 };
         }
         let counts = |mixer: &Mixer, c: usize, send: &SendMix| {
             send.enabled > 0.5 && send.level > 0.0 && (c == 0 || mixer.channels[c].level > 0.0)
@@ -491,9 +520,7 @@ impl Compensation {
             let out = self.arrive[c] + self.latency[c];
             for (send, delay) in mixer.channels[c].sends.iter().zip(&mut self.sends[c]) {
                 let want = match send.target < n {
-                    true => self.arrive[send.target]
-                        .saturating_sub(out)
-                        .min(MAX_DELAY - 1),
+                    true => self.arrive[send.target].saturating_sub(out).min(self.most),
                     false => 0,
                 };
                 changed |= delay.delay != want;

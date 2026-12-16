@@ -595,3 +595,36 @@ fn a_keyed_compressor_ducks_its_channel_while_the_source_plays() {
     cycle.channels[2].rack.get_mut(id).unwrap().sidechain = Some(b);
     assert!(energy(&keyed_output(&cycle, true)) < 0.5 * energy(&off));
 }
+
+#[test]
+fn a_two_point_nine_hz_spectral_ceiling_on_a_send_still_lines_up() {
+    // A sends to the master and to S; S has a Spectral Ceiling at 2.9 Hz (16384 points and a hop: 20480 frames late)
+    // that never cuts (1:1, Clip off). The master hears both paths together, exactly the song without it, that late:
+    // more than the 8192 frames a send could wait before 0.0.37.
+    use honeydew_audio::spectral_ceiling as ceiling;
+    let plain = send_song(0.8531);
+    let mut song = plain.clone();
+    let rack = &mut song.channels[1].rack;
+    let id = rack.add(ceiling::SPECTRAL_CEILING);
+    let params = &mut rack.get_mut(id).unwrap().params;
+    params[ceiling::RESOLUTION] = 1.0;
+    params[ceiling::RATIO] = 0.0;
+    params[ceiling::CLIP] = 1.0;
+    let late = 16384 + 4096;
+    let frames = late + 8192;
+    let render = |song: &Song| {
+        let mut engine = SongAudioEngine::new(song, RATE).unwrap();
+        engine.note_on(2, 69, 1.0);
+        let mut output = vec![0.0; frames * 2];
+        for block in output.chunks_mut(1024) {
+            engine.render(block, 2);
+        }
+        (engine.latency_frames(), output)
+    };
+    let (none, expected) = render(&plain);
+    let (latency, output) = render(&song);
+    assert_eq!((none, latency), (0, late));
+    assert!(output[..late * 2].iter().all(|&x| x == 0.0));
+    assert!(energy(&expected[..8192 * 2]) > 1.0);
+    assert_eq!(output[late * 2..], expected[..8192 * 2]);
+}
