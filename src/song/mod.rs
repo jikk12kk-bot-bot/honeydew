@@ -7,6 +7,7 @@ pub mod chords;
 mod drum_kit;
 mod file;
 pub mod folders;
+pub mod meter;
 mod lane;
 pub mod plugin;
 pub mod points;
@@ -26,6 +27,7 @@ pub use file::{
 pub use lane::MAX_PLAYS_A_PIXEL;
 pub use lane::{AutomationTarget, Clip, DrumGrid, Event, Lane, LaneKind};
 pub use rack::{CommonParams, ModuleInstance, Rack};
+pub use meter::{Meter, MeterChange};
 pub use section::Section;
 pub use tempo::{
     AUTOMATION_TEMPO_RANGE, TEMPO_PARAM, TEMPO_RANGE, TEMPO_TARGET, automated_tempo, tempo_value,
@@ -221,6 +223,8 @@ pub struct Song {
     pub tempo_bpm: f64,
     /// `TDIV`: the subdivision and the beats per bar.
     pub time_sig: TimeSig,
+    /// Time-signature changes (0.0.38, Honeydew's own: `HDMt`s in the file), in bar order ([`meter::normalize`]).
+    pub meter_changes: Vec<MeterChange>,
     /// In playlist order (a file's `CHHD` playlist rows). The master channel is always `channels[0]`. A file keeps
     /// them in kind order (master, sends, the rest) and the reader restores this order from the rows.
     pub channels: Vec<Channel>,
@@ -253,6 +257,7 @@ impl Default for Song {
             title: String::new(),
             tempo_bpm: 120.0,
             time_sig: TimeSig::default(),
+            meter_changes: Vec::new(),
             channels: vec![Channel::master()],
             key_root: 0,
             key_scale: 0,

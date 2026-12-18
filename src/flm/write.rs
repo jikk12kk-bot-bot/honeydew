@@ -71,6 +71,13 @@ pub fn write(song: &Song) -> Result<Vec<u8>, FlmError> {
             writer.vstr32(section.name.as_bytes())
         })?;
     }
+    // Honeydew's time-signature changes (0.0.38, `crate::song::meter`): an `HDMt` each, `u32` bar and `u8` beats a bar.
+    for change in &song.meter_changes {
+        writer.chunk(*b"HDMt", |writer| {
+            writer.u32(change.bar)?;
+            writer.u8(change.beats_per_bar)
+        })?;
+    }
     // No `HDSR` (PR #87's project sample rate): the rate is Settings' `Sample rate:` now, which songs do not keep.
     // PROJECT's tag fields (#139): an `HDTg`, `vstr32` album, genre, year and comment, only when one is set.
     let meta = &song.file.meta;

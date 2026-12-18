@@ -25,6 +25,7 @@ use super::chunk::{
 };
 use crate::params;
 use crate::song::Section;
+use crate::song::meter::{MAX_BEATS, MeterChange};
 use crate::song::plugin::{self, PluginParam, PluginRef};
 use crate::song::points::{Shape, ShapeKind};
 use crate::song::{
@@ -459,6 +460,19 @@ impl Reader {
                         None => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
                     }
                 }
+                // A time-signature change (0.0.38, `flm::write`): `u32` bar and `u8` beats a bar, else kept as unknown.
+                b"HDMt" => {
+                    self.charge(2 * size_of::<MeterChange>(), &chunk.path)?;
+                    let mut r = chunk.reader();
+                    match (r.u32(), r.u8()) {
+                        (Ok(bar), Ok(beats_per_bar))
+                            if bar >= 1 && (1..=MAX_BEATS).contains(&beats_per_bar) =>
+                        {
+                            song.meter_changes.push(MeterChange { bar, beats_per_bar })
+                        }
+                        _ => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
+                    }
+                }
                 // An older save's project sample rate (PR #87): read, but unused (Settings' `Sample rate:` plays and
                 // renders) and not written again. A rate it does not offer is kept as unknown.
                 b"HDSR" => match <[u8; 4]>::try_from(chunk.payload).map(u32::from_le_bytes) {
@@ -484,6 +498,7 @@ impl Reader {
                 _ => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
             }
         }
+        crate::song::meter::normalize(song.time_sig, &mut song.meter_changes);
         // Channels sort by rack kind, equal kinds in file order; CHNL i pairs with the i-th.
         racks.sort_by_key(|rack: &RackRead| rack.kind);
         for (order, rack) in racks.iter_mut().enumerate() {

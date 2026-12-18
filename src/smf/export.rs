@@ -71,6 +71,9 @@ pub fn smf_with(
     let mut tempos = tempo_map(song);
     tempos.truncate(budget / 2);
     budget -= tempos.len();
+    let mut meters = meter_map(song);
+    meters.truncate(budget / 2);
+    budget -= meters.len();
     let mut next = 0u8;
     for (i, channel) in song.channels.iter().enumerate() {
         // Regular channels only: not the master, not a send.
@@ -138,12 +141,30 @@ pub fn smf_with(
     }
     let first = tracks.first_mut().ok_or(NoData)?;
     first.splice(0..0, tempos);
-    // Stable: a tempo goes first at its tick.
+    first.splice(0..0, meters);
+    // Stable: a time signature, then a tempo go first at their tick.
     first.sort_by_key(|e| e.0);
     Ok(codec::write(&Smf {
         division: PPQ as u16,
         tracks,
     }))
+}
+
+/// The song's time-signature changes (0.0.38, [`crate::song::meter`]) as `FF 58`s at song ticks (b/4, 24 clocks a
+/// click, 8 32nds a quarter): its own at tick 0, then one at each change. None for a song without changes, whose file
+/// stays as before.
+fn meter_map(song: &Song) -> Vec<(u64, SmfEvent)> {
+    let meter = song.meter();
+    if meter.is_uniform() {
+        return Vec::new();
+    }
+    (meter.segments())
+        .map(|seg| {
+            let b = seg.sig.bar_beats().min(255) as u8;
+            let data = vec![b, 2, 24, 8];
+            (seg.beat * u64::from(PPQ), SmfEvent::Other { kind: 0x58, data })
+        })
+        .collect()
 }
 
 /// The song's tempo as `FF 51`s at song ticks: its tempo at tick 0, then the changes the master's tempo lanes play

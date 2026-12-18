@@ -217,8 +217,10 @@ pub struct SongAudioEngine {
     metronome_flag: bool,
     /// The click level, from the `Metronome level` setting.
     metronome_level: f32,
-    /// b: the accent sounds on beats with floor(beat) mod b = 0.
+    /// b: a count-in's accent sounds on its beats with k mod b = 0.
     bar_beats: u32,
+    /// The song's meter (0.0.38): the song's accent sounds on the beats that start a bar in it.
+    meter: crate::song::Meter,
     /// Beats the next Play counts in.
     count_in_beats: u32,
     /// The running count-in: its frames done, its length and its beats. The transport holds until it ends.
@@ -573,6 +575,7 @@ impl SongAudioEngine {
             metronome_flag: false,
             metronome_level: metronome::level(Settings::default().metronome_level),
             bar_beats: song.time_sig.bar_beats(),
+            meter: song.meter(),
             count_in_beats: 0,
             count_in: None,
             clicked_beat: None,
@@ -1675,7 +1678,7 @@ impl SongAudioEngine {
         if let Some((done, ..)) = self.count_in {
             let (k, start) = self.beat_from(done, self.tempo_bpm);
             if start == done {
-                self.click_beat(k);
+                self.click_beat(k, false);
             }
             next.0 = Some(self.beat_from(done + 1, self.tempo_bpm).1 - done);
         } else if (self.armed && self.armed_clicks || self.metronome_flag) && self.playing {
@@ -1688,18 +1691,23 @@ impl SongAudioEngine {
             }
             let past = self.frame as f64 + self.phase - start as f64;
             if (0.0..self.speed()).contains(&past) {
-                self.click_beat(k);
+                self.click_beat(k, true);
             }
             next.1 = Some(self.beat_from(self.frame + 1, self.built_bpm).1);
         }
         next
     }
 
-    /// Clicks beat `k` (the accent when k mod b = 0) if it is past the last beat clicked ([`Self::clicked_beat`]).
-    fn click_beat(&mut self, k: u64) {
+    /// Clicks beat `k` if it is past the last beat clicked ([`Self::clicked_beat`]): the accent on a bar's first beat,
+    /// in the song's meter for a `song` beat, else (a count-in's) when k mod b = 0.
+    fn click_beat(&mut self, k: u64, song: bool) {
         if self.clicked_beat.is_none_or(|last| k > last) {
             self.clicked_beat = Some(k);
-            let accent = k.is_multiple_of(u64::from(self.bar_beats));
+            let accent = if song {
+                self.meter.is_bar_start(k)
+            } else {
+                k.is_multiple_of(u64::from(self.bar_beats))
+            };
             self.metronome.click(accent, self.metronome_level);
         }
     }

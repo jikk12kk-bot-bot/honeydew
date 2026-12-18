@@ -15,14 +15,14 @@ use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
 use crate::settings::Settings;
 use crate::song::folders::FolderPlace;
-use crate::song::{ChannelKind, LaneKind, PPQ, Song, TimeSig};
+use crate::song::{ChannelKind, LaneKind, Meter, PPQ, Song};
 use crate::theme::{RECORD_COLOR, channel_color};
 use crate::ui::add_channel_menu::{AddChannelPick, add_channel_menu};
 use crate::ui::automation::value::time_items;
 use crate::ui::buttons::{filled_circle_button, floating_button, gradient};
 use crate::ui::clips::{Clips, LiveTake, TimeAxis, grid_ticks, song_end_beats};
 use crate::ui::ctrl_menu::Touch;
-use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines};
+use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines_in};
 use crate::ui::focus;
 use crate::ui::keyboard_settings::{
     KeyboardMode, PANEL_H, keys_rect, knob_rects, panel_target, panel_tick, piano_rect, strip_rect,
@@ -790,7 +790,7 @@ impl MainScreen {
             marks,
             axis.origin,
             axis.beat_w,
-            app.song.time_sig,
+            app.song.meter(),
             &cx,
         );
         timeline::saved_bar(ui.painter(), marks, marks, axis.origin, axis.beat_w, &cx);
@@ -865,7 +865,7 @@ impl MainScreen {
             grid.left(),
             &shown,
             axis,
-            (app.song.time_sig, row_h, current, self.snap.size),
+            (&app.song.meter(), row_h, current, self.snap.size),
             &cx,
         );
         paint_folder_lanes(&track_painter, grid, &shown, axis, row_h, app.song, &cx);
@@ -1593,8 +1593,9 @@ impl MainScreen {
             range: (app.song.play_loop).map(|(start, end)| TimeRange { start, end }),
             playhead: Some(playhead as f64),
         };
-        let items = crate::ui::sections::region_items;
-        let out = (self.region).show_with(ui, Id::new("playlist_region"), &at, &items, &app.cx);
+        let meter = app.song.meter();
+        let items = |range, playhead| crate::ui::sections::region_items_in(range, playhead, &meter);
+        let out = (self.region).show_in(ui, Id::new("playlist_region"), &at, &items, &meter, &app.cx);
         let sections = &app.song.sections;
         let knob = (!self.playing).then(|| axis.x(playhead as f64));
         let painter = ui.painter_at(strip);
@@ -1627,16 +1628,37 @@ impl MainScreen {
             actions.nav = Some(section_settings(app.song, section));
             return at;
         }
+        if let region::RegionOp::Meter(beats) = op {
+            // From the bar line nearest the range's start (0.0.38); bar 1's is the song's own `TDIV`.
+            let mut meter = app.song.meter();
+            let bar = meter.nearest_bar(f64::from(range.start) / f64::from(PPQ));
+            meter.set(bar, (beats > 0).then_some(beats));
+            app.song.play_loop = None;
+            if meter != app.song.meter() {
+                app.song.set_meter(meter);
+                app.song_edited(true);
+            }
+            return at;
+        }
         let before: Vec<_> = app.song.channels.iter().map(|c| c.lanes.clone()).collect();
         let (p, bar) = (
             u32::try_from(playhead).unwrap_or(u32::MAX),
             app.song.time_sig.bar_beats(),
         );
         region::edit_lanes(&mut app.song.channels, op, range, p, bar);
+        // Insert and delete time move the sections and the time-signature changes too (0.0.38).
+        let head = (app.song.sections.clone(), app.song.meter_changes.clone());
+        let len = i64::from(range.end - range.start);
+        match op {
+            region::RegionOp::InsertSpace => app.song.move_time(range.start, len),
+            region::RegionOp::DeleteSpace => app.song.move_time(range.start, -len),
+            _ => {}
+        }
+        let moved = (app.song.sections != head.0) || (app.song.meter_changes != head.1);
         if !op.keeps_loop() {
             app.song.play_loop = None;
         }
-        if app.song.channels.iter().map(|c| &c.lanes).ne(&before) {
+        if moved || app.song.channels.iter().map(|c| &c.lanes).ne(&before) {
             app.song_edited(true);
         }
         at
@@ -3015,14 +3037,14 @@ fn open_panel_button(
 /// edge (or beat 0's x when scrolled before it) to its right edge, a device pixel short of the next row, in
 /// `moduleFill` for the `current` track and `controlFill` for the others; the beat lines over them are `background`,
 /// 4 px at bars, 2 px at beats and 1 px finer, centred, at least 0.6 U apart (the drum free grid's
-/// [`marks`](crate::ui::drum_grid::edit::marks)), or at the grid `size` ([`grid_lines`], #53).
+/// [`marks`](crate::ui::drum_grid::edit::marks)), or at the grid `size` ([`grid_lines_in`], #53).
 fn paint_track_rows(
     painter: &Painter,
     rect: Rect,
     grid_left: f32,
     tracks: &[(TrackRow, f32)],
     axis: TimeAxis,
-    (sig, row_h, current, size): (TimeSig, f32, Option<(usize, usize)>, GridSize),
+    (meter, row_h, current, size): (&Meter, f32, Option<(usize, usize)>, GridSize),
     cx: &UiCtx,
 ) {
     let UiCtx { theme, m } = *cx;
@@ -3034,7 +3056,7 @@ fn paint_track_rows(
     let grid = rect.with_min_x(grid_left);
     let px = 1.0 / m.ppp();
     let (t0, t1) = (axis.tick(grid.left()), axis.tick(grid.right()));
-    let lines: Vec<(f32, f32)> = grid_lines(t0, t1, axis.beat_w, m.u(1.0), sig, MARK_GAP, size)
+    let lines: Vec<(f32, f32)> = grid_lines_in(t0, t1, axis.beat_w, m.u(1.0), meter, MARK_GAP, size)
         .into_iter()
         .map(|(tick, w)| (tick, crate::theme::grid_width(w, &theme.options)))
         .filter(|&(_, w)| w > 0.0)

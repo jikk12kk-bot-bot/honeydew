@@ -549,13 +549,13 @@ impl ConvolutionState {
             side[0].set_filter_response(
                 Response::HighPass,
                 low.min(nyquist),
-                0.7071,
+                std::f32::consts::FRAC_1_SQRT_2,
                 self.sample_rate,
             );
             side[1].set_filter_response(
                 Response::LowPass,
                 high.min(nyquist),
-                0.7071,
+                std::f32::consts::FRAC_1_SQRT_2,
                 self.sample_rate,
             );
         }

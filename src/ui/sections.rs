@@ -6,7 +6,7 @@
 use eframe::egui::{Align2, Painter, Pos2, Rect, Ui, pos2, vec2};
 
 use crate::metrics::FontSize;
-use crate::song::Section;
+use crate::song::{Meter, PPQ, Section};
 use crate::theme::channel_color;
 use crate::ui::UiCtx;
 use crate::ui::clips::TimeAxis;
@@ -36,6 +36,33 @@ pub fn region_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<Re
         items.len(),
         "Section…",
     ));
+    items
+}
+
+/// The beats a bar the playlist's `Time signature` column offers (0.0.38).
+pub const METER_BEATS: [u8; 8] = [2, 3, 4, 5, 6, 7, 9, 12];
+
+/// [`region_items`], then the `Time signature` column (0.0.38): a header, each of [`METER_BEATS`] as b/d (the one the
+/// bar line nearest the range's start has marked current), and `Remove change` while that bar has one.
+pub fn region_items_in(
+    range: TimeRange,
+    playhead: Option<f64>,
+    meter: &Meter,
+) -> Vec<PopupItem<RegionOp>> {
+    let mut items = region_items(range, playhead);
+    let bar = meter.nearest_bar(f64::from(range.start) / f64::from(PPQ));
+    let (now, d) = (meter.bar_beats_at(bar), meter.sig.steps_per_beat());
+    items.push(PopupItem::header(1, 0, format!("Time signature (bar {})", bar + 1)));
+    for (i, b) in METER_BEATS.into_iter().enumerate() {
+        items.push(PopupItem {
+            current: u32::from(b) == now,
+            ..PopupItem::new(RegionOp::Meter(b), 1, i + 1, format!("{b}/{d}"))
+        });
+    }
+    if meter.changes.iter().any(|c| c.bar == bar) {
+        let row = METER_BEATS.len() + 1;
+        items.push(PopupItem::new(RegionOp::Meter(0), 1, row, "Remove change"));
+    }
     items
 }
 

@@ -983,3 +983,32 @@ fn lanes_past_max_tracks_are_not_written() {
     assert_eq!(bytes[10..12], (MAX_TRACKS as u16).to_be_bytes());
     assert_eq!(parse(&bytes).tracks.len(), MAX_TRACKS);
 }
+
+#[test]
+fn time_signature_changes_export_as_ff_58s_and_a_song_without_writes_none() {
+    let mut song = Song::default();
+    add(&mut song, ChannelKind::Instrument, "Keys", vec![note(0, 1.0, 60, 100)]);
+    let metas = |song: &Song| -> Vec<(u64, Vec<u8>)> {
+        (parse(&smf_of(song, None).unwrap()).tracks[0].iter())
+            .filter_map(|(t, e)| match e {
+                SmfEvent::Other { kind: 0x58, data } => Some((*t, data.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(metas(&song).is_empty());
+    let mut meter = song.meter();
+    // 4/4 for 2 bars, then 3/4 for 2, then 5/4.
+    meter.set(2, Some(3));
+    meter.set(4, Some(5));
+    song.set_meter(meter);
+    let ppq = u64::from(crate::song::PPQ);
+    assert_eq!(
+        metas(&song),
+        [
+            (0, vec![4, 2, 24, 8]),
+            (8 * ppq, vec![3, 2, 24, 8]),
+            (14 * ppq, vec![5, 2, 24, 8])
+        ]
+    );
+}

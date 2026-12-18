@@ -103,6 +103,9 @@ pub enum RegionOp {
     FadeOut,
     /// The playlist's own last item (#80): the range's song section, in its dialog ([`crate::ui::sections`]).
     Section,
+    /// The playlist's own column (0.0.38): this many beats a bar from the bar line nearest the range's start on, or
+    /// (0) that bar's time-signature change removed ([`crate::song::meter`]).
+    Meter(u8),
 }
 
 impl RegionOp {
@@ -368,7 +371,8 @@ fn apply<T: Item>(items: &mut Vec<T>, op: RegionOp, range: TimeRange, playhead: 
         | RegionOp::Normalize
         | RegionOp::FadeIn
         | RegionOp::FadeOut
-        | RegionOp::Section => {}
+        | RegionOp::Section
+        | RegionOp::Meter(_) => {}
     }
 }
 
