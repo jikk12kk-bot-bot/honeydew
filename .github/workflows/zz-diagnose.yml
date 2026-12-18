@@ -1,5 +1,6 @@
 name: zz-diagnose
 on:
+  workflow_dispatch:
   push:
     branches: [arena/c909a00b-honeydew]
 permissions:
