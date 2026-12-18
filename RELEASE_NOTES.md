@@ -1,3 +1,25 @@
+# Honeydew 0.0.38 (work in progress): Beat Gate, Frequency Shifter, Convolution Reverb, Flam and time-signature changes
+
+## New effects
+- **Beat Gate** (MISC): chops and stutters in time with the song. Draw a 16-step volume pattern (gates and chops) and a 16-step time pattern (repeat a step or part of it, half speed, reverse, tape stop), over 1/2 to 4 bars. Pick a preset, and switch patterns per bar with automation. Smooth softens the edges, Mix blends it with the dry sound.
+- **Frequency Shifter** (MISC): shifts every frequency up or down by the same number of Hz (up to 5000 Hz), for metallic, detuned or barber-pole sounds. Feedback (each pass shifts again, for a rising or falling spiral), Stereo (widens by offsetting the right side's shift) and Mix.
+- **Convolution Reverb** (ECHO): a reverb built from a recorded-style room response. Pick the space (Room, Chamber, Hall, Plate, Cathedral, Spring) and set Decay, Pre-delay, Low Cut, High Cut, Width and Mix. It adds under 3 ms of delay.
+
+## Piano roll
+- **Flam** in the note menu: adds 1 to 4 softer hits just before each selected note. Set the gap in milliseconds and how loud the first hit is.
+
+## Delay compensation
+Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pitcher) delay their sound, and the rest of the song already waited for them. Now everything else waits too, so what you see and hear lines up:
+- **The playhead follows the sound.** On Play it waits at the start until the first sound comes, and after a loop wrap or a jump it moves when you hear the jump.
+- **Meters, the Analyzer and every module's display move with the sound**, not ahead of it. The Analyzer also allows for its own window, so its spectrum shows the moment you are hearing.
+- **The metronome and the count-in click in time with the delayed song.**
+- **Recorded audio lands where you played it**, as recorded notes already did.
+- **Plugin effects that report a delay are compensated too.**
+
+## Playlist
+- **Time-signature changes.** In the ruler's range menu, the new Time signature column sets the beats per bar from the bar nearest the range's start (for example 3/4 from bar 9). Remove change takes it out again. The playlist's grid, ruler and bar numbers, the metronome's accent and MIDI export follow the changes. FL Studio Mobile opens the song in the song's own time signature.
+- **Insert space and Delete space move everything.** Sections and time-signature changes now move with the clips, automation and tempo.
+
 # Honeydew 0.0.37: a Spectral Ceiling that holds the line, finer spectral resolution, a smoother Analyzer and one-press Delete Track
 
 ## Spectral Ceiling

@@ -308,6 +308,11 @@ pub trait ExternalEffect: Send {
     }
     /// Clears its tails and delay lines (ResetSound).
     fn reset(&mut self);
+    /// How late its output comes for its own processing, frames: delay compensation lines the rest up with it. The
+    /// default: not at all.
+    fn latency(&self) -> usize {
+        0
+    }
     /// A controller plugin's output (0…1) as its last block left it, which its link sets its target to; `None` for
     /// any other effect, or before its first output.
     fn control(&self) -> Option<f32> {
@@ -663,6 +668,9 @@ impl AudioEffect {
     /// How late its output comes, frames, while it runs. No Spreader latency. The engine's delay compensation sums the
     /// running ones a channel ([`Self::running_latency`]).
     pub fn latency_samples(&self) -> usize {
+        if let Some(external) = &self.external {
+            return external.effect.latency();
+        }
         match &self.processor {
             Processor::SpectralCeiling(state) => state.latency(),
             Processor::SpectralDucker(state) => state.latency(),
@@ -856,6 +864,12 @@ impl AudioEffect {
     /// an effect without one.
     pub fn analysis(&self) -> &[f32] {
         self.probe.slab()
+    }
+
+    /// How far behind its newest input [`Self::analysis`] is centred, frames (the Analyzer's half window): the display
+    /// shows it that much sooner to line up with the sound.
+    pub fn analysis_lag(&self) -> usize {
+        self.probe.lag()
     }
 
     /// Keeps the input of its blocks, up to `frames` frames between two [`Self::take_tap`]s (0: none); allocates, so

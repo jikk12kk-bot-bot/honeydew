@@ -164,6 +164,15 @@ impl Probe {
         }
     }
 
+    /// How far behind the newest sample its analysis is centred, frames: the Analyzer's half window; 0 for the
+    /// others, whose readings follow the sound closely.
+    pub(crate) fn lag(&self) -> usize {
+        match &self.kind {
+            Kind::Analyzer(analyzer) => analyzer.lag(),
+            _ => 0,
+        }
+    }
+
     /// What it publishes.
     pub(crate) fn slab(&self) -> &[f32] {
         &self.slab

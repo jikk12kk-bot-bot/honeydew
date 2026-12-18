@@ -388,6 +388,8 @@ pub(crate) struct PluginEffect {
     reset: bool,
     /// A controller plugin's output 0 as its last block left it ([`ExternalEffect::control`]).
     control: Option<f32>,
+    /// The latency it reports, frames ([`ExternalEffect::latency`]): read when built, then after each block.
+    latency: usize,
 }
 
 impl PluginEffect {
@@ -397,6 +399,8 @@ impl PluginEffect {
         rate: u32,
         numerator: u16,
     ) -> Self {
+        // Off the audio thread: a short wait for the lock is fine here.
+        let latency = plugin.lock().map_or(0, |p| p.latency() as usize);
         Self {
             plugin,
             params,
@@ -404,6 +408,7 @@ impl PluginEffect {
             numerator,
             reset: false,
             control: None,
+            latency,
         }
     }
 }
@@ -439,6 +444,7 @@ impl ExternalEffect for PluginEffect {
         }
         plugin.process_fx_keyed(self.rate, left, right, key);
         self.control = plugin.control_fx(0);
+        self.latency = plugin.latency() as usize;
     }
 
     fn reset(&mut self) {
@@ -447,6 +453,10 @@ impl ExternalEffect for PluginEffect {
 
     fn control(&self) -> Option<f32> {
         self.control
+    }
+
+    fn latency(&self) -> usize {
+        self.latency
     }
 }
 

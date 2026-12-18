@@ -485,6 +485,17 @@ impl Compensation {
         self.total
     }
 
+    /// Channel `channel`'s rack latency as last planned (0 for one out of the mix).
+    pub fn rack(&self, channel: usize) -> usize {
+        self.latency.get(channel).copied().unwrap_or(0)
+    }
+
+    /// Frames from channel `channel`'s rack output to the output: its sends' delays and what lies past them.
+    pub fn after_rack(&self, channel: usize) -> usize {
+        let out = self.arrive.get(channel).copied().unwrap_or(0) + self.rack(channel);
+        self.total.saturating_sub(out)
+    }
+
     /// Works the delays out for `mixer` now, `rack(c)` channel `c`'s rack latency and `input(c)` how late what plays
     /// straight into its buffer comes (its drum pads' racks'). Returns whether one changed.
     // ponytail: the sends into a channel wait for its pads, but not the other way round: pads come early on a bus

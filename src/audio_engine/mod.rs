@@ -3,6 +3,7 @@ mod audio_clips;
 pub use audio_clips::{fit_audio_clip, source_beats};
 mod drums;
 mod generators;
+mod heard;
 mod input;
 mod live;
 mod merge;
@@ -233,6 +234,9 @@ pub struct SongAudioEngine {
     ping: Option<(u32, crate::recording::calibrate::Ping)>,
     /// Frames output since the build.
     rendered: u64,
+    /// The transport tick as each stretch of output went: the tick heard now is read back the delay compensation's
+    /// latency ([`heard`]).
+    heard_ticks: heard::HeardTicks,
     monitor: Option<Monitor>,
     /// Built for a song edit: it takes over the engine it replaces ([`Self::adopting`]).
     adopt: bool,
@@ -306,6 +310,13 @@ impl SongAudioEngine {
             + (song.channels.iter())
                 .flat_map(|channel| &channel.rack.modules)
                 .map(|module| honeydew_audio::most_latency(module.type_id, sample_rate))
+                .sum::<usize>()
+            // And each plugin effect's own latency (0.0.38: compensated too).
+            + (song.channels.iter().enumerate())
+                .flat_map(|(c, channel)| channel.rack.modules.iter().map(move |m| (c, m)))
+                .filter_map(|(c, module)| bridge.audio.effect(c, module.instance_id))
+                .filter(|effect| effect.is_external())
+                .map(|effect| effect.latency_samples())
                 .sum::<usize>();
         let pdc = Compensation::with_capacity(&mixer, delay_capacity);
         for &(channel, instance_id, source) in &routing.keyed {
@@ -581,6 +592,7 @@ impl SongAudioEngine {
             clicked_beat: None,
             ping: None,
             rendered: 0,
+            heard_ticks: heard::HeardTicks::new(),
             monitor: input.and_then(|input| Monitor::new(song, input, sample_rate)),
             adopt: false,
             resync: false,
@@ -1117,6 +1129,8 @@ impl AudioRenderer for SongAudioEngine {
                 // A loop end on the call's last frame wraps now, not in the next call.
                 self.wrap_at_loop_end();
             }
+            let tick = self.transport_tick();
+            self.heard_ticks.push(frames as u64, tick);
         }
         self.rendered += total_frames as u64;
         // The note effects' live state where the transport stands: their notes were worked out ahead.
@@ -1234,6 +1248,8 @@ impl AudioRenderer for SongAudioEngine {
             old.modulate(false, 0);
             self.merge(old);
             self.saved.take_over(&mut old.saved);
+            // The sound in flight is the old engine's: the playhead keeps following it.
+            std::mem::swap(&mut self.heard_ticks, &mut old.heard_ticks);
         }
     }
 
@@ -1385,6 +1401,42 @@ impl AudioRenderer for SongAudioEngine {
         let frames = self.pdc.latency() as f64;
         (frames * f64::from(self.tempo_bpm) * f64::from(PPQ) / (60.0 * f64::from(self.sample_rate)))
             .round() as u64
+    }
+
+    /// 0.0.38: read back from what was rendered ([`heard`]), so a Play waits at its start for the first sound and a
+    /// loop wrap or seek is drawn when it is heard. Stopped, the transport itself: nothing of the song sounds.
+    fn heard_tick(&self) -> u64 {
+        let now = self.transport_tick();
+        let latency = self.pdc.latency() as u64;
+        if latency == 0 || !self.rolling() {
+            return now;
+        }
+        (self.heard_ticks.at(latency)).unwrap_or_else(|| now.saturating_sub(self.lag_ticks()))
+    }
+
+    /// What lies between the module and the output: the rest of its channel's rack (the effects below it; for an
+    /// instrument those below its place, for a drum pad's or a note effect's the whole rack), then its channel's sends'
+    /// delays and what lies past them (delay compensation). An Analyzer's spectrum is centred half its window back, so it
+    /// shows that much sooner.
+    fn meter_delay(&self, index: usize) -> [u64; 2] {
+        let key = self.meter_keys[index];
+        let channel = key.channel;
+        let rack = match key.instance_id {
+            0 => 0,
+            id => (self.audio.latency_after(channel, id))
+                .or_else(|| {
+                    let instruments = self.instruments.get(channel)?;
+                    let (_, module) = instruments.iter().find(|(i, _)| *i == id)?;
+                    Some(self.audio.latency_below(channel, module.effects_above))
+                })
+                .unwrap_or_else(|| self.pdc.rack(channel)),
+        };
+        let levels = self.pdc.after_rack(channel) + rack;
+        let lag = match key.instance_id {
+            id if id > 0 => (self.audio.effect(channel, id)).map_or(0, |e| e.analysis_lag()),
+            _ => 0,
+        };
+        [levels as u64, levels.saturating_sub(lag) as u64]
     }
 
     fn meter_count(&self) -> usize {
@@ -1708,7 +1760,10 @@ impl SongAudioEngine {
             } else {
                 k.is_multiple_of(u64::from(self.bar_beats))
             };
-            self.metronome.click(accent, self.metronome_level);
+            // The song sounds late by the racks' lookahead (delay compensation): so does its click, and so does the
+            // count-in's, which keeps its beats a beat apart from the song's first.
+            let late = u32::try_from(self.pdc.latency()).unwrap_or(u32::MAX);
+            (self.metronome).click_after(late, accent, self.metronome_level);
         }
     }
 

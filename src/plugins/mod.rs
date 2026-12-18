@@ -79,7 +79,7 @@ pub struct Info {
     /// The plugin has an editor, and this platform has editor windows.
     pub has_editor: bool,
     pub editor_open: bool,
-    /// Processing latency in frames; the engine has no delay compensation, so it is shown, not compensated.
+    /// Processing latency in frames, which delay compensation lines the rest of the song up with (0.0.38).
     pub latency: u32,
     /// The plugin crashed or stopped itself: it plays silence (an instrument) or passes the sound (an effect).
     pub stopped: Option<String>,

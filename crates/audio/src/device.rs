@@ -227,9 +227,21 @@ pub trait AudioRenderer: Send + 'static {
     fn lag_ticks(&self) -> u64 {
         0
     }
+    /// The transport tick the output sounds now, behind [`Self::transport_tick`] for the renderer's own processing
+    /// (delay compensation): where the drawn playhead is, before the output's own latency. The default:
+    /// [`Self::lag_ticks`] back.
+    fn heard_tick(&self) -> u64 {
+        self.transport_tick().saturating_sub(self.lag_ticks())
+    }
     fn meter_count(&self) -> usize;
     fn meter_key(&self, index: usize) -> ModuleKey;
     fn meter(&self, index: usize) -> MeterSnapshot;
+    /// How many frames after meter `index`'s module the output sounds what it measured (delay compensation, 0.0.38):
+    /// its levels', then its analysis' (a spectrum taken over a window shows the window's middle, so less). Its
+    /// visuals show that much later, so they move with the sound. The default: at once.
+    fn meter_delay(&self, _index: usize) -> [u64; 2] {
+        [0, 0]
+    }
     /// Meter `index`'s module's analysis now (`crate::analysis`), whose length is fixed while the renderer lives: the
     /// device sizes its slots from it once. Empty for a module without one.
     fn analysis(&self, _index: usize) -> &[f32] {
@@ -518,6 +530,8 @@ struct MeterCell {
     analyses: Box<[Visual]>,
     /// The analysis that reads before the first render: the renderer's own at rest.
     rest: Box<[f32]>,
+    /// [`AudioRenderer::meter_delay`] as last published: its levels', its analysis'.
+    delay: [AtomicU64; 2],
 }
 
 /// The meters, by channel (one past the meters' highest) the low and high halves of the keys sounding at its input
@@ -557,6 +571,7 @@ impl MeterBank {
                         frames: (0..SLOTS).map(|_| Visual::new(0)).collect(),
                         analyses: (0..ANALYSES).map(|_| Visual::new(rest.len())).collect(),
                         rest,
+                        delay: Default::default(),
                     }
                 })
                 .collect(),
@@ -609,6 +624,9 @@ impl MeterBank {
     fn publish<R: AudioRenderer>(&self, renderer: &R, slot: usize, end: u64) {
         for (index, cell) in self.0.iter().enumerate() {
             cell.frames[slot].write(end, 0, renderer.meter(index), &[]);
+            for (at, delay) in cell.delay.iter().zip(renderer.meter_delay(index)) {
+                at.store(delay, Ordering::Relaxed);
+            }
         }
         let clock = &self.5;
         let (last, gap) = (
@@ -669,6 +687,12 @@ impl MeterBank {
         let mut reader = self.reader();
         (self.0.iter().zip(reader.iter_mut()))
             .map(|(cell, (seen, last))| {
+                // Each visual shows when what it measured is heard (delay compensation): its own delay later.
+                let later = |k: usize| match upto {
+                    u64::MAX => upto,
+                    upto => upto.saturating_sub(cell.delay[k].load(Ordering::Relaxed)),
+                };
+                let (upto, analysis_upto) = (later(0), later(1));
                 let read: [_; SLOTS] =
                     std::array::from_fn(|slot| cell.frames[slot].read(Visual::meter));
                 // The newest frame by then, as (end, slot).
@@ -698,7 +722,7 @@ impl MeterBank {
                             (analyses.iter().enumerate())
                                 .filter_map(|(s, r)| Some((r.as_ref()?.0, s)))
                         };
-                        let newest = ends().filter(|&(end, _)| end <= upto).max();
+                        let newest = ends().filter(|&(end, _)| end <= analysis_upto).max();
                         (newest.or_else(|| ends().min()))
                             .and_then(|(_, slot)| cell.analyses[slot].read(Visual::analysis))
                             .map_or_else(|| cell.rest.to_vec(), |(_, analysis)| analysis)
@@ -1471,8 +1495,8 @@ impl<R: AudioRenderer> CallbackState<R> {
         self.shared.lag.store(lag, Ordering::Release);
         if frames > 0 {
             self.frames += frames as u64;
-            // What the sub-block sounds is the transport `lag` ticks back.
-            let tick = self.renderer.transport_tick().saturating_sub(lag);
+            // What the sub-block sounds: the transport behind for the renderer's lookahead.
+            let tick = self.renderer.heard_tick();
             let slot = self.visuals % SLOTS;
             (self.meters).publish(&*self.renderer, slot, self.frames);
             let rest = MeterSnapshot::default();

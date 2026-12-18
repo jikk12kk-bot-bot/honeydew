@@ -6,7 +6,7 @@ use honeydew::sample_cache::SampleCache;
 use honeydew::song::{ChannelKind, ModuleInstance, Song};
 use honeydew_audio::dynamic_eq::{self, band};
 use honeydew_audio::lemon::{self, dynamics, norm, reverb};
-use honeydew_audio::{beat_gate, de_esser, denoise, freq_shifter, half_time};
+use honeydew_audio::{beat_gate, convolution, de_esser, denoise, freq_shifter, half_time};
 
 /// A song with a Lemon Reverb between two of the song format's own effects and a Lemon Limiter on the master, off
 /// their defaults.
@@ -73,6 +73,10 @@ fn a_saved_song_and_a_rack_preset_keep_them_where_fl_studio_mobile_skips_them() 
     p[beat_gate::PATTERN] = beat_gate::pattern_value(4);
     let id = rack.add(freq_shifter::FREQ_SHIFTER);
     rack.get_mut(id).unwrap().params[freq_shifter::SHIFT] = 0.7;
+    // And a Convolution Reverb, a shorter Cathedral.
+    let id = rack.add(convolution::CONVOLUTION);
+    let p = &mut rack.get_mut(id).unwrap().params;
+    (p[convolution::SPACE], p[convolution::DECAY]) = (0.8, 0.6);
     let bytes = honeydew::flm::write(&song).unwrap();
     // Each one's `RMOd` is inside an `HDPm`, which a reader that does not know its type skips, never the rack's own.
     let rmods: Vec<usize> = (bytes.windows(4).enumerate())
@@ -81,7 +85,7 @@ fn a_saved_song_and_a_rack_preset_keep_them_where_fl_studio_mobile_skips_them() 
         })
         .map(|(i, _)| i)
         .collect();
-    assert_eq!(rmods.len(), 8);
+    assert_eq!(rmods.len(), 9);
     assert!(rmods.iter().all(|&i| &bytes[i - 16..i - 12] == b"HDPm"));
     // Read back, and written again byte for byte (as a live session's checkpoints require).
     let back = honeydew::flm::read(&bytes).unwrap();
