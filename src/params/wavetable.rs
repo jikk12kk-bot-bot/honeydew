@@ -113,7 +113,13 @@ static PARAM_SPECS: [P; PARAMS] = {
         p,
         0,
         [
-            "A Table", "A Position", "A Octave", "A Semi", "A Fine", "A Level", "A Unison",
+            "A Table",
+            "A Position",
+            "A Octave",
+            "A Semi",
+            "A Fine",
+            "A Level",
+            "A Unison",
             "A Detune",
         ],
     );
@@ -121,7 +127,13 @@ static PARAM_SPECS: [P; PARAMS] = {
         p,
         OSC_B,
         [
-            "B Table", "B Position", "B Octave", "B Semi", "B Fine", "B Level", "B Unison",
+            "B Table",
+            "B Position",
+            "B Octave",
+            "B Semi",
+            "B Fine",
+            "B Level",
+            "B Unison",
             "B Detune",
         ],
     );

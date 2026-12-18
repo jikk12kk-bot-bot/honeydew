@@ -531,8 +531,16 @@ impl Wavetable {
     fn start(&mut self, key: u8, velocity: f32, pan: f32, retrigger: bool) {
         let index = if self.mode() == 0 {
             (self.voices.iter().position(|v| v.amp.stage == Stage::Idle))
-                .or_else(|| (0..MAX_VOICES).filter(|&i| !self.voices[i].amp.held()).min_by_key(|&i| self.voices[i].age))
-                .unwrap_or_else(|| (0..MAX_VOICES).min_by_key(|&i| self.voices[i].age).unwrap_or(0))
+                .or_else(|| {
+                    (0..MAX_VOICES)
+                        .filter(|&i| !self.voices[i].amp.held())
+                        .min_by_key(|&i| self.voices[i].age)
+                })
+                .unwrap_or_else(|| {
+                    (0..MAX_VOICES)
+                        .min_by_key(|&i| self.voices[i].age)
+                        .unwrap_or(0)
+                })
         } else {
             0
         };
@@ -629,7 +637,8 @@ impl Wavetable {
                 if level <= 0.0 {
                     continue;
                 }
-                let tune = (6.0 * p[A_OCT + q0]).round() * 12.0 - 36.0 + (24.0 * p[A_SEMI + q0]).round()
+                let tune = (6.0 * p[A_OCT + q0]).round() * 12.0 - 36.0
+                    + (24.0 * p[A_SEMI + q0]).round()
                     - 12.0
                     + (2.0 * p[A_FINE + q0] - 1.0);
                 let hz = 440.0 * 2f32.powf((note + tune - 69.0) / 12.0);
@@ -691,14 +700,21 @@ impl Wavetable {
             let pan = self.voices[v].pan;
             let (pan_l, pan_r) = ((2.0 * (1.0 - pan)).min(1.0), (2.0 * pan).min(1.0));
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-                let white = if noise > 0.0 { self.noise() * noise } else { 0.0 };
+                let white = if noise > 0.0 {
+                    self.noise() * noise
+                } else {
+                    0.0
+                };
                 let voice = &mut self.voices[v];
                 let (mut sl, mut sr) = (0.0, 0.0);
                 for osc in &mut voice.osc {
                     if osc.gain <= 0.0 {
                         continue;
                     }
-                    let (a, b) = (&tables[osc.from..osc.from + osc.len], &tables[osc.to..osc.to + osc.len]);
+                    let (a, b) = (
+                        &tables[osc.from..osc.from + osc.len],
+                        &tables[osc.to..osc.to + osc.len],
+                    );
                     let len = osc.len as f32;
                     let mask = osc.len - 1;
                     for u in 0..osc.voices {
@@ -781,7 +797,11 @@ impl Wavetable {
                 self.voices[0].modulation.release();
             }
             n => {
-                let (back, velocity, pan) = (self.held[n - 1], self.voices[0].velocity, self.voices[0].pan);
+                let (back, velocity, pan) = (
+                    self.held[n - 1],
+                    self.voices[0].velocity,
+                    self.voices[0].pan,
+                );
                 let retrigger = self.mode() == 1;
                 self.start(back, velocity, pan, retrigger);
             }

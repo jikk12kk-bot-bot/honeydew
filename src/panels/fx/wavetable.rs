@@ -5,9 +5,8 @@
 
 use honeydew_audio::wavetable::{
     A_DETUNE, A_FINE, A_LEVEL, A_OCT, A_POS, A_SEMI, A_TABLE, A_UNISON, AMP_ENV, BEND, CUTOFF,
-    ENV_POS, FILTER, FILTER_ENV, GLIDE, KEY_TRACK, LEVEL, LFO_BEAT, LFO_CUTOFF, LFO_PITCH,
-    LFO_POS, LFO_RATE, LFO_SHAPE, LFO_SYNC, MOD_ENV, MODE, NOISE, OSC_B, RESONANCE, SPREAD, SUB,
-    VELOCITY,
+    ENV_POS, FILTER, FILTER_ENV, GLIDE, KEY_TRACK, LEVEL, LFO_BEAT, LFO_CUTOFF, LFO_PITCH, LFO_POS,
+    LFO_RATE, LFO_SHAPE, LFO_SYNC, MOD_ENV, MODE, NOISE, OSC_B, RESONANCE, SPREAD, SUB, VELOCITY,
 };
 
 use crate::panels::build::*;
@@ -47,7 +46,11 @@ fn env(id: u32, first: usize, names: [&'static str; 4]) -> [Part; 4] {
 
 pub(in crate::panels) fn panel() -> Panel {
     let [a1, a2, a3, a4] = env(40_100, AMP_ENV, ["Attack", "Decay", "Sustain", "Release"]);
-    let [m1, m2, m3, m4] = env(40_200, MOD_ENV, ["Mod Atk", "Mod Dec", "Mod Sus", "Mod Rel"]);
+    let [m1, m2, m3, m4] = env(
+        40_200,
+        MOD_ENV,
+        ["Mod Atk", "Mod Dec", "Mod Sus", "Mod Rel"],
+    );
     Panel::new(vstack([
         tabs(1, "OSC A · OSC B · FILTER · ENV · LFO · VOICE").h(Size::U(1.25)),
         osc(0, 0),

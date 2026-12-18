@@ -26,11 +26,11 @@ mod modulator;
 mod spec_rows;
 mod spectral_ceiling;
 mod spectral_ducker;
-mod wavetable;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
 mod tests;
+mod wavetable;
 
 /// Beat Gate, Honeydew's own effect (`honeydew_audio::beat_gate`).
 pub use beat_gate::MODULE as BEAT_GATE;
