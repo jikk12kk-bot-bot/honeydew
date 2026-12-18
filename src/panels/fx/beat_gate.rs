@@ -114,7 +114,7 @@ fn grid(
         }
         _ => ui.data_mut(|d| d.remove::<(usize, f32)>(last_id)),
     }
-    if let Some(at) = at.filter(|_| !in_bars && strip.contains(at)) {
+    if let Some(at) = at.filter(|&p| !in_bars && strip.contains(p)) {
         let k = step_at(strip, at.x);
         if response.long_touched() {
             unfold_into(module, &mut set);
