@@ -7,8 +7,8 @@ pub mod chords;
 mod drum_kit;
 mod file;
 pub mod folders;
-pub mod meter;
 mod lane;
+pub mod meter;
 pub mod plugin;
 pub mod points;
 mod rack;
@@ -26,8 +26,8 @@ pub use file::{
 };
 pub use lane::MAX_PLAYS_A_PIXEL;
 pub use lane::{AutomationTarget, Clip, DrumGrid, Event, Lane, LaneKind};
-pub use rack::{CommonParams, ModuleInstance, Rack};
 pub use meter::{Meter, MeterChange};
+pub use rack::{CommonParams, ModuleInstance, Rack};
 pub use section::Section;
 pub use tempo::{
     AUTOMATION_TEMPO_RANGE, TEMPO_PARAM, TEMPO_RANGE, TEMPO_TARGET, automated_tempo, tempo_value,

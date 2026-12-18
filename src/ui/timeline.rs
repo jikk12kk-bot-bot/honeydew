@@ -314,7 +314,15 @@ fn ruler_marks(
         }
         let units = seg.end.map(|e| e - seg.beat);
         let changed = (seg.bar > 0).then_some(seg.sig);
-        run_marks(painter, rect, marks, (left, beat_w), seg.sig, (seg.bar, units, changed), cx);
+        run_marks(
+            painter,
+            rect,
+            marks,
+            (left, beat_w),
+            seg.sig,
+            (seg.bar, units, changed),
+            cx,
+        );
     }
 }
 
@@ -1832,7 +1840,15 @@ mod tests {
                     m: &m,
                 };
                 let marks = rect.with_min_x(m.u(left));
-                ruler(&painter, rect, marks, m.u(x0), m.u(beat_u), meter.clone(), &cx);
+                ruler(
+                    &painter,
+                    rect,
+                    marks,
+                    m.u(x0),
+                    m.u(beat_u),
+                    meter.clone(),
+                    &cx,
+                );
             });
             (output.shapes.into_iter())
                 .filter_map(|s| match s.shape {
@@ -1848,7 +1864,10 @@ mod tests {
             let mut meter = crate::song::Meter::uniform(SIG);
             meter.set(1, Some(3));
             meter.set(3, Some(5));
-            assert_eq!(labels_in(0.0, 0.0, 3.0, meter.clone()), ["1", "2 3/4", "3", "4 5/4"]);
+            assert_eq!(
+                labels_in(0.0, 0.0, 3.0, meter.clone()),
+                ["1", "2 3/4", "3", "4 5/4"]
+            );
             // Scrolled past a change: its run still counts on from it.
             assert_eq!(labels_in(0.0, -21.0, 3.0, meter), ["3", "4 5/4", "5", "6"]);
         }

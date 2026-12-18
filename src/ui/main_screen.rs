@@ -1595,7 +1595,8 @@ impl MainScreen {
         };
         let meter = app.song.meter();
         let items = |range, playhead| crate::ui::sections::region_items_in(range, playhead, &meter);
-        let out = (self.region).show_in(ui, Id::new("playlist_region"), &at, &items, &meter, &app.cx);
+        let out =
+            (self.region).show_in(ui, Id::new("playlist_region"), &at, &items, &meter, &app.cx);
         let sections = &app.song.sections;
         let knob = (!self.playing).then(|| axis.x(playhead as f64));
         let painter = ui.painter_at(strip);
@@ -3056,12 +3057,13 @@ fn paint_track_rows(
     let grid = rect.with_min_x(grid_left);
     let px = 1.0 / m.ppp();
     let (t0, t1) = (axis.tick(grid.left()), axis.tick(grid.right()));
-    let lines: Vec<(f32, f32)> = grid_lines_in(t0, t1, axis.beat_w, m.u(1.0), meter, MARK_GAP, size)
-        .into_iter()
-        .map(|(tick, w)| (tick, crate::theme::grid_width(w, &theme.options)))
-        .filter(|&(_, w)| w > 0.0)
-        .map(|(tick, w)| (m.round_px(axis.x(tick)) - (w / 2.0).floor() * px, w * px))
-        .collect();
+    let lines: Vec<(f32, f32)> =
+        grid_lines_in(t0, t1, axis.beat_w, m.u(1.0), meter, MARK_GAP, size)
+            .into_iter()
+            .map(|(tick, w)| (tick, crate::theme::grid_width(w, &theme.options)))
+            .filter(|&(_, w)| w > 0.0)
+            .map(|(tick, w)| (m.round_px(axis.x(tick)) - (w / 2.0).floor() * px, w * px))
+            .collect();
     let grid_painter = painter.with_clip_rect(painter.clip_rect().intersect(grid));
     // The theme's horizontal grid: a gap under each row, 1 px of `background` by default.
     let (h_ink, h_px) = (

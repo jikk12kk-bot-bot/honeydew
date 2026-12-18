@@ -52,7 +52,11 @@ pub fn region_items_in(
     let mut items = region_items(range, playhead);
     let bar = meter.nearest_bar(f64::from(range.start) / f64::from(PPQ));
     let (now, d) = (meter.bar_beats_at(bar), meter.sig.steps_per_beat());
-    items.push(PopupItem::header(1, 0, format!("Time signature (bar {})", bar + 1)));
+    items.push(PopupItem::header(
+        1,
+        0,
+        format!("Time signature (bar {})", bar + 1),
+    ));
     for (i, b) in METER_BEATS.into_iter().enumerate() {
         items.push(PopupItem {
             current: u32::from(b) == now,

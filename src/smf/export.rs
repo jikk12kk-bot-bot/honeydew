@@ -162,7 +162,10 @@ fn meter_map(song: &Song) -> Vec<(u64, SmfEvent)> {
         .map(|seg| {
             let b = seg.sig.bar_beats().min(255) as u8;
             let data = vec![b, 2, 24, 8];
-            (seg.beat * u64::from(PPQ), SmfEvent::Other { kind: 0x58, data })
+            (
+                seg.beat * u64::from(PPQ),
+                SmfEvent::Other { kind: 0x58, data },
+            )
         })
         .collect()
 }

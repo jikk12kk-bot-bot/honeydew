@@ -987,7 +987,12 @@ fn lanes_past_max_tracks_are_not_written() {
 #[test]
 fn time_signature_changes_export_as_ff_58s_and_a_song_without_writes_none() {
     let mut song = Song::default();
-    add(&mut song, ChannelKind::Instrument, "Keys", vec![note(0, 1.0, 60, 100)]);
+    add(
+        &mut song,
+        ChannelKind::Instrument,
+        "Keys",
+        vec![note(0, 1.0, 60, 100)],
+    );
     let metas = |song: &Song| -> Vec<(u64, Vec<u8>)> {
         (parse(&smf_of(song, None).unwrap()).tracks[0].iter())
             .filter_map(|(t, e)| match e {

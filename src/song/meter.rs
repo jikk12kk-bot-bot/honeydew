@@ -40,7 +40,8 @@ impl Segment {
 
     /// Its end tick, infinite for the last.
     pub fn end_tick(self) -> f64 {
-        self.end.map_or(f64::INFINITY, |e| e as f64 * f64::from(PPQ))
+        self.end
+            .map_or(f64::INFINITY, |e| e as f64 * f64::from(PPQ))
     }
 }
 
@@ -280,7 +281,11 @@ impl Song {
         };
         for s in &mut self.sections {
             // An end at an insert's tick stays: what is inserted there is after it.
-            let end = if by > 0 && s.end == at { s.end } else { map(s.end) };
+            let end = if by > 0 && s.end == at {
+                s.end
+            } else {
+                map(s.end)
+            };
             (s.start, s.end) = (map(s.start), end);
         }
         self.sections.retain(|s| s.start < s.end);
@@ -333,7 +338,10 @@ mod tests {
     fn changes_split_the_song_into_runs_of_bars() {
         // 4/4 for bars 1–2, 3/4 for bars 3–5, 7/4 from bar 6.
         let m = meter(4, &[(2, 3), (5, 7)]);
-        let segs: Vec<_> = m.segments().map(|s| (s.bar, s.beat, s.end, s.sig.beats_per_bar)).collect();
+        let segs: Vec<_> = m
+            .segments()
+            .map(|s| (s.bar, s.beat, s.end, s.sig.beats_per_bar))
+            .collect();
         assert_eq!(
             segs,
             [(0, 0, Some(8), 4), (2, 8, Some(17), 3), (5, 17, None, 7)]
@@ -345,7 +353,9 @@ mod tests {
         assert_eq!(m.bar_at(10.9), 2);
         assert_eq!(m.bar_at(11.0), 3);
         assert_eq!(m.bar_at(23.0), 5);
-        assert!(m.is_bar_start(8) && m.is_bar_start(11) && m.is_bar_start(17) && m.is_bar_start(24));
+        assert!(
+            m.is_bar_start(8) && m.is_bar_start(11) && m.is_bar_start(17) && m.is_bar_start(24)
+        );
         assert!(!m.is_bar_start(12) && !m.is_bar_start(18));
         assert_eq!(m.bar_beats_at(4), 3);
         assert_eq!(m.nearest_bar(12.4), 3);
@@ -356,19 +366,43 @@ mod tests {
     #[test]
     fn normalizing_drops_what_changes_nothing_and_keeps_one_a_bar() {
         let mut changes = vec![
-            MeterChange { bar: 4, beats_per_bar: 3 },
-            MeterChange { bar: 0, beats_per_bar: 5 },
-            MeterChange { bar: 2, beats_per_bar: 4 },
-            MeterChange { bar: 4, beats_per_bar: 6 },
-            MeterChange { bar: 6, beats_per_bar: 6 },
-            MeterChange { bar: 8, beats_per_bar: 0 },
+            MeterChange {
+                bar: 4,
+                beats_per_bar: 3,
+            },
+            MeterChange {
+                bar: 0,
+                beats_per_bar: 5,
+            },
+            MeterChange {
+                bar: 2,
+                beats_per_bar: 4,
+            },
+            MeterChange {
+                bar: 4,
+                beats_per_bar: 6,
+            },
+            MeterChange {
+                bar: 6,
+                beats_per_bar: 6,
+            },
+            MeterChange {
+                bar: 8,
+                beats_per_bar: 0,
+            },
         ];
         normalize(sig(4), &mut changes);
         assert_eq!(
             changes,
             [
-                MeterChange { bar: 4, beats_per_bar: 6 },
-                MeterChange { bar: 8, beats_per_bar: 1 },
+                MeterChange {
+                    bar: 4,
+                    beats_per_bar: 6
+                },
+                MeterChange {
+                    bar: 8,
+                    beats_per_bar: 1
+                },
             ]
         );
     }
@@ -393,11 +427,22 @@ mod tests {
         song.section_at(4 * bar, 6 * bar);
         // A bar inserted at bar 3: the first stays, the second grows, the third moves.
         song.move_time(2 * bar + bar / 2, i64::from(bar));
-        let ranges = |song: &Song| song.sections.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>();
-        assert_eq!(ranges(&song), [(0, 2 * bar), (2 * bar, 5 * bar), (5 * bar, 7 * bar)]);
+        let ranges = |song: &Song| {
+            song.sections
+                .iter()
+                .map(|s| (s.start, s.end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ranges(&song),
+            [(0, 2 * bar), (2 * bar, 5 * bar), (5 * bar, 7 * bar)]
+        );
         // At a section's start: it moves whole, and the one ending there stays.
         song.move_time(5 * bar, i64::from(bar));
-        assert_eq!(ranges(&song), [(0, 2 * bar), (2 * bar, 5 * bar), (6 * bar, 8 * bar)]);
+        assert_eq!(
+            ranges(&song),
+            [(0, 2 * bar), (2 * bar, 5 * bar), (6 * bar, 8 * bar)]
+        );
         // Bars 2 … 6 deleted: the first is cut, the second goes, the third moves back.
         song.move_time(bar, -i64::from(5 * bar));
         assert_eq!(ranges(&song), [(0, bar), (bar, 3 * bar)]);
@@ -410,10 +455,28 @@ mod tests {
         // Two bars of 4/4 inserted at beat 4.
         m.shift(4.0 * f64::from(PPQ), 8.0 * f64::from(PPQ));
         assert_eq!(m.bar_start(4), 16);
-        assert_eq!(m.changes, [MeterChange { bar: 4, beats_per_bar: 3 }, MeterChange { bar: 6, beats_per_bar: 5 }]);
+        assert_eq!(
+            m.changes,
+            [
+                MeterChange {
+                    bar: 4,
+                    beats_per_bar: 3
+                },
+                MeterChange {
+                    bar: 6,
+                    beats_per_bar: 5
+                }
+            ]
+        );
         // The 3/4 run deleted (beats 16 … 22): the 5/4 follows bar 3.
         m.shift(16.0 * f64::from(PPQ), -6.0 * f64::from(PPQ));
-        assert_eq!(m.changes, [MeterChange { bar: 4, beats_per_bar: 5 }]);
+        assert_eq!(
+            m.changes,
+            [MeterChange {
+                bar: 4,
+                beats_per_bar: 5
+            }]
+        );
         // Time before every change: nothing moves.
         let before = m.clone();
         m.shift(100.0 * f64::from(PPQ), 4.0 * f64::from(PPQ));

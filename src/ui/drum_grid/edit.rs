@@ -135,7 +135,11 @@ pub fn grid_lines_in(
         }
         let (from, to) = ((t0 - start).max(0.0), t1.min(end) - start);
         let lines = grid_lines(from, to, beat_w, u, seg.sig, gap, size);
-        out.extend((lines.into_iter()).filter(|&(t, _)| start + t < end).map(|(t, w)| (start + t, w)));
+        out.extend(
+            (lines.into_iter())
+                .filter(|&(t, _)| start + t < end)
+                .map(|(t, w)| (start + t, w)),
+        );
     }
     out
 }
