@@ -26,6 +26,7 @@ mod modulator;
 mod spec_rows;
 mod spectral_ceiling;
 mod spectral_ducker;
+mod wavetable;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
@@ -59,10 +60,12 @@ pub use modulator::MODULE as MODULATOR;
 pub use spectral_ceiling::MODULE as SPECTRAL_CEILING;
 /// Spectral Ducker, Honeydew's own effect (`honeydew_audio::spectral_ducker`).
 pub use spectral_ducker::MODULE as SPECTRAL_DUCKER;
+/// Wavetable, Honeydew's own instrument (`honeydew_audio::wavetable`).
+pub use wavetable::MODULE as WAVETABLE;
 
-/// Honeydew's own single effects (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
+/// Honeydew's own single effects and instrument (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
 /// registry, the panels' and the browser's tests read, so a new one is added here once.
-pub static OWN_MODULES: [&ModuleSpec; 10] = [
+pub static OWN_MODULES: [&ModuleSpec; 11] = [
     &DYNAMIC_EQ,
     &MODULATOR,
     &DE_ESSER,
@@ -73,6 +76,7 @@ pub static OWN_MODULES: [&ModuleSpec; 10] = [
     &FREQ_SHIFTER,
     &BEAT_GATE,
     &CONVOLUTION,
+    &WAVETABLE,
 ];
 
 /// What a module does with the signal.

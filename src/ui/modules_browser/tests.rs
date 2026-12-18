@@ -17,6 +17,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "SoundFont Player",
             "SuperSaw",
             "Transistor Bass",
+            "Wavetable",
         ],
     ),
     (
@@ -252,6 +253,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
             *n == "Instrument"
                 || *n == "SYNTH"
                 || synths.contains(n)
+                || *n == "Wavetable"
                 || lemon.contains(n)
                 || notes.contains(n)
         };
@@ -895,7 +897,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Instrument",
             "Paste",
             "Rack Preset",
-            // Instruments: 0, 1, 2, 19, 23, 33, 39, 52.
+            // Instruments: 0, 1, 2, 19, 23, 33, 39, 52, then 1014.
             "MiniSynth",
             "DW Sampler",
             "GMSynth",
@@ -904,6 +906,8 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Slicer",
             "3x Osc",
             "SoundFont Player",
+            // Honeydew's own: 1014.
+            "Wavetable",
             // The built-in plugins, which have no type id of their own: by name.
             "Citrus",
             "Lemon Drum Sampler",

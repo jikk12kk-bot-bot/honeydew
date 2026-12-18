@@ -484,6 +484,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 honeydew_audio::convolution::CONVOLUTION,
                 fx::convolution::panel(),
             ),
+            (honeydew_audio::wavetable::WAVETABLE, fx::wavetable::panel()),
         ];
         fx.chain(inst).chain(lemon).collect()
     });

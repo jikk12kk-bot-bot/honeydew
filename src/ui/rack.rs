@@ -183,6 +183,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::freq_shifter::FREQ_SHIFTER => 6.0,
         honeydew_audio::beat_gate::BEAT_GATE => 11.0,
         honeydew_audio::convolution::CONVOLUTION => 9.0,
+        honeydew_audio::wavetable::WAVETABLE => 9.0,
         _ => return None,
     })
 }
@@ -207,7 +208,8 @@ pub(crate) fn key_range(module: &ModuleInstance) -> Option<(i8, i8)> {
     const SLICER: u16 = 33;
     match module.type_id {
         crate::song::plugin::PLUGIN_INSTRUMENT | SLICER => Some((0, 127)),
-        t => instrument(t).map(|_| (module.file.key_low, module.file.key_high)),
+        t if is_instrument_type(t) => Some((module.file.key_low, module.file.key_high)),
+        _ => None,
     }
 }
 
@@ -716,7 +718,7 @@ pub fn load_rack_into(
     let last = ch.rack.last_instance_id;
     let loaded = load_rack(ch, modules, at);
     let taken =
-        (ch.rack.modules.iter()).find(|m| m.instance_id > last && instrument(m.type_id).is_some());
+        (ch.rack.modules.iter()).find(|m| m.instance_id > last && is_instrument_type(m.type_id));
     if let Some(module) = taken {
         let preset = match module.file.preset_name.as_str() {
             "Default" => String::new(),
@@ -866,10 +868,12 @@ fn attaches(module: &ModuleInstance, notes: bool) -> bool {
     known && (notes || !is_instrument_type(t))
 }
 
-/// Whether module type `type_id` is an instrument: one of the synths, or a plugin instrument (Lemon Studio's built-in
-/// samplers and synths among them).
+/// Whether module type `type_id` is an instrument: one of the synths, Honeydew's own Wavetable, or a plugin instrument
+/// (Lemon Studio's built-in samplers and synths among them).
 pub(crate) fn is_instrument_type(type_id: u16) -> bool {
-    instrument(type_id).is_some() || type_id == crate::song::plugin::PLUGIN_INSTRUMENT
+    instrument(type_id).is_some()
+        || type_id == crate::song::plugin::PLUGIN_INSTRUMENT
+        || type_id == honeydew_audio::wavetable::WAVETABLE
 }
 
 /// `modules` of the channel with id `channel_id` as they are now: a plugin module's state is its running plugin's

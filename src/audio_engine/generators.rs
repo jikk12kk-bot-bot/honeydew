@@ -54,6 +54,9 @@ fn instrument(
             )))
         }
         23 => Some(Box::new(SuperSaw::new(sample_rate))),
+        honeydew_audio::wavetable::WAVETABLE => Some(Box::new(
+            honeydew_audio::wavetable::Wavetable::new(sample_rate),
+        )),
         33 => Some(Box::new(super::slicer::instrument(
             channel,
             module,

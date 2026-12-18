@@ -1,4 +1,7 @@
-# Honeydew 0.0.38 (work in progress): Beat Gate, Frequency Shifter, Convolution Reverb, Flam and time-signature changes
+# Honeydew 0.0.38 (work in progress): Wavetable, Beat Gate, Frequency Shifter, Convolution Reverb, Flam and time-signature changes
+
+## New instrument
+- **Wavetable** (SYNTH): a synth with two wavetable oscillators. Pick a table (Basic, Pulse, Harmonics, Sync, Formant, Fold, Comb, Digital) and sweep Position to morph through its shapes. Each oscillator has octave, semitone and fine tuning and up to 8 detuned unison voices, spread across the stereo field. Add a sub oscillator and noise, shape it with a low, band or high pass filter, and move the position, filter and pitch with a mod envelope and an LFO that can follow the song's tempo. Plays as Poly, Mono or Legato, with glide, pitch bend and the mod wheel.
 
 ## New effects
 - **Beat Gate** (MISC): chops and stutters in time with the song. Draw a 16-step volume pattern (gates and chops) and a 16-step time pattern (repeat a step or part of it, half speed, reverse, tape stop), over 1/2 to 4 bars. Pick a preset, and switch patterns per bar with automation. Smooth softens the edges, Mix blends it with the dry sound.

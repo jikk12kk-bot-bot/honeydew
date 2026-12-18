@@ -60,6 +60,11 @@ use honeydew_audio::lemon;
 use Entry::Module as M;
 use SynthKind as S;
 
+/// Whether module type `id` is an instrument of Honeydew's own (the Wavetable), listed as a module.
+fn instrument(id: u16) -> bool {
+    params::module_spec(id).is_some_and(|s| s.role == Role::Instrument)
+}
+
 /// An entry of the list: the three actions, an instrument or an effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -231,6 +236,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             Entry::Synth(S::SoundFontPlayer),
             Entry::Synth(S::SuperSaw),
             Entry::Synth(S::TransistorBass),
+            M(honeydew_audio::wavetable::WAVETABLE),
         ],
     ),
     (
@@ -342,6 +348,7 @@ impl Entry {
         match self {
             Self::Paste | Self::RackPreset | Self::Instrument => (0, 0),
             Self::Synth(kind) => (1, kind.type_id()),
+            Self::Module(id) if instrument(id) => (1, id),
             Self::Module(id) => (2, id),
             Self::Plugin(plugin) => (if plugin.instrument { 1 } else { 2 }, u16::MAX),
         }
@@ -635,6 +642,7 @@ impl Entry {
         let note = |id| params::module_spec(id).is_some_and(|s| s.role == Role::NoteEffect);
         match self {
             Self::Instrument | Self::Synth(_) => takes == Takes::Instruments,
+            Self::Module(id) if instrument(id) => takes == Takes::Instruments,
             Self::Module(id) if note(id) => takes >= Takes::NoteEffects,
             Self::Plugin(plugin) if plugin.instrument => takes == Takes::Instruments,
             Self::Module(_) | Self::Plugin(_) | Self::Paste | Self::RackPreset => true,
