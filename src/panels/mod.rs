@@ -480,6 +480,10 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 fx::freq_shifter::panel(),
             ),
             (honeydew_audio::beat_gate::BEAT_GATE, fx::beat_gate::panel()),
+            (
+                honeydew_audio::convolution::CONVOLUTION,
+                fx::convolution::panel(),
+            ),
         ];
         fx.chain(inst).chain(lemon).collect()
     });

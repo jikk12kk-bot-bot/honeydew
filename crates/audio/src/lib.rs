@@ -6,6 +6,7 @@ pub mod builtin_drums;
 pub mod builtin_loops;
 pub mod builtin_shapes;
 mod comb;
+pub mod convolution;
 pub mod de_esser;
 pub mod denoise;
 pub mod device;
@@ -121,6 +122,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         spectral_ducker::SPECTRAL_DUCKER => ("Spectral Ducker", spectral_ducker::PARAMS),
         freq_shifter::FREQ_SHIFTER => ("Frequency Shifter", freq_shifter::PARAMS),
         beat_gate::BEAT_GATE => ("Beat Gate", beat_gate::PARAMS),
+        convolution::CONVOLUTION => ("Convolution Reverb", convolution::PARAMS),
         _ => return None,
     };
     Some(EffectInfo {
@@ -594,6 +596,14 @@ impl AudioEffect {
                 let state = beat_gate::BeatGateState::new(defaults, sample_rate);
                 (defaults.to_vec(), Processor::BeatGate(Box::new(state)))
             }
+            convolution::CONVOLUTION => {
+                let defaults = &convolution::DEFAULTS;
+                let state = convolution::ConvolutionState::new(defaults, sample_rate);
+                (
+                    defaults.to_vec(),
+                    Processor::Convolution(Box::new(state)),
+                )
+            }
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
         let mut effect = Self {
@@ -1061,6 +1071,7 @@ enum Processor {
     SpectralDucker(Box<spectral_ducker::SpectralDuckerState>),
     FreqShifter(Box<freq_shifter::FreqShifterState>),
     BeatGate(Box<beat_gate::BeatGateState>),
+    Convolution(Box<convolution::ConvolutionState>),
     Monitor,
 }
 
@@ -1111,6 +1122,7 @@ impl Processor {
             Self::SpectralDucker(state) => state.refresh(params, sample_rate),
             Self::FreqShifter(state) => state.refresh(params, sample_rate),
             Self::BeatGate(state) => state.refresh(params, sample_rate),
+            Self::Convolution(state) => state.refresh(params, sample_rate),
             Self::Monitor => {}
         }
     }
@@ -1198,6 +1210,7 @@ impl Processor {
             Self::SpectralDucker(state) => state.process_frame(l, r, None),
             Self::FreqShifter(state) => state.process_frame(l, r),
             Self::BeatGate(state) => state.process_frame(l, r),
+            Self::Convolution(state) => state.process_frame(l, r),
             Self::Monitor => (l, r),
         }
     }
@@ -1264,6 +1277,7 @@ impl Processor {
             Self::SpectralDucker(state) => state.reset(),
             Self::FreqShifter(state) => state.reset(),
             Self::BeatGate(state) => state.reset(),
+            Self::Convolution(state) => state.reset(),
             Self::Monitor => {}
         }
     }

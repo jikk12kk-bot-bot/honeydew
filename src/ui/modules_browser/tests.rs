@@ -22,6 +22,7 @@ const SPEC: &[(&str, &[&str])] = &[
     (
         "ECHO",
         &[
+            "Convolution Reverb",
             "Reverb",
             "Reverb 2",
             "Lemon Reverb",
@@ -307,6 +308,8 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Equalizer",
             "Graphic EQ",
             "Tuned EQ",
+            "MISC",
+            "Frequency Shifter",
             "LEMON STUDIO",
             "Lemon Parametric EQ"
         ]

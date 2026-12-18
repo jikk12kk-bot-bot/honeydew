@@ -182,6 +182,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::spectral_ducker::SPECTRAL_DUCKER => 9.5,
         honeydew_audio::freq_shifter::FREQ_SHIFTER => 6.0,
         honeydew_audio::beat_gate::BEAT_GATE => 11.0,
+        honeydew_audio::convolution::CONVOLUTION => 9.0,
         _ => return None,
     })
 }

@@ -6,6 +6,7 @@
 
 mod beat_gate;
 mod channel;
+mod convolution;
 mod de_esser;
 mod denoise;
 mod display;
@@ -32,6 +33,8 @@ mod tests;
 
 /// Beat Gate, Honeydew's own effect (`honeydew_audio::beat_gate`).
 pub use beat_gate::MODULE as BEAT_GATE;
+/// The Convolution Reverb, Honeydew's own effect (`honeydew_audio::convolution`).
+pub use convolution::MODULE as CONVOLUTION;
 pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS};
 /// The De-esser and Denoise, Honeydew's own effects (`honeydew_audio::de_esser`, `honeydew_audio::denoise`).
 pub use de_esser::MODULE as DE_ESSER;
@@ -59,7 +62,7 @@ pub use spectral_ducker::MODULE as SPECTRAL_DUCKER;
 
 /// Honeydew's own single effects (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
 /// registry, the panels' and the browser's tests read, so a new one is added here once.
-pub static OWN_MODULES: [&ModuleSpec; 9] = [
+pub static OWN_MODULES: [&ModuleSpec; 10] = [
     &DYNAMIC_EQ,
     &MODULATOR,
     &DE_ESSER,
@@ -69,6 +72,7 @@ pub static OWN_MODULES: [&ModuleSpec; 9] = [
     &SPECTRAL_DUCKER,
     &FREQ_SHIFTER,
     &BEAT_GATE,
+    &CONVOLUTION,
 ];
 
 /// What a module does with the signal.
