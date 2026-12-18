@@ -587,10 +587,7 @@ impl AudioEffect {
             freq_shifter::FREQ_SHIFTER => {
                 let defaults = &freq_shifter::DEFAULTS;
                 let state = freq_shifter::FreqShifterState::new(defaults, sample_rate);
-                (
-                    defaults.to_vec(),
-                    Processor::FreqShifter(Box::new(state)),
-                )
+                (defaults.to_vec(), Processor::FreqShifter(Box::new(state)))
             }
             beat_gate::BEAT_GATE => {
                 let defaults = &beat_gate::DEFAULTS;

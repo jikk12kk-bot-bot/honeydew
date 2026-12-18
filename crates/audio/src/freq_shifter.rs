@@ -54,7 +54,12 @@ pub fn shift_text(v: f32) -> String {
 }
 
 /// The allpass coefficients of the two chains (squared as they run), 90° apart from about 15 Hz to 22 kHz at 48 kHz.
-const REAL: [f64; 4] = [0.692_387_8, 0.936_065_432_295_9, 0.988_229_522_686, 0.998_748_845_273_7];
+const REAL: [f64; 4] = [
+    0.692_387_8,
+    0.936_065_432_295_9,
+    0.988_229_522_686,
+    0.998_748_845_273_7,
+];
 const IMAG: [f64; 4] = [
     0.402_192_116_242_6,
     0.856_171_088_242,
@@ -139,7 +144,11 @@ impl FreqShifterState {
     pub fn refresh(&mut self, params: &[f32], sample_rate: f32) {
         let v = |i: usize| {
             let x = params.get(i).copied().unwrap_or(DEFAULTS[i]);
-            if x.is_finite() { x.clamp(0.0, 1.0) } else { DEFAULTS[i] }
+            if x.is_finite() {
+                x.clamp(0.0, 1.0)
+            } else {
+                DEFAULTS[i]
+            }
         };
         if sample_rate > 0.0 {
             self.sample_rate = sample_rate;

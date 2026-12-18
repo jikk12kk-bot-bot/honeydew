@@ -112,12 +112,18 @@ pub fn pattern_value(k: usize) -> f32 {
 pub fn pattern(params: &[f32]) -> ([f32; STEPS], [usize; STEPS]) {
     let v = |i: usize| {
         let x = params.get(i).copied().unwrap_or(DEFAULTS[i]);
-        if x.is_finite() { x.clamp(0.0, 1.0) } else { DEFAULTS[i] }
+        if x.is_finite() {
+            x.clamp(0.0, 1.0)
+        } else {
+            DEFAULTS[i]
+        }
     };
     match pattern_index(v(PATTERN)).checked_sub(1) {
         Some(k) => (
             PRESETS[k].volumes,
-            PRESETS[k].moves.map(|m| usize::from(m).min(MOVES.len() - 1)),
+            PRESETS[k]
+                .moves
+                .map(|m| usize::from(m).min(MOVES.len() - 1)),
         ),
         None => (
             std::array::from_fn(|k| v(VOLUME + k)),
@@ -366,7 +372,11 @@ impl BeatGateState {
         }
         let v = |i: usize| {
             let x = params.get(i).copied().unwrap_or(DEFAULTS[i]);
-            if x.is_finite() { x.clamp(0.0, 1.0) } else { DEFAULTS[i] }
+            if x.is_finite() {
+                x.clamp(0.0, 1.0)
+            } else {
+                DEFAULTS[i]
+            }
         };
         let beats = LENGTHS[length_index(v(LENGTH))].0;
         if beats != self.beats {
@@ -613,7 +623,11 @@ mod tests {
         let out = run(&params, &input);
         let s = 2 * STEP;
         for t in [1, 100, 3000] {
-            assert!((out[s + t] - (s - t) as f32).abs() < 1e-2, "{t}: {}", out[s + t]);
+            assert!(
+                (out[s + t] - (s - t) as f32).abs() < 1e-2,
+                "{t}: {}",
+                out[s + t]
+            );
         }
     }
 

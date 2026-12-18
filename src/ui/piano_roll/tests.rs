@@ -2788,7 +2788,9 @@ mod component {
         for (pos, _, key) in spans(&notes) {
             assert!(after.contains(&(pos, 64.0, key)));
             assert!(
-                after.iter().any(|&(p, _, k)| k == key && p < pos && pos - p < 32),
+                after
+                    .iter()
+                    .any(|&(p, _, k)| k == key && p < pos && pos - p < 32),
                 "no hit before {pos}: {after:?}"
             );
         }

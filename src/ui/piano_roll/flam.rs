@@ -285,7 +285,12 @@ mod tests {
         assert_eq!(hit(&out[3]), (248, 60, 100, 8));
         assert_eq!(hit(&out[4]), (240, 60, 50, 8));
         // `All` flams the unselected one too.
-        let out = flam(&events, &[true, false, true], &Flam { all: true, ..s }, 120.0);
+        let out = flam(
+            &events,
+            &[true, false, true],
+            &Flam { all: true, ..s },
+            120.0,
+        );
         assert_eq!(out.len(), 7);
     }
 }

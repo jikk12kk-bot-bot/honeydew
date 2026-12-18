@@ -122,7 +122,12 @@ fn grid(
         } else if response.clicked() {
             unfold_into(module, &mut set);
             let (_, kinds) = pattern(&module.params);
-            write(module, TIME + k, move_value((kinds[k] + 1) % MOVES.len()), &mut set);
+            write(
+                module,
+                TIME + k,
+                move_value((kinds[k] + 1) % MOVES.len()),
+                &mut set,
+            );
         }
     }
 
@@ -153,7 +158,13 @@ fn grid(
         let tag = MOVES[kind].2;
         if !tag.is_empty() {
             painter.rect_filled(cell, 0.0, moved);
-            painter.text(cell.center(), Align2::CENTER_CENTER, tag, font.clone(), text);
+            painter.text(
+                cell.center(),
+                Align2::CENTER_CENTER,
+                tag,
+                font.clone(),
+                text,
+            );
         }
     }
     painter.hline(

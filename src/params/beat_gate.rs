@@ -2,8 +2,8 @@
 //! engine's order and laws.
 
 use honeydew_audio::beat_gate::{
-    self as b, DEFAULTS, LENGTH, LENGTHS, MIX, MOVES, PARAMS, PATTERN, PRESETS, SMOOTH, STEPS, TIME,
-    VOLUME,
+    self as b, DEFAULTS, LENGTH, LENGTHS, MIX, MOVES, PARAMS, PATTERN, PRESETS, SMOOTH, STEPS,
+    TIME, VOLUME,
 };
 
 use super::{Display, ModuleSpec, ParamSpec as P};
