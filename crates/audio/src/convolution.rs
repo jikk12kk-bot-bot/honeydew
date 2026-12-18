@@ -301,8 +301,8 @@ impl Stage {
                 *ar += hr * xr - hi * xi;
                 *ai += hr * xi + hi * xr;
             }
-            let right = (hrr[h.clone()].iter().zip(&hri[h]))
-                .zip(xrr[x.clone()].iter().zip(&xri[x]));
+            let right =
+                (hrr[h.clone()].iter().zip(&hri[h])).zip(xrr[x.clone()].iter().zip(&xri[x]));
             for ((((hr, hi), (xr, xi)), ar), ai) in right.zip(arr.iter_mut()).zip(ari.iter_mut()) {
                 *ar += hr * xr - hi * xi;
                 *ai += hr * xi + hi * xr;
@@ -519,7 +519,11 @@ impl ConvolutionState {
         }
         let v = |i: usize| {
             let x = params.get(i).copied().unwrap_or(DEFAULTS[i]);
-            if x.is_finite() { x.clamp(0.0, 1.0) } else { DEFAULTS[i] }
+            if x.is_finite() {
+                x.clamp(0.0, 1.0)
+            } else {
+                DEFAULTS[i]
+            }
         };
         let (space, decay) = (space_index(v(SPACE)), 0.1 + 0.9 * v(DECAY));
         if space != self.space || decay != self.decay {
@@ -535,14 +539,25 @@ impl ConvolutionState {
             self.active = self.active.max(parts);
         }
         let ring = self.ring[0].len();
-        self.delay = ((MAX_PRE_DELAY * v(PRE_DELAY) * self.sample_rate).round() as usize).min(ring - 1);
+        self.delay =
+            ((MAX_PRE_DELAY * v(PRE_DELAY) * self.sample_rate).round() as usize).min(ring - 1);
         let low = 20.0 * 50f32.powf(v(LOW_CUT));
         let high = 1000.0 * 20f32.powf(v(HIGH_CUT));
         let nyquist = 0.45 * self.sample_rate;
         self.cutting = [v(LOW_CUT) > 0.0, v(HIGH_CUT) < 1.0];
         for side in &mut self.cuts {
-            side[0].set_filter_response(Response::HighPass, low.min(nyquist), 0.7071, self.sample_rate);
-            side[1].set_filter_response(Response::LowPass, high.min(nyquist), 0.7071, self.sample_rate);
+            side[0].set_filter_response(
+                Response::HighPass,
+                low.min(nyquist),
+                0.7071,
+                self.sample_rate,
+            );
+            side[1].set_filter_response(
+                Response::LowPass,
+                high.min(nyquist),
+                0.7071,
+                self.sample_rate,
+            );
         }
         self.width = v(WIDTH);
         self.mix = v(MIX);
@@ -570,8 +585,11 @@ impl ConvolutionState {
             right[..HEAD].fill(0.0);
             self.tail.set_partition(0, &left[..TAIL], &right[..TAIL]);
         } else if rebuild.step < rebuild.parts {
-            rebuild.generator.fill(&mut left[..TAIL], &mut right[..TAIL]);
-            self.tail.set_partition(rebuild.step, &left[..TAIL], &right[..TAIL]);
+            rebuild
+                .generator
+                .fill(&mut left[..TAIL], &mut right[..TAIL]);
+            self.tail
+                .set_partition(rebuild.step, &left[..TAIL], &right[..TAIL]);
         } else {
             self.tail.zero_partition(rebuild.step);
         }
@@ -695,7 +713,10 @@ mod tests {
                 sr += v * a.cos();
                 si += v * a.sin();
             }
-            assert!((got_re - sr).abs() < 1e-4 && (got_im - si).abs() < 1e-4, "{k}");
+            assert!(
+                (got_re - sr).abs() < 1e-4 && (got_im - si).abs() < 1e-4,
+                "{k}"
+            );
         }
     }
 
@@ -714,7 +735,11 @@ mod tests {
                     state.process_frame(x, x)
                 })
                 .collect();
-            assert!(out[..HEAD].iter().all(|&(l, r)| l.abs() < 1e-6 && r.abs() < 1e-6));
+            assert!(
+                out[..HEAD]
+                    .iter()
+                    .all(|&(l, r)| l.abs() < 1e-6 && r.abs() < 1e-6)
+            );
             let mut worst = 0.0f32;
             for (i, &(l, r)) in out[HEAD..].iter().enumerate() {
                 // The cuts are off at their ends: only the FFTs' rounding.
@@ -747,7 +772,10 @@ mod tests {
             state.process_frame(0.0, 0.0);
         }
         assert!(state.rebuild.is_none());
-        assert_eq!(state.active, tail_parts(Generator::new(5, 1.0, RATE, 192_000).len));
+        assert_eq!(
+            state.active,
+            tail_parts(Generator::new(5, 1.0, RATE, 192_000).len)
+        );
         params[MIX] = 0.0;
         state.refresh(&params, RATE);
         assert_eq!(state.process_frame(0.25, -0.5), (0.25, -0.5));

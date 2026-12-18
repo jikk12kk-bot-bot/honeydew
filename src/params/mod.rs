@@ -33,9 +33,9 @@ mod tests;
 
 /// Beat Gate, Honeydew's own effect (`honeydew_audio::beat_gate`).
 pub use beat_gate::MODULE as BEAT_GATE;
+pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS};
 /// The Convolution Reverb, Honeydew's own effect (`honeydew_audio::convolution`).
 pub use convolution::MODULE as CONVOLUTION;
-pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS};
 /// The De-esser and Denoise, Honeydew's own effects (`honeydew_audio::de_esser`, `honeydew_audio::denoise`).
 pub use de_esser::MODULE as DE_ESSER;
 pub use denoise::MODULE as DENOISE;

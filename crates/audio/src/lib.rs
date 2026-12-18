@@ -599,10 +599,7 @@ impl AudioEffect {
             convolution::CONVOLUTION => {
                 let defaults = &convolution::DEFAULTS;
                 let state = convolution::ConvolutionState::new(defaults, sample_rate);
-                (
-                    defaults.to_vec(),
-                    Processor::Convolution(Box::new(state)),
-                )
+                (defaults.to_vec(), Processor::Convolution(Box::new(state)))
             }
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
