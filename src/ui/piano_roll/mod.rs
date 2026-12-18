@@ -116,6 +116,8 @@
 //!   fixed, so the clock varies it). While it is open the roll draws its preview in place of the notes, on the grid
 //!   and in the graph lane, and hides the floating row; its `Apply` writes the preview, re-sorted, deselects and
 //!   re-syncs.
+//! - `Flam...` (0.0.38) opens the Flam panel ([`flam`]): a softer hit (up to four) of the same key just before each
+//!   note, its gap in ms and how loud it is set there; previewed and applied as the Humanize panel's.
 //! - Contributor feature (PR #87): the transport bar's GENERATE opens the Generate panel ([`generate`],
 //!   [`compose`]): a chord progression and a melody for the clip, in the project's key and scale or the panel's own.
 //!   While it is open the roll draws its preview in place of the notes, as the Humanize panel's; `Apply` writes it
@@ -137,6 +139,7 @@
 //! view keeps it a quarter in, and with it off the view turns a page whenever it leaves the view.
 
 mod compose;
+mod flam;
 pub(crate) mod generate;
 mod humanize;
 pub(crate) mod notes;
@@ -455,6 +458,8 @@ enum Menu {
     },
     /// The Humanize panel ([`humanize`]).
     Humanize(humanize::Panel),
+    /// The Flam panel ([`flam`], 0.0.38).
+    Flam(flam::Panel),
     /// The clips menu of the ghost notes' clips, from a tap on the channel's name, centred there.
     Clips(Pos2),
     /// The Generate panel ([`generate`], PR #87): chords and a melody for the clip.
@@ -479,6 +484,8 @@ enum MoreOp {
     SnapToScale,
     GuessScale,
     Humanize,
+    /// Opens the Flam panel (0.0.38).
+    Flam,
     DoubleUp,
     DoubleDown,
     ToggleSlide,
@@ -771,6 +778,7 @@ impl PianoRoll {
         // ponytail: recomputed every frame the panel shows; keep it by (panel, events) if a huge clip makes that show.
         let preview = match self.menu {
             Some(Menu::Humanize(panel)) => Some(panel.preview(events, &self.selected)),
+            Some(Menu::Flam(panel)) => Some(panel.preview(events, &self.selected, song.tempo_bpm)),
             Some(Menu::Generate(panel)) => {
                 Some(panel.preview(events, project_scale(song), f64::from(bpb)))
             }
@@ -940,7 +948,10 @@ impl PianoRoll {
         let below = (rect, ruler.bottom());
         let ink = color.to_color32();
         (self.graph).tab_below(ui, cx, id.with("graph tab"), below, tab_x, ink);
-        if !matches!(self.menu, Some(Menu::Humanize(_) | Menu::Generate(_))) {
+        if !matches!(
+            self.menu,
+            Some(Menu::Humanize(_) | Menu::Flam(_) | Menu::Generate(_))
+        ) {
             self.floating_buttons(ui, grid, &g, song, cx, &mut actions);
         }
         self.paste_button(ui, id, grid, &g, song, cx, &mut actions);
@@ -2335,6 +2346,19 @@ impl PianoRoll {
                     ctx.request_repaint();
                 }
             }
+            Some(Menu::Flam(mut panel)) => {
+                let hue = song.channels.get(self.channel).map_or(0.0, |c| c.hue);
+                let ink = channel_color(hue, cx.theme).to_color32();
+                let was = panel;
+                let close = flam::show(ctx, cx, id.with("flam"), over, ink, &mut panel);
+                self.menu = close.is_none().then_some(Menu::Flam(panel));
+                if close == Some(flam::Close::Apply) {
+                    self.flam(panel, song, actions);
+                }
+                if close.is_some() || panel != was {
+                    ctx.request_repaint();
+                }
+            }
             Some(Menu::Generate(mut panel)) => {
                 let hue = song.channels.get(self.channel).map_or(0.0, |c| c.hue);
                 let ink = channel_color(hue, cx.theme).to_color32();
@@ -2436,6 +2460,10 @@ impl PianoRoll {
                 self.menu = Some(Menu::Humanize(panel));
                 return;
             }
+            MoreOp::Flam => {
+                self.menu = Some(Menu::Flam(flam::Panel::new(self.selected.contains(&true))));
+                return;
+            }
             _ => {}
         }
         let Some(clip) = self.clip_mut(song) else {
@@ -2468,7 +2496,11 @@ impl PianoRoll {
                 }
             }
             // The dialogs opened above.
-            MoreOp::GuessScale | MoreOp::TransposeBy | MoreOp::Humanize | MoreOp::SliceBy => {}
+            MoreOp::GuessScale
+            | MoreOp::TransposeBy
+            | MoreOp::Humanize
+            | MoreOp::Flam
+            | MoreOp::SliceBy => {}
         }
         let changed = clip.events != before;
         if changed {
@@ -2498,6 +2530,23 @@ impl PianoRoll {
         };
         let before = clip.events.clone();
         clip.events = panel.preview(&clip.events, &self.selected);
+        self.selected.fill(false);
+        sort(&mut clip.events, &mut self.selected);
+        if clip.events != before {
+            clip.fit_loop(bpb);
+        }
+        actions.push(PianoRollAction::Resync);
+    }
+
+    /// The Flam panel's `Apply`: its preview into the clip, re-sorted, the selection hidden, one final edit that
+    /// re-syncs.
+    fn flam(&mut self, panel: flam::Panel, song: &mut Song, actions: &mut Vec<PianoRollAction>) {
+        let (bpb, bpm) = (song.time_sig.bar_beats(), song.tempo_bpm);
+        let Some(clip) = self.clip_mut(song) else {
+            return;
+        };
+        let before = clip.events.clone();
+        clip.events = panel.preview(&clip.events, &self.selected, bpm);
         self.selected.fill(false);
         sort(&mut clip.events, &mut self.selected);
         if clip.events != before {
@@ -2761,6 +2810,7 @@ fn more_items() -> Vec<PopupItem<MoreOp>> {
         (SnapToScale, "Snap to Scale", true),
         (GuessScale, "Guess Scale...", true),
         (Humanize, "Humanize", true),
+        (Flam, "Flam...", true),
         (DoubleUp, "Double Up", true),
         (DoubleDown, "Double Down", true),
         (ToggleSlide, "Toggle Slide", true),
