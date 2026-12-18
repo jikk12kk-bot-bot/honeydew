@@ -167,6 +167,10 @@ fn engine_render_and_commands_do_not_allocate() {
     let denoise = ch.rack.add(honeydew_audio::denoise::DENOISE);
     // A Half Time (#91): its ring is sized at build, for the song tempo.
     ch.rack.add(honeydew_audio::half_time::HALF_TIME);
+    // A Beat Gate (0.0.38): its ring is sized at build too, its Pattern switches in the counted render; and a
+    // Frequency Shifter.
+    let beat_gate = ch.rack.add(honeydew_audio::beat_gate::BEAT_GATE);
+    let shifter = ch.rack.add(honeydew_audio::freq_shifter::FREQ_SHIFTER);
     let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
     engine.note_on(2, 45, 1.0);
     let mut output = vec![0.0_f32; 4096 * 2];
@@ -199,6 +203,12 @@ fn engine_render_and_commands_do_not_allocate() {
                 32 => engine.set_param(1, 0, 71, ((i / 50) % 2) as f32),
                 33 => engine.set_param(1, 0, 14, 0.8),
                 35 => engine.seek(((i * 37) % 1024) as u64),
+                37 => {
+                    let pattern = honeydew_audio::beat_gate::PATTERN as i32;
+                    engine.set_param(1, beat_gate, pattern, (i % 11) as f32 / 10.0);
+                    let shift = honeydew_audio::freq_shifter::SHIFT as i32;
+                    engine.set_param(1, shifter, shift, (i % 9) as f32 / 8.0);
+                }
                 40 => engine.stop(),
                 45 => engine.play(),
                 _ => {}

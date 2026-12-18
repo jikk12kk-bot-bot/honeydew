@@ -106,6 +106,8 @@ enum Kind {
     SpectralCeiling,
     /// Spectral Ducker: each band's key level, then each band's cut now, dB.
     SpectralDucker,
+    /// Beat Gate: where it is in its pattern, 0…1.
+    BeatGate,
 }
 
 impl Probe {
@@ -140,6 +142,7 @@ impl Probe {
             crate::spectral_ducker::SPECTRAL_DUCKER => {
                 (Kind::SpectralDucker, 2 * crate::spectral_ducker::BANDS)
             }
+            crate::beat_gate::BEAT_GATE => (Kind::BeatGate, 1),
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -191,7 +194,12 @@ impl Probe {
                 let levels = &mut self.slab[..crate::spectral_ducker::BANDS];
                 levels.fill(crate::spectral_ducker::FLOOR_DB);
             }
-            Kind::None | Kind::Tremolo | Kind::Waveshaper | Kind::DynamicEq | Kind::Modulator => {}
+            Kind::None
+            | Kind::Tremolo
+            | Kind::Waveshaper
+            | Kind::DynamicEq
+            | Kind::Modulator
+            | Kind::BeatGate => {}
         }
     }
 
@@ -272,6 +280,7 @@ impl Probe {
             (Kind::Modulator, Processor::Modulator(state)) => slab[0] = state.signal(),
             (Kind::SpectralCeiling, Processor::SpectralCeiling(state)) => state.view(slab),
             (Kind::SpectralDucker, Processor::SpectralDucker(state)) => state.view(slab),
+            (Kind::BeatGate, Processor::BeatGate(state)) => slab[0] = state.position(),
             _ => {}
         }
     }
@@ -748,6 +757,14 @@ pub fn tremolo(slab: &[f32]) -> Option<f32> {
 pub fn tape_stop(slab: &[f32]) -> Option<f32> {
     match slab {
         &[theta] => Some(theta),
+        _ => None,
+    }
+}
+
+/// Beat Gate: where it is in its pattern, 0…1 (step `k` of `n` from `k/n`).
+pub fn beat_gate(slab: &[f32]) -> Option<f32> {
+    match slab {
+        &[position] if position.is_finite() => Some(position.clamp(0.0, 1.0)),
         _ => None,
     }
 }

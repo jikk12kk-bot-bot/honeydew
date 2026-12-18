@@ -273,8 +273,10 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
         Some("MISC"),
         &[
             M(26),
+            M(honeydew_audio::beat_gate::BEAT_GATE),
             M(11),
             M(13),
+            M(honeydew_audio::freq_shifter::FREQ_SHIFTER),
             M(honeydew_audio::half_time::HALF_TIME),
             M(honeydew_audio::modulator::MODULATOR),
             M(4),

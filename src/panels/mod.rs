@@ -475,6 +475,11 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 honeydew_audio::spectral_ducker::SPECTRAL_DUCKER,
                 fx::spectral_ducker::panel(),
             ),
+            (
+                honeydew_audio::freq_shifter::FREQ_SHIFTER,
+                fx::freq_shifter::panel(),
+            ),
+            (honeydew_audio::beat_gate::BEAT_GATE, fx::beat_gate::panel()),
         ];
         fx.chain(inst).chain(lemon).collect()
     });

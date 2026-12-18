@@ -65,8 +65,10 @@ const SPEC: &[(&str, &[&str])] = &[
         "MISC",
         &[
             "Analyzer",
+            "Beat Gate",
             "Chorus",
             "Flanger",
+            "Frequency Shifter",
             "Half Time",
             "Modulator",
             "MultiFX",
@@ -178,9 +180,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
     let mut listed_sorted = listed.clone();
     listed_sorted.sort();
     let current: Vec<u16> = (params::modules().chain(&params::LEMON_MODULES))
-        .chain([&params::DYNAMIC_EQ, &params::MODULATOR])
-        .chain([&params::DE_ESSER, &params::DENOISE, &params::HALF_TIME])
-        .chain([&params::SPECTRAL_CEILING, &params::SPECTRAL_DUCKER])
+        .chain(params::OWN_MODULES)
         .filter(|m| !m.legacy)
         .map(|m| m.id)
         .collect();

@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod automation;
+pub mod beat_gate;
 mod biquad;
 pub mod builtin_drums;
 pub mod builtin_loops;
@@ -13,6 +14,7 @@ pub mod dw_sampler;
 pub mod dwp;
 pub mod dynamic_eq;
 pub mod flac_writer;
+pub mod freq_shifter;
 pub mod gm_waveshapes;
 pub mod gmsynth;
 pub mod half_time;
@@ -117,6 +119,8 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         spectral_ceiling::SPECTRAL_CEILING => ("Spectral Ceiling", spectral_ceiling::PARAMS),
         spectral_ducker::SPECTRAL_DUCKER => ("Spectral Ducker", spectral_ducker::PARAMS),
+        freq_shifter::FREQ_SHIFTER => ("Frequency Shifter", freq_shifter::PARAMS),
+        beat_gate::BEAT_GATE => ("Beat Gate", beat_gate::PARAMS),
         _ => return None,
     };
     Some(EffectInfo {
@@ -580,6 +584,19 @@ impl AudioEffect {
                     Processor::SpectralDucker(Box::new(state)),
                 )
             }
+            freq_shifter::FREQ_SHIFTER => {
+                let defaults = &freq_shifter::DEFAULTS;
+                let state = freq_shifter::FreqShifterState::new(defaults, sample_rate);
+                (
+                    defaults.to_vec(),
+                    Processor::FreqShifter(Box::new(state)),
+                )
+            }
+            beat_gate::BEAT_GATE => {
+                let defaults = &beat_gate::DEFAULTS;
+                let state = beat_gate::BeatGateState::new(defaults, sample_rate);
+                (defaults.to_vec(), Processor::BeatGate(Box::new(state)))
+            }
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
         let mut effect = Self {
@@ -694,6 +711,7 @@ impl AudioEffect {
         match &mut self.processor {
             Processor::TapeStop(state) => state.prepare(tempo_bpm),
             Processor::HalfTime(state) => state.prepare(tempo_bpm),
+            Processor::BeatGate(state) => state.prepare(tempo_bpm),
             Processor::TapeDelay(state) => state.prepare(tempo_bpm),
             _ => {}
         }
@@ -712,6 +730,7 @@ impl AudioEffect {
             // A room size the running reverb held back (`lemon::ReverbFx`).
             (Processor::LemonReverb(state), Processor::LemonReverb(theirs)) => state.take(theirs),
             (Processor::HalfTime(state), Processor::HalfTime(theirs)) => state.take_ring(theirs),
+            (Processor::BeatGate(state), Processor::BeatGate(theirs)) => state.take_ring(theirs),
             (Processor::TapeDelay(state), Processor::TapeDelay(theirs)) => state.take_lines(theirs),
             _ => {}
         }
@@ -1043,6 +1062,8 @@ enum Processor {
     HalfTime(Box<half_time::HalfTimeState>),
     SpectralCeiling(Box<spectral_ceiling::SpectralCeilingState>),
     SpectralDucker(Box<spectral_ducker::SpectralDuckerState>),
+    FreqShifter(Box<freq_shifter::FreqShifterState>),
+    BeatGate(Box<beat_gate::BeatGateState>),
     Monitor,
 }
 
@@ -1091,6 +1112,8 @@ impl Processor {
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::SpectralCeiling(state) => state.refresh(params, sample_rate),
             Self::SpectralDucker(state) => state.refresh(params, sample_rate),
+            Self::FreqShifter(state) => state.refresh(params, sample_rate),
+            Self::BeatGate(state) => state.refresh(params, sample_rate),
             Self::Monitor => {}
         }
     }
@@ -1123,6 +1146,7 @@ impl Processor {
             Self::LemonReverb(state) => state.set_tempo(context.tempo_bpm),
             Self::Modulator(state) => state.prepare_block(context),
             Self::HalfTime(state) => state.prepare_block(context),
+            Self::BeatGate(state) => state.prepare_block(context),
             Self::Waveshaper(state) => {
                 state
                     .prepare_block(
@@ -1175,6 +1199,8 @@ impl Processor {
             Self::SpectralCeiling(state) => state.process_frame(l, r),
             // Without a sidechain it passes the audio as it is.
             Self::SpectralDucker(state) => state.process_frame(l, r, None),
+            Self::FreqShifter(state) => state.process_frame(l, r),
+            Self::BeatGate(state) => state.process_frame(l, r),
             Self::Monitor => (l, r),
         }
     }
@@ -1239,6 +1265,8 @@ impl Processor {
             Self::HalfTime(state) => state.reset(),
             Self::SpectralCeiling(state) => state.reset(),
             Self::SpectralDucker(state) => state.reset(),
+            Self::FreqShifter(state) => state.reset(),
+            Self::BeatGate(state) => state.reset(),
             Self::Monitor => {}
         }
     }
