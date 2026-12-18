@@ -185,7 +185,12 @@ impl AudioPlayback {
         let c = self.channels.get(channel)?;
         let own = &c.effects[..c.chain.min(c.effects.len())];
         let at = own.iter().position(|e| e.id == instance_id)?;
-        Some(own[at + 1..].iter().map(|e| e.effect.running_latency()).sum())
+        Some(
+            own[at + 1..]
+                .iter()
+                .map(|e| e.effect.running_latency())
+                .sum(),
+        )
     }
 
     /// Frames `channel`'s own rack delays what enters it below its first `above` effects (an instrument's sound).
