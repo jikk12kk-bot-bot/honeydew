@@ -5257,8 +5257,8 @@ mod tests {
             .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
         rig.frame(vec![]);
         rig.frame(vec![]);
-        // `Multi core processing`, the settings tab's row 5.
-        rig.click_id(egui::Id::new("settings_tab").with(5_usize));
+        // `Multi core processing`, the settings tab's row 7.
+        rig.click_id(egui::Id::new("settings_tab").with(7_usize));
         assert!(rig.app.settings.multi_core);
         assert_eq!(spy.counts(), (1, 1));
         let stored = Settings::load(&spy);

@@ -971,10 +971,10 @@ fn the_quit_button_asks_quit_and_the_header_does_nothing() {
 #[test]
 fn the_settings_tab_edits_the_settings_it_is_given() {
     let mut rig = Rig::new(Tab::Settings);
-    // `Multi core processing`, the settings tab's row 5.
+    // `Multi core processing`, the settings tab's row 7.
     let toggle = rig
         .ctx
-        .read_response(Id::new("settings_tab").with(5_usize))
+        .read_response(Id::new("settings_tab").with(7_usize))
         .expect("drawn")
         .rect;
     assert!(

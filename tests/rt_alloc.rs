@@ -614,6 +614,66 @@ fn wavetable_render_and_commands_do_not_allocate() {
     assert!(energy > 0.0, "the counted render was silent");
 }
 
+/// MIDI Out (0.0.38) with a device open: clip and live notes, the clock with Play, Stop and seeks, the channel and
+/// clock switches, the pedal and a CC, all queued for the sender without a lock or an allocation.
+#[test]
+fn midi_out_notes_and_clock_do_not_allocate() {
+    use honeydew_audio::midi_out as m;
+    let mut song = Song {
+        tempo_bpm: 120.0,
+        ..Song::default()
+    };
+    song.add_channel(ChannelKind::Instrument);
+    let channel = &mut song.channels[1];
+    let id = channel.rack.add(m::MIDI_OUT);
+    channel.rack.get_mut(id).unwrap().params[m::CLOCK] = 1.0;
+    let clip = channel.lanes[0].add_clip(0, 8.0);
+    for (i, key) in [48, 55, 60, 64].into_iter().enumerate() {
+        clip.events.push(Event::Note {
+            pos: i as u32 * 96,
+            len_beats: 0.5,
+            key,
+            velocity: 200,
+            pan: 127,
+            slide: false,
+        });
+    }
+    // The queue fills and then drops: nothing here takes the messages out.
+    m::set_open(true);
+    let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+    let mut output = vec![0.0_f32; 4096 * 2];
+    engine.play();
+    for frames in BLOCKS {
+        engine.render(&mut output[..frames * 2], 2);
+    }
+    engine.seek(0);
+
+    let events = events_during(|| {
+        let mut rendered = 0;
+        let mut i = 0;
+        while rendered < 10 * RATE as usize {
+            let frames = BLOCKS[i % BLOCKS.len()];
+            engine.render(&mut output[..frames * 2], 2);
+            rendered += frames;
+            match i % 60 {
+                5 => engine.set_param(1, id, m::CHANNEL as i32, (i % 16) as f32 / 15.0),
+                10 => engine.set_param(1, id, m::CLOCK as i32, (i % 2) as f32),
+                20 => engine.note_on(1, 50 + (i % 20) as u8, 0.8),
+                25 => engine.note_off(1, 50 + ((i - 5) % 20) as u8),
+                30 => engine.set_param(1, 0, 71, (i % 2) as f32),
+                35 => engine.seek(((i * 37) % 1024) as u64),
+                40 => engine.stop(),
+                45 => engine.play(),
+                50 => engine.set_param(1, 0, 8, (i % 7) as f32 / 6.0),
+                _ => {}
+            }
+            i += 1;
+        }
+    });
+    m::set_open(false);
+    assert_eq!(events, 0, "allocator calls on the audio thread");
+}
+
 #[test]
 fn metronome_count_in_monitoring_recording_and_the_latency_ping_do_not_allocate() {
     // An Audio Record channel monitoring a stereo input through a Leveller, next to the synth song; the
