@@ -266,7 +266,9 @@ fn impulses(audio: &mut AudioPlayback, song: &Song, samples: &SampleCache) {
             };
             let data = samples.get(&crate::sample_cache::SampleKey::of_path(&path));
             let impulse = data.and_then(honeydew_audio::convolution::Impulse::new);
-            if let (Some(impulse), Some(effect)) = (impulse, audio.effect_mut(c, module.instance_id)) {
+            if let (Some(impulse), Some(effect)) =
+                (impulse, audio.effect_mut(c, module.instance_id))
+            {
                 effect.set_impulse(Some(Arc::new(impulse)));
             }
         }

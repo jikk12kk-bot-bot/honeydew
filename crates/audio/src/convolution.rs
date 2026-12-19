@@ -698,8 +698,15 @@ impl ConvolutionState {
     fn start_rebuild(&mut self) {
         let max_len = self.max_len();
         let source = match &self.impulse {
-            Some(impulse) => Source::File(Reader::new(impulse, self.decay, self.sample_rate, max_len)),
-            None => Source::Made(Generator::new(self.space, self.decay, self.sample_rate, max_len)),
+            Some(impulse) => {
+                Source::File(Reader::new(impulse, self.decay, self.sample_rate, max_len))
+            }
+            None => Source::Made(Generator::new(
+                self.space,
+                self.decay,
+                self.sample_rate,
+                max_len,
+            )),
         };
         let parts = tail_parts(source.len());
         self.rebuild = Some(Rebuild {
@@ -736,7 +743,11 @@ impl ConvolutionState {
             return;
         }
         std::mem::swap(&mut self.impulse, &mut built.impulse);
-        self.space = if self.impulse.is_some() { 0 } else { self.picked };
+        self.space = if self.impulse.is_some() {
+            0
+        } else {
+            self.picked
+        };
         self.start_rebuild();
     }
 
