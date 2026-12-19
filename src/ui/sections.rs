@@ -42,9 +42,19 @@ pub fn region_items(
         "Section…",
     ));
     let row = items.len();
-    items.push(PopupItem::new(RegionOp::Punch(true), 0, row, "Punch in/out"));
+    items.push(PopupItem::new(
+        RegionOp::Punch(true),
+        0,
+        row,
+        "Punch in/out",
+    ));
     if punch {
-        items.push(PopupItem::new(RegionOp::Punch(false), 0, row + 1, "Remove punch"));
+        items.push(PopupItem::new(
+            RegionOp::Punch(false),
+            0,
+            row + 1,
+            "Remove punch",
+        ));
     }
     items
 }

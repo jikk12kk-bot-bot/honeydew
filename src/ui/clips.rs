@@ -4337,7 +4337,10 @@ mod tests {
         let mut song = Song::default();
         song.add_channel(crate::song::ChannelKind::AudioRecord);
         let channel = &mut song.channels[1];
-        let (a, b) = (channel.add_lane(LaneKind::Audio), channel.add_lane(LaneKind::Audio));
+        let (a, b) = (
+            channel.add_lane(LaneKind::Audio),
+            channel.add_lane(LaneKind::Audio),
+        );
         let mut put = |lane: usize, start: u32, beats: f64, muted: bool| {
             let clip = channel.lanes[lane].add_clip(start, beats);
             (clip.visible_len_beats, clip.muted) = (beats, muted);
@@ -4353,9 +4356,17 @@ mod tests {
         };
         assert!(use_take(&mut song, r));
         let muted = |lane: usize, id: u32| {
-            song.channels[1].lanes[lane].clips.iter().find(|c| c.id == id).unwrap().muted
+            song.channels[1].lanes[lane]
+                .clips
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .muted
         };
-        assert_eq!((muted(a, ours), muted(b, over), muted(b, after)), (false, true, false));
+        assert_eq!(
+            (muted(a, ours), muted(b, over), muted(b, after)),
+            (false, true, false)
+        );
         assert!(!use_take(&mut song, r), "nothing left to change");
     }
 
