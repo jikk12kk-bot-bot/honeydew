@@ -541,6 +541,11 @@ impl HoneydewApp {
     /// What's New, once per notes version ([`views::whats_new::due`]): it opens by itself on phones and tablets after an
     /// upgrade; a `fresh` install (no stored settings) only takes the version.
     fn whats_new_at_start(&mut self, fresh: bool) {
+        // A fresh install takes the tour instead, once.
+        if fresh && !self.settings.tour_seen {
+            self.nav.overlays.push(Overlay::Tour);
+        }
+        self.settings.tour_seen = true;
         if !views::whats_new::due(&self.settings.whats_new_seen) {
             return;
         }

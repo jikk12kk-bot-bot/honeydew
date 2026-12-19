@@ -53,6 +53,7 @@ pub mod fine_tune;
 // The `Sound credits` screen.
 pub mod credits;
 // The What's New dialog.
+pub mod tour;
 pub mod whats_new;
 // `Add MIDI CC track…`'s picker.
 pub mod cc_picker;
@@ -170,6 +171,8 @@ pub enum Overlay {
     Credits,
     /// The What's New dialog (by itself once per notes version).
     WhatsNew,
+    /// The first-run tour (by itself once on a fresh install, and from SETTINGS' `Show tour`).
+    Tour,
     /// `Add MIDI CC track…`'s picker of the MIDI CCs, for a lane on this channel.
     CcPicker(usize),
     /// The instrument builder of the DW Sampler with instance id `module` on `channel` (its `New from samples…`), over
@@ -584,6 +587,7 @@ pub struct Slots {
     pub credits: credits::State,
     /// The What's New dialog's scroll.
     pub whats_new: whats_new::State,
+    pub tour: tour::State,
     /// The MIDI CC picker's panel and pick.
     pub cc_picker: cc_picker::State,
     /// The instrument builder's separator, roles and panel.
@@ -909,6 +913,7 @@ impl Slots {
             Overlay::Credits => top.then(|| credits::show(&mut self.credits, ui, app))?,
             // Modal like the Save dialog: hidden while a message shows over it.
             Overlay::WhatsNew => top.then(|| whats_new::show(&mut self.whats_new, ui, app))?,
+            Overlay::Tour => top.then(|| tour::show(&mut self.tour, ui, app))?,
             Overlay::CcPicker(channel) => cc_picker::show(&mut self.cc_picker, ui, app, *channel),
             Overlay::InstrumentBuilder {
                 channel,

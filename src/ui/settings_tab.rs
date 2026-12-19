@@ -226,6 +226,8 @@ enum Kind {
     UserFolder,
     /// `Sound credits`: a full-width light button that opens the credits screen ([`SettingsTab::take_credits`]).
     Credits,
+    /// `Show tour`: a full-width light button that opens the first-run tour ([`SettingsTab::take_tour`]).
+    Tour,
     /// `Install sound library…`: a full-width light button the app answers ([`SettingsTab::take_install_sounds`]).
     InstallSounds,
     /// The plugin folders the user added (the label) and `Add folder` ([`SettingsTab::take_plugin_action`]).
@@ -368,7 +370,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 78] = {
+const ROWS: [Row; 79] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -526,6 +528,8 @@ const ROWS: [Row; 78] = {
         row("Sync only when connected to WiFi", FixedToggle(true)),
         // The bundled sounds' sources.
         row("Sound credits", Credits),
+        // The first-run tour again (0.0.38).
+        row("Show tour", Tour),
         row("Install sound library…", InstallSounds),
         // The user folder and the content folder ([`CONTENT_ROWS`]).
         row("User folder:", Header),
@@ -604,6 +608,8 @@ pub struct SettingsTab {
     instructions_note: Option<String>,
     /// `Sound credits` was tapped, until [`Self::take_credits`].
     credits: bool,
+    /// `Show tour` was tapped, until [`Self::take_tour`].
+    tour: bool,
     /// `Install sound library…` was tapped, until [`Self::take_install_sounds`].
     install_sounds: bool,
     /// A plugin row's tap, until [`Self::take_plugin_action`].
@@ -694,6 +700,11 @@ impl SettingsTab {
     /// Whether `Sound credits` was tapped since the last call, once a tap: the main menu opens the credits screen.
     pub fn take_credits(&mut self) -> bool {
         std::mem::take(&mut self.credits)
+    }
+
+    /// Whether `Show tour` was tapped since the last call, once a tap: the main menu opens the tour.
+    pub fn take_tour(&mut self) -> bool {
+        std::mem::take(&mut self.tour)
     }
 
     /// Whether `Install sound library…` was tapped since the last call, once a tap: the main menu asks where from.
@@ -1449,6 +1460,7 @@ impl SettingsTab {
             | Kind::Restore
             | Kind::RestoreDemos
             | Kind::Credits
+            | Kind::Tour
             | Kind::InstallSounds => {
                 let rect = Rect::from_center_size(r.center(), vec2(r.width(), m.u(BUTTON_H)));
                 let enabled = !row.kind.disabled();
@@ -1456,6 +1468,7 @@ impl SettingsTab {
                     match row.kind {
                         Kind::Restore => self.menu = Some((Menu::Restore, rect.center())),
                         Kind::Credits => self.credits = true,
+                        Kind::Tour => self.tour = true,
                         Kind::InstallSounds => self.install_sounds = true,
                         _ => self.restore_demos = true,
                     }
@@ -2191,7 +2204,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(4900.0)
+            Self::with_height(5000.0)
         }
 
         fn with_height(height: f32) -> Self {

@@ -30,6 +30,9 @@ Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pit
 - **Free playlist** (Settings, under Application): drag or paste a clip onto any track, of any kind, and it keeps its own sound, as in FL Studio on the desktop. Arrange your drums, bass and melody on whichever tracks you like. FL Studio Mobile and older songs open as before: there each clip shows on its own track.
 - **Linked clips.** In a clip's More menu, **Duplicate linked** puts a linked copy right after it. Copy and paste a linked clip anywhere, on any track of the same kind, and the copies stay linked: change the notes, hits, automation or sample of one and all of them change. Each copy keeps its own place, length and mute, so you can reuse a pattern across the whole song. Linked clips show a dot in the corner. **Make unique** unlinks a clip again. FL Studio Mobile opens the song with each clip as its own copy.
 
+## Getting started
+- **A short tour** on the first start shows what is where: the playlist, the transport, racks, the keyboard and the menu. See it again any time from Settings, **Show tour**.
+
 ## Settings
 - **Low-end phone mode** (under Audio): one switch for slower phones. It turns animations off, refreshes the Analyzers and other displays at most 20 times a second, and plays the song from its saved copy where it can. Turn it off and your earlier settings come back.
 

@@ -1039,6 +1039,7 @@ impl HoneydewApp {
             | Overlay::MidiPicker(_)
             | Overlay::Credits
             | Overlay::WhatsNew
+            | Overlay::Tour
             | Overlay::Versions
             | Overlay::Displayer
             | Overlay::SectionSettings { .. } => true,

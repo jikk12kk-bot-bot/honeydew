@@ -288,6 +288,9 @@ pub fn show(
     if settings.take_credits() {
         nav = Some(Nav::Open(Overlay::Credits));
     }
+    if settings.take_tour() {
+        nav = Some(Nav::Open(Overlay::Tour));
+    }
     if settings.take_install_sounds() {
         nav = Some(sounds_question(None));
     }

@@ -225,6 +225,9 @@ pub struct Settings {
     /// its own instrument ([`crate::ui::clips`]); off, it moves to that track's instrument. Off by default.
     #[serde(rename = "freePlaylist")]
     pub free_playlist: bool,
+    /// The first-run tour showed (our own key, 0.0.38): a fresh install shows it once.
+    #[serde(rename = "tourSeen")]
+    pub tour_seen: bool,
     /// What `Low-end phone mode` changed, given back when it goes off.
     #[serde(rename = "lowEndRestore", skip_serializing_if = "Option::is_none")]
     pub low_end_restore: Option<LowEndRestore>,
@@ -588,6 +591,7 @@ impl Default for Settings {
             low_end: false,
             low_end_restore: None,
             free_playlist: false,
+            tour_seen: false,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
             mcp_wifi: false,
@@ -1295,6 +1299,7 @@ mod tests {
             midi_clock_sync: !d.midi_clock_sync,
             low_end: !d.low_end,
             free_playlist: !d.free_playlist,
+            tour_seen: !d.tour_seen,
             low_end_restore: Some(LowEndRestore {
                 animations: true,
                 inertia: false,
