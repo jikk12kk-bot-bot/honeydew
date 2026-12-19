@@ -37,6 +37,8 @@ pub mod views;
 pub mod widgets;
 // Transport extras.
 pub mod audio_editor;
+// An audio clip's melody as notes (0.0.38).
+pub mod audio_to_midi;
 pub mod automation;
 pub mod ctrl_menu;
 pub mod keyboard_settings;

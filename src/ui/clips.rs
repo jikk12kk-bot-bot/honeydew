@@ -1648,6 +1648,17 @@ impl Clips {
             MoreOp::TempoStep(step) => MorePage::Tempo(step_bpm(bpm, f64::from(step))),
             MoreOp::TempoHalf => MorePage::Tempo((bpm / 2.0).max(lo)),
             MoreOp::TempoDouble => MorePage::Tempo((bpm * 2.0).min(hi)),
+            MoreOp::ToMidi => {
+                let Some((s, wave)) = sample() else {
+                    return false;
+                };
+                let events = crate::ui::audio_to_midi::notes(&s.data, wave);
+                let added = crate::ui::audio_to_midi::add_channel(app.song, r, events);
+                if let Some(clip) = added {
+                    self.set_selection(vec![clip]);
+                }
+                return added.is_some();
+            }
             MoreOp::TempoMatch => {
                 let Some((s, _)) = sample() else {
                     return false;
@@ -3131,6 +3142,8 @@ pub enum MoreOp {
     TempoHalf,
     TempoDouble,
     TempoMatch,
+    /// `Audio to MIDI` (0.0.38): the audio clip's melody on a new synth channel ([`crate::ui::audio_to_midi`]).
+    ToMidi,
     /// Linked clips (`song::links`): a linked copy right after the clip, and leaving the link.
     DuplicateLinked,
     MakeUnique,
@@ -3302,6 +3315,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                     (MoreOp::ReplaceSample, "Replace sample...", true),
                     (MoreOp::MatchTempo, "Match tempo...", true),
                     (MoreOp::Chop, "Chop...", true),
+                    (MoreOp::ToMidi, "Audio to MIDI", true),
                 ]
             }),
     )
