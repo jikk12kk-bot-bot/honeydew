@@ -9,7 +9,9 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Align2, Area, Color32, Galley, Id, LayerId, Order, Rect, Sense, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Area, Color32, Galley, Id, LayerId, Order, Rect, Sense, pos2, vec2,
+};
 
 use super::{AppCtx, Nav};
 use crate::metrics::FontSize;
@@ -99,12 +101,8 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
         ctx.fonts_mut(|f| f.layout(s.to_owned(), font.clone(), color, inner_w))
     };
     let body = wrapped(body, text.gamma_multiply(BODY_ALPHA));
-    let content_h = line_h
-        + 2.0 * m.u(GAP)
-        + 1.0 / m.ppp()
-        + body.size().y
-        + m.u(BUTTON_GAP)
-        + m.u(BUTTON_H);
+    let content_h =
+        line_h + 2.0 * m.u(GAP) + 1.0 / m.ppp() + body.size().y + m.u(BUTTON_GAP) + m.u(BUTTON_H);
     let h = (content_h + 2.0 * pad).min(screen.height()).max(2.0 * pad);
     let rect = Rect::from_center_size(screen.center(), vec2(w, h));
     let view = rect.shrink(pad);
@@ -146,7 +144,13 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Na
             clipped.text(pos2(left, y), Align2::LEFT_TOP, title, font.clone(), text);
             let count = format!("{} / {}", state.step + 1, STEPS.len());
             let faint = text.gamma_multiply(COUNT_ALPHA);
-            clipped.text(pos2(right, y), Align2::RIGHT_TOP, count, font.clone(), faint);
+            clipped.text(
+                pos2(right, y),
+                Align2::RIGHT_TOP,
+                count,
+                font.clone(),
+                faint,
+            );
             y += line_h + m.u(GAP);
             let divider = Rect::from_x_y_ranges(left..=right, y..=y + 1.0 / m.ppp());
             clipped.rect_filled(divider, 0.0, text.gamma_multiply(DIVIDER_ALPHA));
