@@ -1581,6 +1581,9 @@ impl Clips {
             edited |= match (result.selected, clip) {
                 (Some(MoreOp::Slice), _) => slice(lane, r.id, playhead).is_some(),
                 (Some(MoreOp::UnlinkLoop), Some(clip)) => unlink_loop(clip),
+                (Some(MoreOp::MakeUnique), Some(clip)) => {
+                    std::mem::take(&mut clip.file.link) != 0
+                }
                 (Some(op @ (MoreOp::Mute | MoreOp::Unmute)), Some(clip)) => {
                     let muted = op == MoreOp::Mute;
                     let changed = clip.muted != muted;
@@ -1589,6 +1592,12 @@ impl Clips {
                 }
                 _ => false,
             };
+        }
+        if result.selected == Some(MoreOp::DuplicateLinked)
+            && let Some(copy) = duplicate_linked(app.song, first)
+        {
+            edited = true;
+            self.set_selection(vec![copy]);
         }
         if result.selected == Some(MoreOp::Combine) {
             let combined = combine(app.song, &targets);
@@ -2094,6 +2103,11 @@ fn paint_clip(
             content.to_color32(),
             NAME_K,
         );
+    }
+    // A linked clip (`song::links`): a dot in its top-right corner.
+    if clip.file.link != 0 && b.width() > 8.0 * t {
+        let dot = pos2(b.right() - 3.0 * t, b.top() + 3.0 * t);
+        body.circle_filled(dot, 1.5 * t, content.to_color32());
     }
     let seen = body.clip_rect();
     let px_ticks = f64::from(px / axis.beat_w) * f64::from(PPQ);
@@ -2855,12 +2869,38 @@ pub fn unlink_loop(clip: &mut Clip) -> bool {
     shapes.dedup_by_key(|s| s.0);
     let visible = clip.visible_ticks() / f64::from(PPQ);
     (clip.events, clip.file.shapes) = (events, shapes);
+    // Its own content now: it leaves its link (`song::links`).
+    clip.file.link = 0;
     (
         clip.loop_len_beats,
         clip.visible_len_beats,
         clip.offset_beats,
     ) = (visible, visible, 0.0);
     true
+}
+
+/// `Duplicate linked`: a copy of clip `r` right after it on its track, linked to it (`song::links`): an edit to the
+/// content of either is made to both. Returns the copy.
+pub fn duplicate_linked(song: &mut Song, r: ClipRef) -> Option<ClipRef> {
+    let fresh = crate::song::links::new_link(song);
+    let lane = lane_mut(song, r.channel, r.lane)?;
+    let clip = lane.clips.iter_mut().find(|c| c.id == r.id)?;
+    let start = end_tick(clip).round();
+    if start > f64::from(u32::MAX) {
+        return None;
+    }
+    if clip.file.link == 0 {
+        clip.file.link = fresh;
+    }
+    let mut copy = clip.clone();
+    copy.start_tick = start as u32;
+    lane.last_clip_id += 1;
+    copy.id = lane.last_clip_id;
+    lane.clips.push(copy);
+    Some(ClipRef {
+        id: lane.last_clip_id,
+        ..r
+    })
 }
 
 /// `Combine`'s tracks: each notes or drum track holding two or more of `clips`, with their ids, the earliest clip's
@@ -2950,6 +2990,7 @@ pub fn combine(song: &mut Song, clips: &[ClipRef]) -> Vec<ClipRef> {
             continue;
         };
         let visible = (end - f64::from(start)) / f64::from(PPQ);
+        clip.file.link = 0;
         (
             clip.events,
             clip.loop_len_beats,
@@ -3006,6 +3047,9 @@ pub enum MoreOp {
     TempoHalf,
     TempoDouble,
     TempoMatch,
+    /// Linked clips (`song::links`): a linked copy right after the clip, and leaving the link.
+    DuplicateLinked,
+    MakeUnique,
 }
 
 /// What the `More...` dropdown shows: its menu, or the page a menu item opened in its place.
@@ -3177,6 +3221,10 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                 ]
             }),
     )
+    .chain([
+        (MoreOp::DuplicateLinked, "Duplicate linked", one.is_some()),
+        (MoreOp::MakeUnique, "Make unique", any(&|c| c.file.link != 0)),
+    ])
     .enumerate()
     .map(|(row, (op, label, enabled))| PopupItem {
         disabled: !enabled,
@@ -4150,6 +4198,7 @@ mod tests {
             more_items(&[c], playhead, false)
                 .iter()
                 .map(|i| (i.label.to_string(), !i.disabled))
+                .take(5)
                 .collect::<Vec<_>>()
         };
         let pairs = |v: [(&str, bool); 5]| v.map(|(l, e)| (l.to_string(), e)).to_vec();

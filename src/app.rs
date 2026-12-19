@@ -220,6 +220,8 @@ pub struct HoneydewApp {
     history: History,
     /// A param edit's undo step is open until no pointer is down.
     param_gesture: bool,
+    /// What the linked clips played at the last edit (`song::links`).
+    links: crate::song::links::Seen,
     /// A sample-row slider's ongoing edit waits for its release, or the pointer's lift once its row went.
     row_drag: bool,
     /// Channel params moved that the undo history does not have yet ([`History::sync`]).
@@ -368,6 +370,7 @@ impl Default for HoneydewApp {
             history: History::new(&Song::default()),
             shown: View::Playlist,
             param_gesture: false,
+            links: Default::default(),
             row_drag: false,
             params_moved: false,
             plugin_edits: std::collections::HashMap::new(),
@@ -746,6 +749,21 @@ impl HoneydewApp {
     ///   state but the clipboard, the clip selection and the timeline scroll (they belong to the old song), selects
     ///   the first channel after the master, stops the transport and rebuilds.
     fn song_edited(&mut self, edit: SongEdit, tick: u64) {
+        // Linked clips play the same content again: an edit to one is made to the others.
+        if edit == SongEdit::Replaced {
+            self.links.clear();
+        }
+        if matches!(
+            edit,
+            SongEdit::Final
+                | SongEdit::Quiet
+                | SongEdit::Ongoing
+                | SongEdit::Audition
+                | SongEdit::Resync
+                | SongEdit::Replaced
+        ) {
+            crate::song::links::sync(&mut self.song, &mut self.links);
+        }
         if edit != SongEdit::Replaced {
             self.rekey(&[]);
             self.count_time();

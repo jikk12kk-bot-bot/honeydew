@@ -1309,6 +1309,12 @@ impl Reader {
                     clip.events = decode_events(&payload, kind, file_param, &mut self.budget)
                         .ok_or_else(|| FlmError::new(&child.path, FlmErrorKind::TooLarge))?;
                 }
+                // Honeydew's link (`song::links`): a u32.
+                b"HDLk" => {
+                    if let Some(id) = child.payload.first_chunk::<4>() {
+                        clip.file.link = u32::from_le_bytes(*id);
+                    }
+                }
                 b"HDSh" if kind == LaneKind::Automation => {
                     self.charge(2 * child.payload.len(), &child.path)?;
                     clip.file.shapes = shapes(child.payload);

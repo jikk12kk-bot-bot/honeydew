@@ -7,6 +7,7 @@ pub mod chords;
 mod drum_kit;
 mod file;
 pub mod folders;
+pub mod links;
 mod lane;
 pub mod meter;
 pub mod plugin;
@@ -393,6 +394,22 @@ impl Song {
         copy.id = id;
         if copy.bus_id >= 1 {
             copy.bus_id = self.next_bus();
+        }
+        // Its linked clips are linked among themselves, not to the source's ([`links`]).
+        let mut fresh = links::new_link(self);
+        let mut renamed: Vec<(u32, u32)> = Vec::new();
+        for clip in copy.lanes.iter_mut().flat_map(|l| &mut l.clips) {
+            if clip.file.link == 0 {
+                continue;
+            }
+            clip.file.link = match renamed.iter().find(|r| r.0 == clip.file.link) {
+                Some(&(_, new)) => new,
+                None => {
+                    renamed.push((clip.file.link, fresh));
+                    fresh = fresh.saturating_add(1);
+                    fresh - 1
+                }
+            };
         }
         // Right below its source, above a master shown there.
         if self.master_below == Some(self.channels[index].id) {

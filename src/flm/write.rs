@@ -662,6 +662,10 @@ fn write_clip(
             Ok(())
         })?;
     }
+    // Honeydew's link (`song::links`): FL Studio Mobile skips it, and plays the clip's own copy of the content.
+    if clip.file.link != 0 {
+        writer.chunk(*b"HDLk", |writer| writer.u32(clip.file.link))?;
+    }
     write_raw(writer, &clip.file.unknown_chunks)
 }
 
