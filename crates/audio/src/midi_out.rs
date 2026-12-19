@@ -409,14 +409,21 @@ impl Instrument for MidiOut {
         match index {
             PITCH_BEND => {
                 let bend = (value * 16_383.0).round() as u16;
-                if self.last_bend.replace(bend).is_some_and(|last| last != bend) {
+                if self
+                    .last_bend
+                    .replace(bend)
+                    .is_some_and(|last| last != bend)
+                {
                     self.send(0, &[0xE0 | ch, (bend & 0x7F) as u8, (bend >> 7) as u8]);
                 }
             }
             i if (FIRST_CC..FIRST_CC + 128).contains(&i) => {
                 let cc = i - FIRST_CC;
                 let byte = (value * 127.0).round() as u8;
-                if self.last_cc[cc].replace(byte).is_some_and(|last| last != byte) {
+                if self.last_cc[cc]
+                    .replace(byte)
+                    .is_some_and(|last| last != byte)
+                {
                     self.send(0, &[0xB0 | ch, cc as u8, byte]);
                 }
             }
@@ -485,9 +492,13 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
-        let mut frames: Vec<u64> = std::iter::from_fn(|| queue.pop()).map(|m| m.frame).collect();
+        let mut frames: Vec<u64> = std::iter::from_fn(|| queue.pop())
+            .map(|m| m.frame)
+            .collect();
         frames.sort_unstable();
-        let want: Vec<u64> = (0..4u64).flat_map(|t| (0..500).map(move |i| t * 1000 + i)).collect();
+        let want: Vec<u64> = (0..4u64)
+            .flat_map(|t| (0..500).map(move |i| t * 1000 + i))
+            .collect();
         assert_eq!(frames, want);
     }
 
@@ -497,7 +508,10 @@ mod tests {
         let at = MARK.nanos.load(Ordering::Relaxed);
         // A second later, plus the 0.1 s delay.
         let due = due_nanos(96_000).unwrap();
-        assert!((due as i64 - (at + 1_100_000_000) as i64).abs() < 1000, "{due} {at}");
+        assert!(
+            (due as i64 - (at + 1_100_000_000) as i64).abs() < 1000,
+            "{due} {at}"
+        );
     }
 
     #[test]

@@ -24,8 +24,8 @@ use honeydew_audio::device::AudioCommand;
 use super::{HoneydewApp, START_ON_RELEASE, audio_gesture, typed};
 use crate::midi::clock::{self, Transport};
 use crate::midi::device::{MidiChoice, MidiLink};
-use crate::midi::output::MidiOutLink;
 use crate::midi::links::{self, song_links};
+use crate::midi::output::MidiOutLink;
 use crate::midi::route::Target;
 use crate::midi::{Learn, MidiMsg, Out, Router};
 use crate::song::AutomationTarget;
@@ -187,7 +187,8 @@ impl HoneydewApp {
             Some(Transport::Continue) => self.main_screen.playing = true,
             Some(Transport::Stop) => self.main_screen.playing = false,
             Some(Transport::Position(sixteenths)) => {
-                self.midi.clock_seek = Some(u64::from(sixteenths) * u64::from(crate::song::PPQ) / 4);
+                self.midi.clock_seek =
+                    Some(u64::from(sixteenths) * u64::from(crate::song::PPQ) / 4);
             }
             None => {}
         }

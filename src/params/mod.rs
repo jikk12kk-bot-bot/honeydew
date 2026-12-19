@@ -27,11 +27,11 @@ mod modulator;
 mod spec_rows;
 mod spectral_ceiling;
 mod spectral_ducker;
-mod wavetable;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
 mod tests;
+mod wavetable;
 
 /// Beat Gate, Honeydew's own effect (`honeydew_audio::beat_gate`).
 pub use beat_gate::MODULE as BEAT_GATE;
@@ -55,6 +55,8 @@ pub use half_time::MODULE as HALF_TIME;
 pub(crate) use instruments::GMSYNTH_WAVESHAPES;
 /// Lemon Studio's reverb and limiter, Honeydew's own effects (`honeydew_audio::lemon`).
 pub use lemon::MODULES as LEMON_MODULES;
+/// MIDI Out, Honeydew's own instrument (`honeydew_audio::midi_out`).
+pub use midi_out::MODULE as MIDI_OUT;
 /// The Modulator, Honeydew's own effect (`honeydew_audio::modulator`).
 pub use modulator::MODULE as MODULATOR;
 /// Spectral Ceiling, Honeydew's own effect (`honeydew_audio::spectral_ceiling`).
@@ -63,8 +65,6 @@ pub use spectral_ceiling::MODULE as SPECTRAL_CEILING;
 pub use spectral_ducker::MODULE as SPECTRAL_DUCKER;
 /// Wavetable, Honeydew's own instrument (`honeydew_audio::wavetable`).
 pub use wavetable::MODULE as WAVETABLE;
-/// MIDI Out, Honeydew's own instrument (`honeydew_audio::midi_out`).
-pub use midi_out::MODULE as MIDI_OUT;
 
 /// Honeydew's own single effects and instruments (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
 /// registry, the panels' and the browser's tests read, so a new one is added here once.

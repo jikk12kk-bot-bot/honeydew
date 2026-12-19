@@ -58,7 +58,9 @@ fn instrument(
         honeydew_audio::midi_out::MIDI_OUT if crate::plugins::is_rendering() => {
             Some(Box::new(honeydew_audio::midi_out::MidiOut::offline()))
         }
-        honeydew_audio::midi_out::MIDI_OUT => Some(Box::new(honeydew_audio::midi_out::MidiOut::new())),
+        honeydew_audio::midi_out::MIDI_OUT => {
+            Some(Box::new(honeydew_audio::midi_out::MidiOut::new()))
+        }
         honeydew_audio::wavetable::WAVETABLE => Some(Box::new(
             honeydew_audio::wavetable::Wavetable::new(sample_rate),
         )),

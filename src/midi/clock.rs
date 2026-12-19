@@ -109,7 +109,10 @@ mod tests {
         assert_eq!(transport(&[0xFA]), Some(Transport::Start));
         assert_eq!(transport(&[0xFB]), Some(Transport::Continue));
         assert_eq!(transport(&[0xFC]), Some(Transport::Stop));
-        assert_eq!(transport(&[0xF2, 0x10, 0x01]), Some(Transport::Position(144)));
+        assert_eq!(
+            transport(&[0xF2, 0x10, 0x01]),
+            Some(Transport::Position(144))
+        );
         assert_eq!(transport(&[0xF2, 0x80, 0]), None);
         assert_eq!(transport(&[0xF8]), None);
         assert_eq!(transport(&[0x90, 60, 100]), None);

@@ -949,7 +949,9 @@ mod tests {
         let base = (FRAMES - 1) * FRAME_SPAN + level_offset(LEVELS - 1);
         let len = level_len(LEVELS - 1);
         let early = PI / TABLE_LEN as f32;
-        let peak = t[base..base + len].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        let peak = t[base..base + len]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
         for (i, s) in t[base..base + len].iter().enumerate() {
             let sine = (TAU * i as f32 / len as f32 + early).sin();
             assert!((s / peak - sine).abs() < 1e-3, "{i}: {s} {peak}");
