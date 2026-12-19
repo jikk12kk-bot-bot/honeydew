@@ -27,8 +27,13 @@ const TAG_R: f32 = 0.1;
 /// The section's line along the ruler over its range, under its tag, in hairlines t.
 const LINE_T: f32 = 2.0;
 
-/// The playlist's region menu: the editors' items ([`region::items`]), then `Section…`.
-pub fn region_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<RegionOp>> {
+/// The playlist's region menu: the editors' items ([`region::items`]), then `Section…` and `Punch in/out` (0.0.38),
+/// and `Remove punch` while the song has a punch range (`punch`).
+pub fn region_items(
+    range: TimeRange,
+    playhead: Option<f64>,
+    punch: bool,
+) -> Vec<PopupItem<RegionOp>> {
     let mut items = region::items(range, playhead, false);
     items.push(PopupItem::new(
         RegionOp::Section,
@@ -36,6 +41,11 @@ pub fn region_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<Re
         items.len(),
         "Section…",
     ));
+    let row = items.len();
+    items.push(PopupItem::new(RegionOp::Punch(true), 0, row, "Punch in/out"));
+    if punch {
+        items.push(PopupItem::new(RegionOp::Punch(false), 0, row + 1, "Remove punch"));
+    }
     items
 }
 
@@ -48,8 +58,9 @@ pub fn region_items_in(
     range: TimeRange,
     playhead: Option<f64>,
     meter: &Meter,
+    punch: bool,
 ) -> Vec<PopupItem<RegionOp>> {
-    let mut items = region_items(range, playhead);
+    let mut items = region_items(range, playhead, punch);
     let bar = meter.nearest_bar(f64::from(range.start) / f64::from(PPQ));
     let (now, d) = (meter.bar_beats_at(bar), meter.sig.steps_per_beat());
     items.push(PopupItem::header(
@@ -68,6 +79,28 @@ pub fn region_items_in(
         items.push(PopupItem::new(RegionOp::Meter(0), 1, row, "Remove change"));
     }
     items
+}
+
+/// The song's punch range (0.0.38, [`crate::song::Song::punch`]) on the ruler `strip` (the marks part) on `axis`: a
+/// line in the record colour along the ruler's bottom over the range, with a mark up at each end.
+pub fn punch_ruler(painter: &Painter, strip: Rect, axis: TimeAxis, punch: (u32, u32), cx: &UiCtx) {
+    let m = cx.m;
+    let (x0, x1) = (axis.x(punch.0.into()), axis.x(punch.1.into()));
+    if x1 <= strip.left() || x0 >= strip.right() {
+        return;
+    }
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(strip));
+    let color = crate::theme::RECORD_COLOR.to_color32();
+    let (bottom, t) = (strip.bottom(), LINE_T * m.t());
+    painter.rect_filled(
+        Rect::from_x_y_ranges(x0..=x1, bottom - t..=bottom),
+        0.0,
+        color,
+    );
+    for x in [x0, x1 - t] {
+        let mark = Rect::from_x_y_ranges(x..=x + t, bottom - m.u(TAG_H)..=bottom);
+        painter.rect_filled(mark, 0.0, color);
+    }
 }
 
 /// Tints the cells of the track `rows` (each with its top, `row_h` tall, the last device pixel the gap) in the clip

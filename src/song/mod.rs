@@ -236,6 +236,9 @@ pub struct Song {
     /// `HEAD` @272 / @280: the song's play loop (the rulers' time range), as song ticks
     /// `(start, end)`, start < end. `None`: no loop (the file's start = end). The file holds beats.
     pub play_loop: Option<(u32, u32)>,
+    /// The punch range (0.0.38, Honeydew's own: an `HDPu` in the file), as song ticks `(start, end)`, start < end:
+    /// while it is set, recording keeps only what is played inside it ([`Self::punched`]). `None`: everything.
+    pub punch: Option<(u32, u32)>,
     /// What only the project file needs (`HEAD` view state, `META`, `KEYB`, unknown chunks).
     pub file: SongFileState,
     /// The master's place in the playlist ([`Self::playlist`]): right below the channel with this id; first when `None`
@@ -263,6 +266,7 @@ impl Default for Song {
             key_root: 0,
             key_scale: 0,
             play_loop: None,
+            punch: None,
             file: SongFileState::default(),
             master_below: None,
             sections: Vec::new(),
@@ -618,6 +622,12 @@ impl Song {
     /// GUID), the META@776 lock (PROJECT confirms it "forever") and the project versions. So none of them is ever an undo
     /// step. (Each track's current clip is view state too: the app carries it across a step wherever the step moved the
     /// track, `app/tracks.rs` `carry_current_clips`.)
+    /// Whether recording keeps what is played at song tick `tick`: inside the punch range, or anywhere without one.
+    pub fn punched(&self, tick: u64) -> bool {
+        self.punch
+            .is_none_or(|(start, end)| (u64::from(start)..u64::from(end)).contains(&tick))
+    }
+
     pub fn keep_unedited(&mut self, current: &Song) {
         self.title.clone_from(&current.title);
         (self.file.meta.display_title).clone_from(&current.file.meta.display_title);

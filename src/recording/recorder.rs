@@ -314,7 +314,7 @@ impl Recorder {
         self.tap.disarm();
         let closed = self.poll(song, self.tempo).and(self.end_takes());
         let (b, rate) = (song.time_sig.bar_beats(), f64::from(self.rate()));
-        let tempo = song.tempo_bpm;
+        let (tempo, punch) = (song.tempo_bpm, song.punch);
         for take in self.takes.iter().filter(|t| t.frames > 0) {
             let Some(channel) = song.channels.iter_mut().find(|c| c.id == take.channel_id) else {
                 continue;
@@ -344,8 +344,35 @@ impl Recorder {
             clip.file.source_len_beats = take.frames as f64 * tempo / (rate * 60.0 * speed);
             clip.file.sample = Some(Box::new(slot));
             clip.fit_loop(b);
+            let (id, end) = (clip.id, take.start_tick as f64 + clip.visible_ticks());
+            if let Some(punch) = punch {
+                punch_in_out(lane, id, (take.start_tick, end), punch);
+            }
         }
         closed
+    }
+}
+
+/// Cuts the take's clip `id` on `lane` (from song tick `span.0` to `span.1`) to the punch range `punch` (0.0.38,
+/// [`Song::punch`]): what was played before punch in and after punch out is left out of the clip, as `Slice` would cut
+/// it, and the file keeps it all. A take wholly outside the range leaves no clip.
+fn punch_in_out(lane: &mut crate::song::Lane, id: u32, span: (u64, f64), punch: (u32, u32)) {
+    let (from, to) = (u64::from(punch.0), u64::from(punch.1));
+    if to <= span.0 || from as f64 >= span.1 {
+        lane.clips.retain(|c| c.id != id);
+        return;
+    }
+    let mut kept = id;
+    if from > span.0
+        && let Some(tail) = crate::ui::clips::slice(lane, id, from)
+    {
+        lane.clips.retain(|c| c.id != id);
+        kept = tail;
+    }
+    if (to as f64) < span.1
+        && let Some(tail) = crate::ui::clips::slice(lane, kept, to)
+    {
+        lane.clips.retain(|c| c.id != tail);
     }
 }
 
@@ -513,6 +540,35 @@ mod tests {
             rig.poll(&mut recorder);
         }
         recorder
+    }
+
+    #[test]
+    fn a_punch_range_cuts_the_takes_clip_and_a_take_outside_it_leaves_none() {
+        // A take of beats 0 to 8.
+        let take = |lane: &mut crate::song::Lane| {
+            let clip = lane.add_clip(0, 8.0);
+            clip.file.source_len_beats = 8.0;
+            (clip.id, 8.0 * f64::from(PPQ))
+        };
+        let spans = |lane: &crate::song::Lane| -> Vec<(u32, f64, f64)> {
+            (lane.clips.iter())
+                .map(|c| (c.start_tick, c.visible_ticks(), c.offset_beats))
+                .collect()
+        };
+        let beat = PPQ;
+        let mut lane = crate::song::Lane::new(LaneKind::Audio);
+        let (id, end) = take(&mut lane);
+        punch_in_out(&mut lane, id, (0, end), (2 * beat, 5 * beat));
+        assert_eq!(spans(&lane), [(2 * beat, f64::from(3 * beat), 2.0)]);
+        // A range past the take's end keeps it all from punch in; one wholly after it leaves no clip.
+        let mut lane = crate::song::Lane::new(LaneKind::Audio);
+        let (id, end) = take(&mut lane);
+        punch_in_out(&mut lane, id, (0, end), (6 * beat, 20 * beat));
+        assert_eq!(spans(&lane), [(6 * beat, f64::from(2 * beat), 6.0)]);
+        let mut lane = crate::song::Lane::new(LaneKind::Audio);
+        let (id, end) = take(&mut lane);
+        punch_in_out(&mut lane, id, (0, end), (8 * beat, 9 * beat));
+        assert!(lane.clips.is_empty());
     }
 
     #[test]

@@ -466,16 +466,19 @@ impl HoneydewApp {
             .map(|k| (k.channel, k.lane))
             .or_else(|| self.current_track());
         let screen = &self.main_screen;
+        // Where what was heard as the key went down is: the racks' lookahead plays the song that much late.
+        let heard = tick.saturating_sub(self.audio.lag_ticks());
         let now = Now {
             channel,
             lane: current.filter(|c| c.0 == channel).map(|c| c.1),
             channels: self.record_channels(),
-            armed: screen.armed,
+            // Outside the punch range (0.0.38) REC records as if disarmed: a take ends at punch out, and one starts at
+            // punch in with the keys held then.
+            armed: screen.armed && self.song.punched(heard),
             playing: screen.playing,
             counting_in: self.audio.counting_in(),
             jumped,
-            // Where what was heard as the key went down is: the racks' lookahead plays the song that much late.
-            tick: tick.saturating_sub(self.audio.lag_ticks()),
+            tick: heard,
             monitors: self.monitor_channels(),
         };
         // An automation take that ended this frame closes in the same step ([`Self::auto_record`]).

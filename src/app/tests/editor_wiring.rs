@@ -1967,6 +1967,28 @@ fn a_playlist_region_edit_rebuilds_once_and_is_one_undo_step_that_keeps_the_loop
     assert_eq!(rig.app.song.play_loop, Some((0, 128)));
 }
 
+/// `Punch in/out` (0.0.38) makes the range the song's punch range, one undo step, and clears the loop; `Remove punch`
+/// takes it out again.
+#[test]
+fn the_playlist_region_menus_punch_items_set_and_remove_the_punch_range() {
+    let mut rig = Rig::with_synth();
+    rig.frame(vec![]);
+    let beat = |b: f32| pos2(48.0 + b * 38.4, 24.0);
+    rig.region(beat(2.0), beat(6.0), "Punch in/out");
+    rig.frame(vec![]);
+    assert_eq!(rig.app.song.punch, Some((256, 768)));
+    assert_eq!(rig.app.song.play_loop, None);
+    assert!(rig.app.song.punched(256) && !rig.app.song.punched(768) && !rig.app.song.punched(0));
+    rig.frame(z(egui::Modifiers::NONE));
+    assert_eq!(rig.app.song.punch, None);
+    rig.frame(z(egui::Modifiers::SHIFT));
+    assert_eq!(rig.app.song.punch, Some((256, 768)));
+    rig.frame(vec![]);
+    rig.region(beat(1.0), beat(3.0), "Remove punch");
+    rig.frame(vec![]);
+    assert_eq!(rig.app.song.punch, None);
+}
+
 /// `Section…`, the playlist region menu's last item (#80), makes the range's song section, one undo step, and opens its
 /// dialog; a tap on its name on the ruler opens the dialog again, whose `Delete` removes it.
 #[test]

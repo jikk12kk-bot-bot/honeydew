@@ -106,6 +106,9 @@ pub enum RegionOp {
     /// The playlist's own column (0.0.38): this many beats a bar from the bar line nearest the range's start on, or
     /// (0) that bar's time-signature change removed ([`crate::song::meter`]).
     Meter(u8),
+    /// The playlist's own (0.0.38): the range becomes the song's punch range (`true`), or the punch range goes
+    /// (`false`) ([`crate::song::Song::punch`]).
+    Punch(bool),
 }
 
 impl RegionOp {

@@ -78,6 +78,13 @@ pub fn write(song: &Song) -> Result<Vec<u8>, FlmError> {
             writer.u8(change.beats_per_bar)
         })?;
     }
+    // Honeydew's punch range (0.0.38, `Song::punch`): an `HDPu`, `u32` start and end ticks.
+    if let Some((start, end)) = song.punch {
+        writer.chunk(*b"HDPu", |writer| {
+            writer.u32(start)?;
+            writer.u32(end)
+        })?;
+    }
     // No `HDSR` (PR #87's project sample rate): the rate is Settings' `Sample rate:` now, which songs do not keep.
     // PROJECT's tag fields (#139): an `HDTg`, `vstr32` album, genre, year and comment, only when one is set.
     let meta = &song.file.meta;

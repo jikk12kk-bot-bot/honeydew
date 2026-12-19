@@ -1596,6 +1596,9 @@ impl Clips {
                 _ => false,
             };
         }
+        if result.selected == Some(MoreOp::UseTake) {
+            edited |= use_take(app.song, first);
+        }
         if result.selected == Some(MoreOp::DuplicateLinked)
             && let Some(copy) = duplicate_linked(app.song, first)
         {
@@ -2901,6 +2904,37 @@ pub fn loops(clip: &Clip) -> bool {
         .is_some_and(|lp| clip.visible_ticks() > lp)
 }
 
+/// `Use this take` (0.0.38, comping): the audio clip `r` plays, and every audio clip of its channel on another track
+/// that overlaps it is muted: the other takes recorded over that time (loop passes land on tracks of their own). Slice
+/// the takes first to pick a part of each. Whether anything changed.
+pub fn use_take(song: &mut Song, r: ClipRef) -> bool {
+    let Some(clip) = find(song, r) else {
+        return false;
+    };
+    let (from, to) = (f64::from(clip.start_tick), end_tick(clip));
+    let Some(channel) = song.channels.get_mut(r.channel) else {
+        return false;
+    };
+    let mut changed = false;
+    for (i, lane) in channel.lanes.iter_mut().enumerate() {
+        if lane.kind != LaneKind::Audio {
+            continue;
+        }
+        for c in &mut lane.clips {
+            let ours = i == r.lane && c.id == r.id;
+            let over = f64::from(c.start_tick) < to && from < end_tick(c);
+            let muted = match (ours, over && i != r.lane) {
+                (true, _) => false,
+                (false, true) => true,
+                (false, false) => continue,
+            };
+            changed |= c.muted != muted;
+            c.muted = muted;
+        }
+    }
+    changed
+}
+
 /// `Slice`: splits clip `id` at song tick `at`, strictly inside it. The clip ends there and a new clip, whose id
 /// is returned, plays the rest, so every note stays where it played.
 pub fn slice(lane: &mut Lane, id: u32, at: u64) -> Option<u32> {
@@ -3147,6 +3181,9 @@ pub enum MoreOp {
     /// Linked clips (`song::links`): a linked copy right after the clip, and leaving the link.
     DuplicateLinked,
     MakeUnique,
+    /// Comping (0.0.38): the audio clip plays and the channel's other audio clips under it on its other tracks (the
+    /// other takes of that time) are muted ([`use_take`]).
+    UseTake,
 }
 
 /// What the `More...` dropdown shows: its menu, or the page a menu item opened in its place.
@@ -3316,6 +3353,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                     (MoreOp::MatchTempo, "Match tempo...", true),
                     (MoreOp::Chop, "Chop...", true),
                     (MoreOp::ToMidi, "Audio to MIDI", true),
+                    (MoreOp::UseTake, "Use this take", true),
                 ]
             }),
     )
@@ -4292,6 +4330,33 @@ mod tests {
             drums[0].events,
             [hit(0, 0, 0.0), hit(128, 1, 1.0), hit(512, 2, 0.0)]
         );
+    }
+
+    #[test]
+    fn use_this_take_plays_the_clip_and_mutes_the_takes_over_it_on_other_tracks() {
+        let mut song = Song::default();
+        song.add_channel(crate::song::ChannelKind::AudioRecord);
+        let channel = &mut song.channels[1];
+        let (a, b) = (channel.add_lane(LaneKind::Audio), channel.add_lane(LaneKind::Audio));
+        let mut put = |lane: usize, start: u32, beats: f64, muted: bool| {
+            let clip = channel.lanes[lane].add_clip(start, beats);
+            (clip.visible_len_beats, clip.muted) = (beats, muted);
+            clip.id
+        };
+        let ours = put(a, 0, 4.0, true);
+        let over = put(b, 256, 4.0, false);
+        let after = put(b, 512, 4.0, false);
+        let r = ClipRef {
+            channel: 1,
+            lane: a,
+            id: ours,
+        };
+        assert!(use_take(&mut song, r));
+        let muted = |lane: usize, id: u32| {
+            song.channels[1].lanes[lane].clips.iter().find(|c| c.id == id).unwrap().muted
+        };
+        assert_eq!((muted(a, ours), muted(b, over), muted(b, after)), (false, true, false));
+        assert!(!use_take(&mut song, r), "nothing left to change");
     }
 
     #[test]

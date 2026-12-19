@@ -1594,13 +1594,19 @@ impl MainScreen {
             playhead: Some(playhead as f64),
         };
         let meter = app.song.meter();
-        let items = |range, playhead| crate::ui::sections::region_items_in(range, playhead, &meter);
+        let punch = app.song.punch;
+        let items = |range, playhead| {
+            crate::ui::sections::region_items_in(range, playhead, &meter, punch.is_some())
+        };
         let out =
             (self.region).show_in(ui, Id::new("playlist_region"), &at, &items, &meter, &app.cx);
         let sections = &app.song.sections;
         let knob = (!self.playing).then(|| axis.x(playhead as f64));
         let painter = ui.painter_at(strip);
         let tags = crate::ui::sections::ruler(&painter, strip, axis, sections, knob, &app.cx);
+        if let Some(punch) = punch {
+            crate::ui::sections::punch_ruler(&painter, strip, axis, punch, &app.cx);
+        }
         if let Some(range) = out.range {
             app.song.play_loop = range.map(|r| (r.start, r.end));
         }
@@ -1627,6 +1633,17 @@ impl MainScreen {
             }
             app.song.play_loop = None;
             actions.nav = Some(section_settings(app.song, section));
+            return at;
+        }
+        // The punch range (0.0.38): recording keeps only what is played inside it. The loop goes, so that the song
+        // plays into the range and out.
+        if let region::RegionOp::Punch(set) = op {
+            let punch = set.then_some((range.start, range.end));
+            app.song.play_loop = None;
+            if punch != app.song.punch {
+                app.song.punch = punch;
+                app.song_edited(true);
+            }
             return at;
         }
         if let region::RegionOp::Meter(beats) = op {

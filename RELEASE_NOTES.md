@@ -31,6 +31,10 @@ Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pit
 - **Audio to MIDI** in an audio clip's More menu: the clip's melody becomes notes on a new MiniSynth track, placed so every note plays where its sound did. Works best on one voice or instrument at a time, such as singing, a bass line or a lead.
 - **Linked clips.** In a clip's More menu, **Duplicate linked** puts a linked copy right after it. Copy and paste a linked clip anywhere, on any track of the same kind, and the copies stay linked: change the notes, hits, automation or sample of one and all of them change. Each copy keeps its own place, length and mute, so you can reuse a pattern across the whole song. Linked clips show a dot in the corner. **Make unique** unlinks a clip again. FL Studio Mobile opens the song with each clip as its own copy.
 
+## Recording
+- **Punch in/out.** Select a range on the playlist ruler and pick **Punch in/out**: the range shows in red on the ruler, and recording keeps only what you play inside it. Start playback before the range to hear the run-up, and both audio and notes start at punch in and stop at punch out (the audio file keeps the whole take). **Remove punch** in the same menu takes it out.
+- **Comping takes.** Recording audio over a loop puts each pass on a track of its own. Pick the best one with **Use this take** in an audio clip's More menu: that clip plays and the other takes under it are muted. Slice the takes first to build one performance from the best parts of each.
+
 ## Getting started
 - **A short tour** on the first start shows what is where: the playlist, the transport, racks, the keyboard and the menu. See it again any time from Settings, **Show tour**.
 

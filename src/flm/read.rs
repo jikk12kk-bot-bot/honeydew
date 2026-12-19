@@ -477,6 +477,14 @@ impl Reader {
                         _ => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
                     }
                 }
+                // The punch range (0.0.38, `flm::write`): `u32` start and end ticks, start < end, else kept as unknown.
+                b"HDPu" => {
+                    let mut r = chunk.reader();
+                    match (r.u32(), r.u32()) {
+                        (Ok(start), Ok(end)) if start < end => song.punch = Some((start, end)),
+                        _ => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
+                    }
+                }
                 // An older save's project sample rate (PR #87): read, but unused (Settings' `Sample rate:` plays and
                 // renders) and not written again. A rate it does not offer is kept as unknown.
                 b"HDSR" => match <[u8; 4]>::try_from(chunk.payload).map(u32::from_le_bytes) {
