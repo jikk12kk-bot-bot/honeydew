@@ -135,12 +135,27 @@ pub fn add_channel(song: &mut Song, r: ClipRef, events: Vec<Event>) -> Option<Cl
         return None;
     }
     let audio = crate::ui::clips::find(song, r)?.clone();
+    let visible = audio.visible_ticks() / f64::from(PPQ);
+    // The audio's loop, else (none set) the sample's length, else what shows.
+    let loop_beats = match audio.loop_ticks() {
+        Some(_) => audio.loop_len_beats,
+        None if audio.file.source_len_beats > 0.0 => audio.file.source_len_beats,
+        None => visible,
+    };
+    // Only what the loop holds plays.
+    let end = loop_beats * f64::from(PPQ);
+    let events: Vec<Event> = (events.into_iter())
+        .filter(|e| f64::from(e.pos()) < end)
+        .collect();
+    if events.is_empty() || end < 1.0 {
+        return None;
+    }
     let at = song.channels.len();
     song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
     let channel = song.channels.get_mut(at)?;
     let lane = channel.lanes.first_mut()?;
-    let clip = lane.add_clip(audio.start_tick, audio.loop_len_beats);
-    clip.visible_len_beats = audio.visible_ticks() / f64::from(PPQ);
+    let clip = lane.add_clip(audio.start_tick, loop_beats);
+    clip.visible_len_beats = visible;
     clip.offset_beats = audio.offset_beats;
     clip.events = events;
     let id = clip.id;

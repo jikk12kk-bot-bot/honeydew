@@ -43,7 +43,7 @@ impl Content {
         self.events == clip.events
             && self.loop_len_beats == clip.loop_len_beats
             && self.shapes == clip.file.shapes
-            && self.sample == clip.file.sample
+            && same_sample(self.sample.as_deref(), clip.file.sample.as_deref())
             && self.source_len_beats == clip.file.source_len_beats
     }
 
@@ -52,9 +52,26 @@ impl Content {
         clip.events.clone_from(&self.events);
         clip.loop_len_beats = self.loop_len_beats;
         clip.file.shapes.clone_from(&self.shapes);
+        // A sample keeps the clip's own slot id, which a load gives each clip.
+        let id = clip.file.sample.as_ref().map(|s| s.file.id);
         clip.file.sample.clone_from(&self.sample);
+        if let (Some(id), Some(slot)) = (id, clip.file.sample.as_mut()) {
+            slot.file.id = id;
+        }
         clip.file.source_len_beats = self.source_len_beats;
         clip.file.raw_events = Raw::default();
+    }
+}
+
+/// Whether two clips play the same sample, whatever slot ids a load gave them.
+fn same_sample(a: Option<&SamplerSlot>, b: Option<&SamplerSlot>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) if a.file.id != b.file.id => {
+            let mut b = b.clone();
+            b.file.id = a.file.id;
+            *a == b
+        }
+        _ => a == b,
     }
 }
 
@@ -277,6 +294,25 @@ mod tests {
         assert_eq!(kept(&mut read), kept(&mut song));
         clips(&mut song).iter_mut().for_each(|c| c.file.link = 0);
         assert_eq!(hdlk(&crate::flm::write(&song).unwrap()), 0);
+    }
+
+    #[test]
+    fn linked_audio_clips_stay_linked_whatever_their_slot_ids() {
+        let (mut song, mut seen) = (song(), Seen::default());
+        for (k, clip) in clips(&mut song).iter_mut().enumerate() {
+            let slot = SamplerSlot {
+                name: "Loop".into(),
+                ..SamplerSlot::default()
+            };
+            clip.file.sample = Some(Box::new(slot));
+            clip.file.sample.as_mut().unwrap().file.id = k as u32 + 1;
+        }
+        assert!(!sync(&mut song, &mut seen));
+        assert_eq!(clips(&mut song)[1].file.link, 1, "still linked");
+        clips(&mut song)[0].file.sample.as_mut().unwrap().name = "Other".into();
+        assert!(sync(&mut song, &mut seen));
+        let slot = clips(&mut song)[1].file.sample.clone().unwrap();
+        assert_eq!((slot.name.as_str(), slot.file.id), ("Other", 2));
     }
 
     #[test]
