@@ -1581,9 +1581,7 @@ impl Clips {
             edited |= match (result.selected, clip) {
                 (Some(MoreOp::Slice), _) => slice(lane, r.id, playhead).is_some(),
                 (Some(MoreOp::UnlinkLoop), Some(clip)) => unlink_loop(clip),
-                (Some(MoreOp::MakeUnique), Some(clip)) => {
-                    std::mem::take(&mut clip.file.link) != 0
-                }
+                (Some(MoreOp::MakeUnique), Some(clip)) => std::mem::take(&mut clip.file.link) != 0,
                 (Some(op @ (MoreOp::Mute | MoreOp::Unmute)), Some(clip)) => {
                     let muted = op == MoreOp::Mute;
                     let changed = clip.muted != muted;
@@ -3223,7 +3221,11 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
     )
     .chain([
         (MoreOp::DuplicateLinked, "Duplicate linked", one.is_some()),
-        (MoreOp::MakeUnique, "Make unique", any(&|c| c.file.link != 0)),
+        (
+            MoreOp::MakeUnique,
+            "Make unique",
+            any(&|c| c.file.link != 0),
+        ),
     ])
     .enumerate()
     .map(|(row, (op, label, enabled))| PopupItem {

@@ -104,7 +104,11 @@ pub fn sync(song: &mut Song, seen: &mut Seen) -> bool {
     for link in links {
         let mut members = groups.remove(&link).unwrap_or_default();
         let member = |song: &Song, (c, l, k): (usize, usize, usize)| -> Member {
-            (song.channels[c].id, l, song.channels[c].lanes[l].clips[k].id)
+            (
+                song.channels[c].id,
+                l,
+                song.channels[c].lanes[l].clips[k].id,
+            )
         };
         let content = |song: &Song, (c, l, k): (usize, usize, usize)| -> Content {
             Content::of(&song.channels[c].lanes[l].clips[k])
@@ -144,8 +148,8 @@ pub fn sync(song: &mut Song, seen: &mut Seen) -> bool {
             // (edited where links are not known) leaves it, so nothing a file holds is lost.
             None => {
                 let source = content(song, members[0]);
-                let (same, other): (Vec<_>, Vec<_>) = (members.iter().copied())
-                    .partition(|&at| plays(song, &source, at));
+                let (same, other): (Vec<_>, Vec<_>) =
+                    (members.iter().copied()).partition(|&at| plays(song, &source, at));
                 for at in other {
                     unlink(song, at);
                 }
