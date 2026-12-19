@@ -184,6 +184,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::beat_gate::BEAT_GATE => 11.0,
         honeydew_audio::convolution::CONVOLUTION => 9.0,
         honeydew_audio::wavetable::WAVETABLE => 9.0,
+        honeydew_audio::midi_out::MIDI_OUT => 5.0,
         _ => return None,
     })
 }
@@ -868,12 +869,17 @@ fn attaches(module: &ModuleInstance, notes: bool) -> bool {
     known && (notes || !is_instrument_type(t))
 }
 
-/// Whether module type `type_id` is an instrument: one of the synths, Honeydew's own Wavetable, or a plugin instrument
+/// Whether module type `type_id` is an instrument: one of the synths, Honeydew's own, or a plugin instrument
 /// (Lemon Studio's built-in samplers and synths among them).
 pub(crate) fn is_instrument_type(type_id: u16) -> bool {
     instrument(type_id).is_some()
         || type_id == crate::song::plugin::PLUGIN_INSTRUMENT
-        || type_id == honeydew_audio::wavetable::WAVETABLE
+        || own_instrument(type_id)
+}
+
+/// Whether module type `type_id` is one of Honeydew's own instruments (the Wavetable, MIDI Out).
+pub(crate) fn own_instrument(type_id: u16) -> bool {
+    (crate::params::OWN_MODULES.iter()).any(|m| m.id == type_id && m.role == Role::Instrument)
 }
 
 /// `modules` of the channel with id `channel_id` as they are now: a plugin module's state is its running plugin's

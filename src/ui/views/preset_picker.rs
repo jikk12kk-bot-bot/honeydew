@@ -2442,6 +2442,7 @@ mod tests {
             playhead: None,
             seek: None,
             midi_devices: &[],
+            midi_outputs: &[],
             midi_rescan: false,
         };
         assert_eq!(
@@ -2912,6 +2913,7 @@ mod tests {
             playhead: None,
             seek: None,
             midi_devices: &[],
+            midi_outputs: &[],
             midi_rescan: false,
         };
         f(&mut app)

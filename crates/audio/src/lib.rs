@@ -24,6 +24,7 @@ pub mod instrument;
 pub mod lemon;
 pub mod listen;
 pub mod metronome;
+pub mod midi_out;
 pub mod minisynth;
 pub mod mixer;
 pub mod modulator;
@@ -54,9 +55,9 @@ mod tape_stop;
 pub mod three_osc;
 pub mod transistor_bass;
 pub mod voice;
+pub mod wavetable;
 pub mod wav_writer;
 pub mod waveshaper;
-pub mod wavetable;
 
 use biquad::{Biquad, Response, flush};
 use comb::CombState;

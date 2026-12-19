@@ -52,6 +52,8 @@ mod wow_flutter;
 // Not in `modules!`: Honeydew's own effects, outside the registry's `modules()`.
 pub(super) mod beat_gate;
 pub(super) mod convolution;
+pub(super) mod midi_out;
+pub(super) mod wavetable;
 pub(super) mod de_esser;
 pub(super) mod denoise;
 pub(super) mod dynamic_eq;
@@ -61,7 +63,6 @@ pub(super) mod lemon;
 pub(super) mod modulator;
 pub(super) mod spectral_ceiling;
 pub(super) mod spectral_ducker;
-pub(super) mod wavetable;
 
 modules! {
     3 => equalizer,

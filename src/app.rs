@@ -470,6 +470,7 @@ impl HoneydewApp {
         #[cfg(target_os = "android")]
         crate::android::request_orientation(app.settings.android_orientation());
         app.midi.link = crate::midi::device::MidiLink::platform(cc.egui_ctx.clone());
+        app.midi.output = crate::midi::output::MidiOutLink::platform();
         app.start_plugins(&cc.egui_ctx);
         #[cfg(not(target_arch = "wasm32"))]
         app.start_control(&cc.egui_ctx);
@@ -2628,6 +2629,7 @@ impl HoneydewApp {
                     playhead: None,
                     seek: None,
                     midi_devices: self.midi.link.ports(),
+                    midi_outputs: self.midi.output.ports(),
                     midi_rescan: false,
                 };
                 // The view, then the transport and keyboard over it, then the overlays bottom to top: what is
@@ -2861,6 +2863,10 @@ impl HoneydewApp {
         let tick = snapshot.as_ref().map_or(0, |s| s.transport_tick);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(at) = self.control_frame(tick) {
+            actions.seek = Some(at);
+        }
+        // A MIDI clock's Start or song position (Settings `Sync to MIDI clock`).
+        if let Some(at) = self.midi.clock_seek.take() {
             actions.seek = Some(at);
         }
         // The chord editor's edit: the set in use with the new chord, marked edited, an undo step.

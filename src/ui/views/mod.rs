@@ -455,6 +455,8 @@ pub struct AppCtx<'a> {
     /// The MIDI input ports at the app's last scan (`MidiLink::ports`), for SETTINGS' `Input device:` menu. The app
     /// reads the choice from `settings.midi_device` (`MidiChoice::from_label`).
     pub midi_devices: &'a [String],
+    /// The MIDI outputs at the last scan (`MidiOutLink::ports`), for SETTINGS' `Output device:`.
+    pub midi_outputs: &'a [String],
     /// The `Input device:` dropdown opened this frame: the app lists the ports again once (`MidiLink::rescan`). The
     /// tap is a user gesture, which the web needs to open MIDI for the first time.
     pub midi_rescan: bool,
@@ -1673,6 +1675,7 @@ mod tests {
             playhead: None,
             seek: None,
             midi_devices: &[],
+            midi_outputs: &[],
             midi_rescan: false,
         };
         app.rack_state_edited();

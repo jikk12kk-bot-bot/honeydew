@@ -21,16 +21,17 @@ mod inst_rows;
 mod inst_tests;
 mod instruments;
 mod lemon;
+mod midi_out;
 mod modulator;
 #[cfg(test)]
 mod spec_rows;
 mod spectral_ceiling;
 mod spectral_ducker;
+mod wavetable;
 #[cfg(test)]
 mod step_tests;
 #[cfg(test)]
 mod tests;
-mod wavetable;
 
 /// Beat Gate, Honeydew's own effect (`honeydew_audio::beat_gate`).
 pub use beat_gate::MODULE as BEAT_GATE;
@@ -62,10 +63,12 @@ pub use spectral_ceiling::MODULE as SPECTRAL_CEILING;
 pub use spectral_ducker::MODULE as SPECTRAL_DUCKER;
 /// Wavetable, Honeydew's own instrument (`honeydew_audio::wavetable`).
 pub use wavetable::MODULE as WAVETABLE;
+/// MIDI Out, Honeydew's own instrument (`honeydew_audio::midi_out`).
+pub use midi_out::MODULE as MIDI_OUT;
 
-/// Honeydew's own single effects and instrument (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
+/// Honeydew's own single effects and instruments (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
 /// registry, the panels' and the browser's tests read, so a new one is added here once.
-pub static OWN_MODULES: [&ModuleSpec; 11] = [
+pub static OWN_MODULES: [&ModuleSpec; 12] = [
     &DYNAMIC_EQ,
     &MODULATOR,
     &DE_ESSER,
@@ -77,6 +80,7 @@ pub static OWN_MODULES: [&ModuleSpec; 11] = [
     &BEAT_GATE,
     &CONVOLUTION,
     &WAVETABLE,
+    &MIDI_OUT,
 ];
 
 /// What a module does with the signal.

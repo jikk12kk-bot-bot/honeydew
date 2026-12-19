@@ -209,6 +209,15 @@ pub struct Settings {
     /// Android. Our own key: the older `multithreaded` moves here once, off on Android ([`migrate_keys`]).
     #[serde(rename = "multiCore")]
     pub multi_core: bool,
+    /// `Output device:` (our own key, 0.0.38): the MIDI output the MIDI Out modules send to, by device name
+    /// (`crate::midi::output::menu`); empty or `<no midi output>`: none. A name stays when its device is not
+    /// connected: it opens when the device returns and the menu is opened.
+    #[serde(rename = "midiOutput")]
+    pub midi_output: String,
+    /// `Sync to MIDI clock` (our own key, 0.0.38): the MIDI input's clock sets the tempo, and its Start, Stop,
+    /// Continue and song position move the transport.
+    #[serde(rename = "midiClockSync")]
+    pub midi_clock_sync: bool,
     #[serde(rename = "mcpEnabled")]
     pub mcp_enabled: bool,
     #[serde(rename = "mcpPort")]
@@ -564,6 +573,8 @@ impl Default for Settings {
         Self {
             midi_device: ANY.to_owned(),
             multi_core: false,
+            midi_output: String::new(),
+            midi_clock_sync: false,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
             mcp_wifi: false,
@@ -1214,6 +1225,8 @@ mod tests {
             library_folders: vec!["/storage/emulated/0/Music".into()],
             analyzer_refresh_hz: 0,
             spectral_resolution: 5,
+            midi_output: "Synth".into(),
+            midi_clock_sync: !d.midi_clock_sync,
             analyzer_skip_hidden: !d.analyzer_skip_hidden,
             analyzer_light_pitch: !d.analyzer_light_pitch,
             folder_shortcuts: vec!["Songs|My Samples/Drums".into()],

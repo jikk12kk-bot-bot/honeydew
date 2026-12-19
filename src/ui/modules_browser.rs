@@ -60,7 +60,7 @@ use honeydew_audio::lemon;
 use Entry::Module as M;
 use SynthKind as S;
 
-/// Whether module type `id` is an instrument of Honeydew's own (the Wavetable), listed as a module.
+/// Whether module type `id` is an instrument of Honeydew's own (the Wavetable, MIDI Out), listed as a module.
 fn instrument(id: u16) -> bool {
     params::module_spec(id).is_some_and(|s| s.role == Role::Instrument)
 }
@@ -231,6 +231,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             Entry::Synth(S::ThreeXOsc),
             Entry::Synth(S::DwSampler),
             Entry::Synth(S::GmSynth),
+            M(honeydew_audio::midi_out::MIDI_OUT),
             Entry::Synth(S::MiniSynth),
             Entry::Synth(S::Slicer),
             Entry::Synth(S::SoundFontPlayer),

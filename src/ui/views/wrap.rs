@@ -179,6 +179,7 @@ mod message_tests {
                     playhead: None,
                     seek: None,
                     midi_devices: &[],
+                    midi_outputs: &[],
                     midi_rescan: false,
                 };
                 message::show(ui, &mut app, "test", &lines, None, None);

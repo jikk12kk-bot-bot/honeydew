@@ -896,6 +896,7 @@ impl AppRig {
                 playhead: None,
                 seek: None,
                 midi_devices: &[],
+                midi_outputs: &[],
                 midi_rescan: false,
             };
             assert_eq!(views::audio_editor::show(state, ui, &mut app, 1), None);

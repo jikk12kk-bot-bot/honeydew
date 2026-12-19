@@ -145,6 +145,7 @@ mod tests {
                     playhead: None,
                     seek: None,
                     midi_devices: &[],
+                    midi_outputs: &[],
                     midi_rescan: false,
                 };
                 show(state, ui, &mut app);

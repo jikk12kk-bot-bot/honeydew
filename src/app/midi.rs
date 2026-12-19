@@ -22,7 +22,9 @@ use eframe::egui;
 use honeydew_audio::device::AudioCommand;
 
 use super::{HoneydewApp, START_ON_RELEASE, audio_gesture, typed};
+use crate::midi::clock::{self, Transport};
 use crate::midi::device::{MidiChoice, MidiLink};
+use crate::midi::output::MidiOutLink;
 use crate::midi::links::{self, song_links};
 use crate::midi::route::Target;
 use crate::midi::{Learn, MidiMsg, Out, Router};
@@ -47,6 +49,13 @@ pub(super) struct Midi {
     /// Each MIDI key sounding, as (channel, controller key, the key it plays under key-lock): its note-off ends that
     /// key, whatever the lock or the current channel has become since (as a typed key's release).
     pub(super) snapped: Vec<(usize, u8, u8)>,
+    /// The output device the MIDI Out modules send to (Settings `Output device:`). `HoneydewApp::new` makes it the
+    /// platform's; the default lists and opens nothing.
+    pub(super) output: MidiOutLink,
+    /// A MIDI clock's Start or song position: where the transport goes this frame.
+    pub(super) clock_seek: Option<u64>,
+    /// The tempo follows a running MIDI clock: a tempo drag under way, ended once the clock stops.
+    clock_tempo: bool,
 }
 
 impl Default for Midi {
@@ -58,6 +67,9 @@ impl Default for Midi {
             opened: false,
             reopened: 0,
             linked_at: None,
+            output: MidiOutLink::default(),
+            clock_seek: None,
+            clock_tempo: false,
             snapped: Vec::new(),
         }
     }
@@ -74,6 +86,7 @@ impl HoneydewApp {
     pub(super) fn midi_rescan(&mut self) {
         let device = self.midi_device();
         let midi = &mut self.midi;
+        midi.output.rescan();
         if midi.opened {
             midi.link.rescan();
         } else {
@@ -104,6 +117,9 @@ impl HoneydewApp {
             let _ = midi.link.open(device);
         }
         midi.link.tick(self.now);
+        midi.output.choose(&self.settings.midi_output);
+        let sync = self.settings.midi_clock_sync && !cfg!(mobile);
+        clock::set_listening(sync);
         let mut messages = midi.link.drain();
         if hidden {
             messages.clear();
@@ -123,6 +139,14 @@ impl HoneydewApp {
             song_links(&self.song)
         };
         let mut linked = false;
+        for (_, bytes) in messages.iter().filter(|_| sync) {
+            self.clock_transport(bytes);
+        }
+        if sync {
+            self.clock_tempo(ctx, tick);
+        } else if std::mem::take(&mut self.midi.clock_tempo) {
+            self.song_edited(SongEdit::Final, tick);
+        }
         for (device, bytes) in &messages {
             let Some(msg) = MidiMsg::parse(bytes) else {
                 continue;
@@ -149,6 +173,43 @@ impl HoneydewApp {
         if self.midi.link.reopened() != self.midi.reopened {
             self.midi.reopened = self.midi.link.reopened();
             self.release_midi();
+        }
+    }
+
+    /// A MIDI clock's transport message (Settings `Sync to MIDI clock`): Start plays from the song's start, Continue
+    /// from where it stands, Stop stops, and a song position moves the transport there, as the transport bar would.
+    fn clock_transport(&mut self, bytes: &[u8]) {
+        match clock::transport(bytes) {
+            Some(Transport::Start) => {
+                self.midi.clock_seek = Some(0);
+                self.main_screen.playing = true;
+            }
+            Some(Transport::Continue) => self.main_screen.playing = true,
+            Some(Transport::Stop) => self.main_screen.playing = false,
+            Some(Transport::Position(sixteenths)) => {
+                self.midi.clock_seek = Some(u64::from(sixteenths) * u64::from(crate::song::PPQ) / 4);
+            }
+            None => {}
+        }
+    }
+
+    /// The song's tempo follows a running MIDI clock, as a tempo drag: live, one undo step once the clock stops. Within
+    /// a tenth of a BPM it stays, so the clock's jitter moves nothing.
+    fn clock_tempo(&mut self, ctx: &egui::Context, tick: u64) {
+        let Some(bpm) = clock::bpm() else {
+            if std::mem::take(&mut self.midi.clock_tempo) {
+                self.song_edited(SongEdit::Final, tick);
+            }
+            return;
+        };
+        // The clock is read again soon: its pulses wake no frame.
+        ctx.request_repaint_after_secs(0.25);
+        let (lo, hi) = crate::song::TEMPO_RANGE;
+        let bpm = ((bpm * 10.0).round() / 10.0).clamp(lo, hi);
+        if (bpm - self.song.tempo_bpm).abs() >= 0.1 - 1e-9 {
+            self.midi.clock_tempo = true;
+            self.song.set_tempo(bpm);
+            self.song_edited(SongEdit::Ongoing, tick);
         }
     }
 

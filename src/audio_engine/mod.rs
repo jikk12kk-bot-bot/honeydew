@@ -35,6 +35,7 @@ use honeydew_audio::automation::AutomationTarget;
 use honeydew_audio::device::{AudioRenderer, ModuleKey, PingReport};
 use honeydew_audio::instrument::{Instrument, InstrumentModule};
 use honeydew_audio::metronome::{self, Metronome};
+use honeydew_audio::midi_out;
 use honeydew_audio::mixer::{Compensation, MixError, Mixer, OwnedStereoBuffer};
 use honeydew_audio::note_effects::{LiveNoteEvent, NoteEffectError, NoteEffectTrace};
 use honeydew_audio::playback::AudioPlayback;
@@ -234,6 +235,9 @@ pub struct SongAudioEngine {
     ping: Option<(u32, crate::recording::calibrate::Ping)>,
     /// Frames output since the build.
     rendered: u64,
+    /// A live engine (not an export's) with a MIDI Out module: it times the modules' messages
+    /// ([`midi_out::mark`]), and plays no saved chunks, which would leave the device silent.
+    sends_midi: bool,
     /// The transport tick as each stretch of output went: the tick heard now is read back the delay compensation's
     /// latency ([`heard`]).
     heard_ticks: heard::HeardTicks,
@@ -592,6 +596,9 @@ impl SongAudioEngine {
             clicked_beat: None,
             ping: None,
             rendered: 0,
+            sends_midi: !crate::plugins::is_rendering()
+                && (song.channels.iter().flat_map(|c| &c.rack.modules))
+                    .any(|m| m.type_id == midi_out::MIDI_OUT),
             heard_ticks: heard::HeardTicks::new(),
             monitor: input.and_then(|input| Monitor::new(song, input, sample_rate)),
             adopt: false,
@@ -1074,9 +1081,18 @@ impl AudioRenderer for SongAudioEngine {
         }
         let total_frames = output.len() / channels;
         let _plugin_wait = crate::plugins::begin_callback(total_frames, self.sample_rate);
+        // MIDI Out's messages are timed by the frames this engine rendered: this buffer is heard once it is played
+        // and the delay compensation's wait is over.
+        if self.sends_midi {
+            let heard = (total_frames + self.pdc.latency()) as u64;
+            midi_out::mark(self.rendered, heard, self.sample_rate);
+        }
         let mut cursor = 0;
         self.held_meters.fill(MeterSnapshot::default());
         while cursor < total_frames {
+            if self.sends_midi {
+                midi_out::set_frame(self.rendered + cursor as u64);
+            }
             if self.rolling() {
                 self.wrap_at_loop_end();
                 self.apply_actions();
