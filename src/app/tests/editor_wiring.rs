@@ -1984,7 +1984,7 @@ fn the_playlist_region_menus_punch_items_set_and_remove_the_punch_range() {
     rig.frame(z(egui::Modifiers::SHIFT));
     assert_eq!(rig.app.song.punch, Some((256, 768)));
     rig.frame(vec![]);
-    rig.region(beat(1.0), beat(3.0), "Remove punch");
+    rig.region(beat(3.0), beat(5.0), "Remove punch");
     rig.frame(vec![]);
     assert_eq!(rig.app.song.punch, None);
 }
