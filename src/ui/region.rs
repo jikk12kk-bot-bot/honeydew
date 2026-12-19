@@ -375,7 +375,8 @@ fn apply<T: Item>(items: &mut Vec<T>, op: RegionOp, range: TimeRange, playhead: 
         | RegionOp::FadeIn
         | RegionOp::FadeOut
         | RegionOp::Section
-        | RegionOp::Meter(_) => {}
+        | RegionOp::Meter(_)
+        | RegionOp::Punch(_) => {}
     }
 }
 
