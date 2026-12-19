@@ -1496,13 +1496,21 @@ mod tests {
             .collect();
         mono.extend(std::iter::repeat_n(0.0, 24_000));
         let track = super::pitch_track(&mono, rate, 512);
-        let tone: Vec<_> = track.iter().filter(|r| r.frame > 6_000 && r.frame < 40_000).collect();
+        let tone: Vec<_> = track
+            .iter()
+            .filter(|r| r.frame > 6_000 && r.frame < 40_000)
+            .collect();
         assert!(!tone.is_empty());
         for r in tone {
             assert!((r.hz - 330.0).abs() < 3.0, "{r:?}");
             assert!((r.rms - 0.354).abs() < 0.02, "{r:?}");
         }
-        assert!(track.iter().filter(|r| r.frame > 52_000).all(|r| r.hz == 0.0));
+        assert!(
+            track
+                .iter()
+                .filter(|r| r.frame > 52_000)
+                .all(|r| r.hz == 0.0)
+        );
         assert!(track.windows(2).all(|w| w[1].frame > w[0].frame));
     }
 

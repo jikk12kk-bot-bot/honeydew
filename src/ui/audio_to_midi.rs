@@ -26,7 +26,11 @@ const MIN_VELOCITY: f32 = 40.0;
 
 /// The MIDI key of `hz`, if any (0: none).
 fn key(hz: f32) -> Option<u8> {
-    (hz > 0.0).then(|| (69.0 + 12.0 * (hz / 440.0).log2()).round().clamp(0.0, 127.0) as u8)
+    (hz > 0.0).then(|| {
+        (69.0 + 12.0 * (hz / 440.0).log2())
+            .round()
+            .clamp(0.0, 127.0) as u8
+    })
 }
 
 /// A note's velocity (/255) from its loudest reading's RMS.
@@ -46,10 +50,12 @@ pub fn segments(
     let keys: Vec<Option<u8>> = readings.iter().map(|r| key(r.hz)).collect();
     // A lone reading unlike both neighbours (which agree) takes theirs.
     let smooth: Vec<Option<u8>> = (0..keys.len())
-        .map(|i| match (i.checked_sub(1).map(|j| keys[j]), keys.get(i + 1)) {
-            (Some(before), Some(&after)) if before == after && keys[i] != before => before,
-            _ => keys[i],
-        })
+        .map(
+            |i| match (i.checked_sub(1).map(|j| keys[j]), keys.get(i + 1)) {
+                (Some(before), Some(&after)) if before == after && keys[i] != before => before,
+                _ => keys[i],
+            },
+        )
         .collect();
     let mut notes: Vec<(usize, usize, u8, f32)> = Vec::new();
     let mut open: Option<(usize, u8, f32)> = None;
@@ -59,7 +65,10 @@ pub fn segments(
     };
     for (i, (reading, &key)) in readings.iter().zip(&smooth).enumerate() {
         // A transient since the last reading starts a new note, even on the same key.
-        let hit = i > 0 && onsets.iter().any(|&o| o > readings[i - 1].frame && o <= reading.frame);
+        let hit = i > 0
+            && onsets
+                .iter()
+                .any(|&o| o > readings[i - 1].frame && o <= reading.frame);
         open = match (open, key) {
             (Some((start, k, loud)), Some(now)) if now == k && !hit => {
                 Some((start, k, loud.max(reading.rms)))
@@ -99,7 +108,10 @@ pub fn notes(sample: &SampleData, wave: Wave) -> Vec<Event> {
         .into_iter()
         .map(|(start, end, key, loud)| {
             let (start, end) = match wave.reversed {
-                true => (wave.frames.saturating_sub(end), wave.frames.saturating_sub(start)),
+                true => (
+                    wave.frames.saturating_sub(end),
+                    wave.frames.saturating_sub(start),
+                ),
                 false => (start, end),
             };
             Event::Note {
@@ -170,7 +182,12 @@ mod tests {
         );
         // Too short, or too quiet: none.
         assert!(segments(&readings[..2], &[], 3 * HOP).is_empty());
-        let quiet: Vec<_> = (0..10).map(|i| PitchReading { rms: 1e-4, ..reading(i * HOP, 440.0) }).collect();
+        let quiet: Vec<_> = (0..10)
+            .map(|i| PitchReading {
+                rms: 1e-4,
+                ..reading(i * HOP, 440.0)
+            })
+            .collect();
         assert!(segments(&quiet, &[], HOP).is_empty());
     }
 
@@ -201,7 +218,15 @@ mod tests {
             reversed: false,
         };
         let events = notes(&sample, wave);
-        let [Event::Note { pos, len_beats, key, .. }] = events[..] else {
+        let [
+            Event::Note {
+                pos,
+                len_beats,
+                key,
+                ..
+            },
+        ] = events[..]
+        else {
             panic!("one note: {events:?}");
         };
         assert_eq!(key, 57);
