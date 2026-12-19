@@ -971,10 +971,10 @@ fn the_quit_button_asks_quit_and_the_header_does_nothing() {
 #[test]
 fn the_settings_tab_edits_the_settings_it_is_given() {
     let mut rig = Rig::new(Tab::Settings);
-    // `Multi core processing`, the settings tab's row 7.
+    // `Sync to MIDI clock`, the settings tab's row 3 (a toggle on the first screen).
     let toggle = rig
         .ctx
-        .read_response(Id::new("settings_tab").with(7_usize))
+        .read_response(Id::new("settings_tab").with(3_usize))
         .expect("drawn")
         .rect;
     assert!(
@@ -983,7 +983,7 @@ fn the_settings_tab_edits_the_settings_it_is_given() {
             .contains_rect(toggle)
     );
     rig.click(toggle.center());
-    assert!(rig.settings.1.multi_core);
+    assert!(rig.settings.1.midi_clock_sync);
 }
 
 #[test]

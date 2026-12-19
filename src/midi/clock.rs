@@ -54,50 +54,58 @@ pub fn transport(bytes: &[u8]) -> Option<Transport> {
     }
 }
 
-/// The last pulse's time ([`now_nanos`], 0 for none) and the average period between pulses, nanoseconds (f64 bits).
-static LAST: AtomicU64 = AtomicU64::new(0);
-static PERIOD: AtomicU64 = AtomicU64::new(0);
-
-/// A pulse (0xF8) came in at `at`.
-pub fn pulse(at: u64) {
-    let last = LAST.swap(at.max(1), Ordering::AcqRel);
-    let gap = at.saturating_sub(last);
-    if last == 0 || gap == 0 || gap > STOPPED_NS {
-        return;
-    }
-    let period = f64::from_bits(PERIOD.load(Ordering::Acquire));
-    let gap = gap as f64;
-    let next = if period > 0.0 {
-        period + (gap - period) / SMOOTHING
-    } else {
-        gap
-    };
-    PERIOD.store(next.to_bits(), Ordering::Release);
+/// A clock's pulses as they came: the last one's time ([`now_nanos`], 0 for none) and the average period between them,
+/// nanoseconds (f64 bits). The device callback writes, the app reads.
+struct Pulses {
+    last: AtomicU64,
+    period: AtomicU64,
 }
+
+impl Pulses {
+    const fn new() -> Self {
+        Self {
+            last: AtomicU64::new(0),
+            period: AtomicU64::new(0),
+        }
+    }
+
+    /// A pulse (0xF8) came in at `at`.
+    fn pulse(&self, at: u64) {
+        let last = self.last.swap(at.max(1), Ordering::AcqRel);
+        let gap = at.saturating_sub(last);
+        if last == 0 || gap == 0 || gap > STOPPED_NS {
+            return;
+        }
+        let period = f64::from_bits(self.period.load(Ordering::Acquire));
+        let gap = gap as f64;
+        let next = if period > 0.0 {
+            period + (gap - period) / SMOOTHING
+        } else {
+            gap
+        };
+        self.period.store(next.to_bits(), Ordering::Release);
+    }
+
+    /// The tempo at `now`, BPM, while the clock runs.
+    fn bpm_at(&self, now: u64) -> Option<f64> {
+        let last = self.last.load(Ordering::Acquire);
+        let period = f64::from_bits(self.period.load(Ordering::Acquire));
+        let running = last != 0 && now.saturating_sub(last) <= STOPPED_NS && period > 0.0;
+        running.then(|| 60e9 / (period * PPQN))
+    }
+}
+
+/// The input's clock.
+static PULSES: Pulses = Pulses::new();
 
 /// A pulse now.
 pub fn pulse_now() {
-    pulse(now_nanos());
-}
-
-/// The clock's tempo at `now`, BPM, while it runs.
-pub fn bpm_at(now: u64) -> Option<f64> {
-    let last = LAST.load(Ordering::Acquire);
-    let period = f64::from_bits(PERIOD.load(Ordering::Acquire));
-    let running = last != 0 && now.saturating_sub(last) <= STOPPED_NS && period > 0.0;
-    running.then(|| 60e9 / (period * PPQN))
+    PULSES.pulse(now_nanos());
 }
 
 /// The clock's tempo now, BPM, while it runs.
 pub fn bpm() -> Option<f64> {
-    bpm_at(now_nanos())
-}
-
-/// Forgets the clock (tests).
-#[cfg(test)]
-pub fn reset() {
-    LAST.store(0, Ordering::Release);
-    PERIOD.store(0, Ordering::Release);
+    PULSES.bpm_at(now_nanos())
 }
 
 #[cfg(test)]
@@ -120,17 +128,17 @@ mod tests {
 
     #[test]
     fn steady_pulses_give_their_tempo_and_silence_stops_it() {
-        reset();
+        let pulses = Pulses::new();
         // 128 BPM: 60 / 128 / 24 s apart.
         let gap = (60e9 / 128.0 / 24.0) as u64;
         let start = 1_000_000_000;
+        assert_eq!(pulses.bpm_at(start), None);
         for i in 0..96 {
-            pulse(start + i * gap);
+            pulses.pulse(start + i * gap);
         }
         let end = start + 95 * gap;
-        let bpm = bpm_at(end).unwrap();
+        let bpm = pulses.bpm_at(end).unwrap();
         assert!((bpm - 128.0).abs() < 0.01, "{bpm}");
-        assert_eq!(bpm_at(end + STOPPED_NS + 1), None);
-        reset();
+        assert_eq!(pulses.bpm_at(end + STOPPED_NS + 1), None);
     }
 }

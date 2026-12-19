@@ -5257,9 +5257,9 @@ mod tests {
             .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
         rig.frame(vec![]);
         rig.frame(vec![]);
-        // `Multi core processing`, the settings tab's row 7.
-        rig.click_id(egui::Id::new("settings_tab").with(7_usize));
-        assert!(rig.app.settings.multi_core);
+        // `Sync to MIDI clock`, the settings tab's row 3 (a toggle on the first screen).
+        rig.click_id(egui::Id::new("settings_tab").with(3_usize));
+        assert!(rig.app.settings.midi_clock_sync);
         assert_eq!(spy.counts(), (1, 1));
         let stored = Settings::load(&spy);
         assert_eq!(stored, rig.app.settings);
