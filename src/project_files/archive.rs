@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::picks::{DW_SAMPLER, SLICER, SOUNDFONT_PLAYER, THREE_OSC};
+use super::picks::{CONVOLUTION, DW_SAMPLER, SLICER, SOUNDFONT_PLAYER, THREE_OSC};
 use super::samples::import_folder;
 use super::{
     DRUMSETS_FOLDER, INSTRUMENTS_FOLDER, MAX_FILE_BYTES, MIDI_FOLDER, PRESETS_FOLDER, ProjectFiles,
@@ -255,7 +255,7 @@ fn failed(err: ZipError) -> &'static str {
 
 /// Every content path `song`'s samples come from that `map` maps (the sources `audio_engine::samples::walk` reads):
 /// sampler slots (drum pads, clips), a DW Sampler's program and `ZONE` files, a Slicer's loop, 3x Osc's custom shape
-/// (`PATH`) and a SoundFont Player's `SF2D`. The rest of each `CSTM` stays byte for byte.
+/// (`PATH`), a Convolution Reverb's response (`PATH`) and a SoundFont Player's `SF2D`. The rest of each `CSTM` stays byte for byte.
 pub(crate) fn relink(song: &mut Song, map: &dyn Fn(&ContentPath) -> Option<ContentPath>) {
     for channel in &mut song.channels {
         let pads = channel.drum_kit.iter_mut().flat_map(|kit| &mut kit.slots);
@@ -271,7 +271,7 @@ pub(crate) fn relink(song: &mut Song, map: &dyn Fn(&ContentPath) -> Option<Conte
             // The DW Sampler's blob starts with its magic; the others' are chunks.
             let (magic, ids): (&[u8], &[[u8; 4]]) = match module.type_id {
                 DW_SAMPLER => (b"10WD", &[*b"PATh", *b"PATH", *b"ZONE"]),
-                SLICER | THREE_OSC => (b"", &[*b"PATH"]),
+                SLICER | THREE_OSC | CONVOLUTION => (b"", &[*b"PATH"]),
                 SOUNDFONT_PLAYER => (b"", &[*b"SF2D"]),
                 _ => continue,
             };

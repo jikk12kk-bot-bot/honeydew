@@ -16,11 +16,18 @@
 //! Both channels share each FFT (left real, right imaginary). A changed Space or Decay builds the response again a
 //! piece per head block, from its start, so nothing heavy lands on one block; the echo already sounding finishes on
 //! what it was. Nothing allocates while it runs: every buffer is sized for [`MAX_SECONDS`] at [`ConvolutionState::new`].
+//!
+//! **A user's response** ([`Impulse`], 0.0.38): an audio file takes the place of the space. Its first [`MAX_SECONDS`]
+//! play, its trailing silence cut, resampled to the engine's rate on the fly as the rebuild reads it, at the energy of
+//! a made space's full response (so a loud file is no louder than a made hall). Decay then shortens it to `10 + 90v` %,
+//! fading out its last tenth; Space does nothing.
 
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::biquad::{Biquad, Response, flush};
+use crate::sample::SampleData;
 
 /// The module type: Honeydew's own id, which a song file keeps apart from FL Studio Mobile's modules.
 pub const CONVOLUTION: u16 = 1013;
@@ -342,6 +349,124 @@ impl Stage {
     }
 }
 
+/// A user's impulse response: an audio file's frames, played in place of a made space ([`ConvolutionState::set_impulse`]).
+pub struct Impulse {
+    data: Arc<SampleData>,
+    /// The frames used: at most [`MAX_SECONDS`] of the file, its trailing silence cut.
+    frames: usize,
+    /// The frames' energy, the sum of their squares, both sides' mean.
+    energy: f32,
+}
+
+impl Impulse {
+    /// `data` as a response; `None` for a file with no sound in its first [`MAX_SECONDS`] (or no frames, or no rate).
+    pub fn new(data: Arc<SampleData>) -> Option<Self> {
+        if data.sample_rate == 0 {
+            return None;
+        }
+        let most = (MAX_SECONDS * data.sample_rate as f32).ceil() as usize;
+        let left = &data.left[..data.left.len().min(most)];
+        let right = data.right.as_deref().map(|r| &r[..r.len().min(left.len())]);
+        let frame = |i: usize| {
+            let l = left[i];
+            (l, right.map_or(l, |r| r.get(i).copied().unwrap_or(0.0)))
+        };
+        let loud = |(l, r): (f32, f32)| l.abs().max(r.abs()) > 1e-5;
+        let frames = (0..left.len()).rev().find(|&i| loud(frame(i)))? + 1;
+        let energy = (0..frames)
+            .map(frame)
+            .filter(|(l, r)| l.is_finite() && r.is_finite())
+            .map(|(l, r)| 0.5 * (l * l + r * r))
+            .sum::<f32>();
+        (energy > 0.0 && energy.is_finite()).then_some(Self {
+            data,
+            frames,
+            energy,
+        })
+    }
+
+    /// The file's frames used, at its own rate.
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// The file's frame `i` as `(left, right)` (silence past the frames used, and for a value that is not finite).
+    fn frame(&self, i: usize) -> (f32, f32) {
+        if i >= self.frames {
+            return (0.0, 0.0);
+        }
+        let l = self.data.left[i];
+        let r = self.data.right.as_deref().map_or(l, |r| r[i]);
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        (finite(l), finite(r))
+    }
+}
+
+/// Reads a user's response for a rebuild: its length at the engine's rate cut to Decay, its gain, and where it is.
+#[derive(Clone, Copy)]
+struct Reader {
+    n: usize,
+    len: usize,
+    /// File frames per engine frame.
+    step: f64,
+    gain: f32,
+}
+
+impl Reader {
+    fn new(impulse: &Impulse, decay: f32, sample_rate: f32, max_len: usize) -> Self {
+        let step = f64::from(impulse.data.sample_rate) / f64::from(sample_rate);
+        let whole = ((impulse.frames as f64 / step).ceil() as usize).clamp(1, max_len);
+        let len = ((whole as f32 * decay.clamp(0.1, 1.0)).ceil() as usize).clamp(1, whole);
+        // The energy at the engine's rate scales with its frames per file frame.
+        let energy = impulse.energy / step as f32;
+        Self {
+            n: 0,
+            len,
+            step,
+            gain: (ENERGY / energy).sqrt(),
+        }
+    }
+
+    /// The next frames into `left` and `right`, linearly interpolated (silence past the end).
+    fn fill(&mut self, impulse: &Impulse, left: &mut [f32], right: &mut [f32]) {
+        let fade = (0.1 * self.len as f32).max(1.0);
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let n = self.n;
+            self.n += 1;
+            if n >= self.len {
+                (*l, *r) = (0.0, 0.0);
+                continue;
+            }
+            let at = n as f64 * self.step;
+            let (i, t) = (at as usize, at.fract() as f32);
+            let (a, b) = (impulse.frame(i), impulse.frame(i + 1));
+            let mut shape = self.gain;
+            let left_end = (self.len - n) as f32;
+            if left_end < fade {
+                shape *= 0.5 - 0.5 * (PI * left_end / fade).cos();
+            }
+            *l = shape * (a.0 + t * (b.0 - a.0));
+            *r = shape * (a.1 + t * (b.1 - a.1));
+        }
+    }
+}
+
+/// What a rebuild reads: a made space, or the user's response.
+#[derive(Clone, Copy)]
+enum Source {
+    Made(Generator),
+    File(Reader),
+}
+
+impl Source {
+    fn len(&self) -> usize {
+        match self {
+            Self::Made(g) => g.len,
+            Self::File(r) => r.len,
+        }
+    }
+}
+
 /// Makes a space's response, a piece at a time from its start: diffuse noise whose highs die faster, early
 /// reflections, a short onset, and a fade at the end.
 #[derive(Clone, Copy)]
@@ -437,10 +562,10 @@ impl Generator {
     }
 }
 
-/// A rebuild of the response under way: the generator and the next step.
+/// A rebuild of the response under way: what it reads and the next step.
 #[derive(Clone, Copy)]
 struct Rebuild {
-    generator: Generator,
+    source: Source,
     step: usize,
     /// Steps to run: the new response's tail partitions, or the old one's if it had more (they are cleared).
     steps: usize,
@@ -472,11 +597,20 @@ pub struct ConvolutionState {
     rebuild: Option<Rebuild>,
     /// A step's frames, each side.
     scratch: [Vec<f32>; 2],
+    /// The user's response, in place of the space ([`Self::set_impulse`]).
+    impulse: Option<Arc<Impulse>>,
+    /// The space Space picks, played without a user's response.
+    picked: usize,
 }
 
 impl ConvolutionState {
     /// Sizes everything for [`MAX_SECONDS`] at `sample_rate` and builds the response whole.
     pub fn new(params: &[f32], sample_rate: f32) -> Self {
+        Self::with_impulse(params, sample_rate, None)
+    }
+
+    /// [`Self::new`], playing `impulse` in place of the space.
+    pub fn with_impulse(params: &[f32], sample_rate: f32, impulse: Option<Arc<Impulse>>) -> Self {
         let rate = sample_rate.max(1.0);
         let max_len = (MAX_SECONDS * rate).ceil() as usize;
         let parts = tail_parts(max_len);
@@ -500,6 +634,8 @@ impl ConvolutionState {
             active: 0,
             rebuild: None,
             scratch: std::array::from_fn(|_| vec![0.0; 2 * TAIL]),
+            impulse,
+            picked: 0,
         };
         state.refresh(params, rate);
         while state.rebuild.is_some() {
@@ -514,7 +650,7 @@ impl ConvolutionState {
 
     pub fn refresh(&mut self, params: &[f32], sample_rate: f32) {
         if sample_rate != self.sample_rate && sample_rate > 0.0 {
-            *self = Self::new(params, sample_rate);
+            *self = Self::with_impulse(params, sample_rate, self.impulse.take());
             return;
         }
         let v = |i: usize| {
@@ -526,17 +662,12 @@ impl ConvolutionState {
             }
         };
         let (space, decay) = (space_index(v(SPACE)), 0.1 + 0.9 * v(DECAY));
+        self.picked = space;
+        // A user's response ignores Space.
+        let space = if self.impulse.is_some() { 0 } else { space };
         if space != self.space || decay != self.decay {
             (self.space, self.decay) = (space, decay);
-            let generator = Generator::new(space, decay, self.sample_rate, self.max_len());
-            let parts = tail_parts(generator.len);
-            self.rebuild = Some(Rebuild {
-                generator,
-                step: 0,
-                steps: parts.max(self.active),
-                parts,
-            });
-            self.active = self.active.max(parts);
+            self.start_rebuild();
         }
         let ring = self.ring[0].len();
         self.delay =
@@ -563,18 +694,73 @@ impl ConvolutionState {
         self.mix = v(MIX);
     }
 
+    /// Starts building the response again for the space and decay now (the user's response when there is one).
+    fn start_rebuild(&mut self) {
+        let max_len = self.max_len();
+        let source = match &self.impulse {
+            Some(impulse) => Source::File(Reader::new(impulse, self.decay, self.sample_rate, max_len)),
+            None => Source::Made(Generator::new(self.space, self.decay, self.sample_rate, max_len)),
+        };
+        let parts = tail_parts(source.len());
+        self.rebuild = Some(Rebuild {
+            source,
+            step: 0,
+            steps: parts.max(self.active),
+            parts,
+        });
+        self.active = self.active.max(parts);
+    }
+
+    /// Plays `impulse` in place of the space from now (`None`: the space again), its response built whole now: off the
+    /// audio thread, as an engine is made.
+    pub fn set_impulse(&mut self, impulse: Option<Arc<Impulse>>, params: &[f32]) {
+        self.impulse = impulse;
+        self.space = usize::MAX;
+        self.refresh(params, self.sample_rate);
+        while self.rebuild.is_some() {
+            self.rebuild_step();
+        }
+    }
+
+    /// Whether this plays a user's response.
+    pub fn has_impulse(&self) -> bool {
+        self.impulse.is_some()
+    }
+
+    /// Takes the user's response of `built` (the state an edit's engine built, which this running one replaces there)
+    /// when it is another: the two swap theirs (so nothing is freed here) and this one builds its response again a
+    /// piece per block, as a changed Decay does. Allocates nothing.
+    pub fn take_impulse(&mut self, built: &mut Self) {
+        let ptr = |i: &Option<Arc<Impulse>>| i.as_ref().map_or(std::ptr::null(), Arc::as_ptr);
+        if ptr(&self.impulse) == ptr(&built.impulse) {
+            return;
+        }
+        std::mem::swap(&mut self.impulse, &mut built.impulse);
+        self.space = if self.impulse.is_some() { 0 } else { self.picked };
+        self.start_rebuild();
+    }
+
     /// One piece of a rebuild: step 0 the head's partitions and the tail's first, each later step the next tail
     /// partition (or a cleared one past the new response's end).
     fn rebuild_step(&mut self) {
         let Some(mut rebuild) = self.rebuild else {
             return;
         };
+        let impulse = self.impulse.as_deref();
         let [left, right] = &mut self.scratch;
+        let fill = |source: &mut Source, l: &mut [f32], r: &mut [f32]| match (source, impulse) {
+            (Source::Made(g), _) => g.fill(l, r),
+            (Source::File(reader), Some(impulse)) => reader.fill(impulse, l, r),
+            (Source::File(_), None) => {
+                l.fill(0.0);
+                r.fill(0.0);
+            }
+        };
         if rebuild.step == 0 {
             // The head's TAIL frames, then the tail's first partition: HEAD silent frames (the head has them) and
             // TAIL − HEAD more.
             let (l, r) = (&mut left[..2 * TAIL - HEAD], &mut right[..2 * TAIL - HEAD]);
-            rebuild.generator.fill(l, r);
+            fill(&mut rebuild.source, l, r);
             for p in 0..HEAD_PARTS {
                 let at = p * HEAD..(p + 1) * HEAD;
                 self.head.set_partition(p, &left[at.clone()], &right[at]);
@@ -585,9 +771,7 @@ impl ConvolutionState {
             right[..HEAD].fill(0.0);
             self.tail.set_partition(0, &left[..TAIL], &right[..TAIL]);
         } else if rebuild.step < rebuild.parts {
-            rebuild
-                .generator
-                .fill(&mut left[..TAIL], &mut right[..TAIL]);
+            fill(&mut rebuild.source, &mut left[..TAIL], &mut right[..TAIL]);
             self.tail
                 .set_partition(rebuild.step, &left[..TAIL], &right[..TAIL]);
         } else {
@@ -779,5 +963,90 @@ mod tests {
         params[MIX] = 0.0;
         state.refresh(&params, RATE);
         assert_eq!(state.process_frame(0.25, -0.5), (0.25, -0.5));
+    }
+
+    /// A mono file at `rate` of `frames` frames, `taps` (frame, value) set.
+    fn file(rate: u32, frames: usize, taps: &[(usize, f32)]) -> Arc<SampleData> {
+        let mut left = vec![0.0; frames];
+        for &(at, v) in taps {
+            left[at] = v;
+        }
+        Arc::new(SampleData {
+            sample_rate: rate,
+            left: left.into(),
+            right: None,
+            meta: Default::default(),
+        })
+    }
+
+    /// What `state` puts out for a click, `frames` of it.
+    fn click(state: &mut ConvolutionState, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|i| state.process_frame(if i == 0 { 1.0 } else { 0.0 }, 0.0).0)
+            .collect()
+    }
+
+    #[test]
+    fn a_users_response_plays_in_place_of_the_space_at_a_made_ones_energy() {
+        // A click, a quieter one past the head, and a faint tail the fade ends.
+        let mut taps = vec![(0, 1.0), (2500, 0.5)];
+        taps.extend((2501..4000).map(|i| (i, 0.001)));
+        let impulse = Impulse::new(file(48_000, 6000, &taps)).unwrap();
+        assert_eq!(impulse.frames(), 4000, "the trailing silence is cut");
+        let mut params = DEFAULTS;
+        (params[MIX], params[DECAY]) = (1.0, 1.0);
+        let mut state = ConvolutionState::new(&params, RATE);
+        state.set_impulse(Some(Arc::new(impulse)), &params);
+        assert!(state.has_impulse() && state.rebuild.is_none());
+        let out = click(&mut state, HEAD + 3000);
+        let gain = (ENERGY / (1.25 + 1499.0 * 1e-6)).sqrt();
+        assert!((out[HEAD] - gain).abs() < 1e-3, "{}", out[HEAD]);
+        assert!((out[HEAD + 2500] - gain * 0.5).abs() < 1e-3);
+        assert!(out[..HEAD].iter().all(|x| x.abs() < 1e-6));
+        // Space does nothing now; dropping the file plays it again.
+        params[SPACE] = 1.0;
+        state.refresh(&params, RATE);
+        assert!(state.rebuild.is_none());
+        state.set_impulse(None, &params);
+        assert_eq!(state.space, 5);
+    }
+
+    #[test]
+    fn a_users_response_at_another_rate_is_resampled() {
+        // A click, then a faint tail the fade ends.
+        let mut taps = vec![(1000, 1.0)];
+        taps.extend((1001..2000).map(|i| (i, 0.001)));
+        let impulse = Impulse::new(file(24_000, 2000, &taps)).unwrap();
+        let mut params = DEFAULTS;
+        (params[MIX], params[DECAY]) = (1.0, 1.0);
+        let mut state = ConvolutionState::with_impulse(&params, RATE, Some(Arc::new(impulse)));
+        let out = click(&mut state, HEAD + 2500);
+        let peak = (0..out.len())
+            .max_by(|&a, &b| out[a].abs().total_cmp(&out[b].abs()))
+            .unwrap();
+        assert_eq!(peak, HEAD + 2000);
+    }
+
+    #[test]
+    fn silence_is_no_response_and_an_edit_hands_the_new_one_over() {
+        assert!(Impulse::new(file(48_000, 100, &[])).is_none());
+        let mut running = ConvolutionState::new(&DEFAULTS, RATE);
+        let impulse = Impulse::new(file(48_000, 100, &[(0, 1.0)])).map(Arc::new);
+        let mut built = ConvolutionState::with_impulse(&DEFAULTS, RATE, impulse);
+        running.take_impulse(&mut built);
+        assert!(running.has_impulse() && !built.has_impulse());
+        assert!(running.rebuild.is_some(), "built again a piece per block");
+        // None now: the Space again, built the same way.
+        let mut spaced = ConvolutionState::new(&DEFAULTS, RATE);
+        running.rebuild = None;
+        running.take_impulse(&mut spaced);
+        assert!(!running.has_impulse() && running.rebuild.is_some());
+        assert_eq!(running.space, space_index(DEFAULTS[SPACE]));
+        // The same response changes nothing.
+        let shared = Impulse::new(file(48_000, 100, &[(0, 1.0)])).map(Arc::new);
+        let mut running = ConvolutionState::with_impulse(&DEFAULTS, RATE, shared.clone());
+        let mut built = ConvolutionState::with_impulse(&DEFAULTS, RATE, shared);
+        running.take_impulse(&mut built);
+        assert!(running.rebuild.is_none() && built.has_impulse());
     }
 }

@@ -1528,6 +1528,8 @@ struct CardEdits {
     sample: bool,
     /// A Slicer's `AUTO` was pressed ([`slicer::auto_pressed`]).
     auto: bool,
+    /// A Convolution Reverb's `SPACE` dropped its file ([`panels::convolution::clear_file`]).
+    cleared: bool,
     /// The touch of a bound control.
     touch: Option<Touch>,
     /// The settings the engine gets, by key, in key order.
@@ -2923,6 +2925,7 @@ impl RackPanel {
         if edits.auto {
             actions.auto_clip = Some(id);
         }
+        actions.replace_song |= edits.cleared;
         actions
             .setting_changes
             .extend(live.into_iter().map(|(key, value)| SettingChange {
@@ -3301,6 +3304,10 @@ impl RackPanel {
         if module.type_id == slicer::TYPE_ID {
             slicer::wire(module, state);
         }
+        let convolution = module.type_id == honeydew_audio::convolution::CONVOLUTION;
+        if convolution {
+            panels::convolution::wire(module, state);
+        }
         let before = (state.settings.clone(), state.tab);
         // The module's meter for the panel's draws, silence when the audio has none for it; none without
         // a running stream, so the draws rest and stop polling.
@@ -3363,6 +3370,17 @@ impl RackPanel {
             let asked = slicer::asks_for_loop(ui, id, module, state, content, u, &shown.settings);
             edits.sample = asked;
             edits.auto = slicer::auto_pressed(state, &shown.settings);
+        }
+        // A Convolution Reverb's `LOAD IR` asks for its file; its `SPACE` drops it, a final edit.
+        if convolution {
+            edits.sample |= panels::convolution::asks_for_file(state, &shown.settings);
+            if panels::convolution::clears_file(state, &shown.settings)
+                && panels::convolution::clear_file(module)
+            {
+                card.cstm.clone_from(&module.file.custom_data);
+                panels::convolution::wire(module, state);
+                edits.cleared = true;
+            }
         }
         if soundfont {
             let fonts = &self.soundfonts;

@@ -256,6 +256,23 @@ pub struct SongAudioEngine {
     saved: saved::Player,
 }
 
+/// Each Convolution Reverb of `song` that names an audio file ([`samples::impulse_path`]) plays it as its response, as
+/// `samples` holds it; one whose file is missing (or streamed, or silent) plays its Space.
+fn impulses(audio: &mut AudioPlayback, song: &Song, samples: &SampleCache) {
+    for (c, channel) in song.channels.iter().enumerate() {
+        for module in &channel.rack.modules {
+            let Some(path) = samples::impulse_path(module) else {
+                continue;
+            };
+            let data = samples.get(&crate::sample_cache::SampleKey::of_path(&path));
+            let impulse = data.and_then(honeydew_audio::convolution::Impulse::new);
+            if let (Some(impulse), Some(effect)) = (impulse, audio.effect_mut(c, module.instance_id)) {
+                effect.set_impulse(Some(Arc::new(impulse)));
+            }
+        }
+    }
+}
+
 impl SongAudioEngine {
     /// The engine for `song` with no samples: every sample is missing (silent).
     pub fn new(song: &Song, sample_rate: f32) -> Result<Self, EngineError> {
@@ -289,6 +306,7 @@ impl SongAudioEngine {
             return Err(EngineError::InvalidTiming);
         }
         let mut bridge = SongAudioBridge::new(song, sample_rate).map_err(EngineError::Song)?;
+        impulses(&mut bridge.audio, song, samples);
         for channel in 0..song.channels.len() {
             bridge
                 .audio

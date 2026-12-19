@@ -746,12 +746,24 @@ impl AudioEffect {
             (Processor::HalfTime(state), Processor::HalfTime(theirs)) => state.take_ring(theirs),
             (Processor::BeatGate(state), Processor::BeatGate(theirs)) => state.take_ring(theirs),
             (Processor::TapeDelay(state), Processor::TapeDelay(theirs)) => state.take_lines(theirs),
+            // A user's response the edit changed (`convolution::Impulse`).
+            (Processor::Convolution(state), Processor::Convolution(theirs)) => {
+                state.take_impulse(theirs)
+            }
             _ => {}
         }
     }
 
     pub fn parameter(&self, index: usize) -> Option<f32> {
         self.params.get(index).copied()
+    }
+
+    /// A Convolution Reverb plays `impulse` in place of its space (`None`: its space), built whole now: off the audio
+    /// thread, as its engine is made. Any other effect ignores it.
+    pub fn set_impulse(&mut self, impulse: Option<std::sync::Arc<convolution::Impulse>>) {
+        if let Processor::Convolution(state) = &mut self.processor {
+            state.set_impulse(impulse, &self.params);
+        }
     }
 
     pub fn set_parameter(&mut self, index: usize, value: f32) -> Result<(), EffectError> {

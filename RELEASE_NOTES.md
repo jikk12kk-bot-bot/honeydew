@@ -11,7 +11,7 @@
 ## New effects
 - **Beat Gate** (MISC): chops and stutters in time with the song. Draw a 16-step volume pattern (gates and chops) and a 16-step time pattern (repeat a step or part of it, half speed, reverse, tape stop), over 1/2 to 4 bars. Pick a preset, and switch patterns per bar with automation. Smooth softens the edges, Mix blends it with the dry sound.
 - **Frequency Shifter** (MISC): shifts every frequency up or down by the same number of Hz (up to 5000 Hz), for metallic, detuned or barber-pole sounds. Feedback (each pass shifts again, for a rising or falling spiral), Stereo (widens by offsetting the right side's shift) and Mix.
-- **Convolution Reverb** (ECHO): a reverb built from a recorded-style room response. Pick the space (Room, Chamber, Hall, Plate, Cathedral, Spring) and set Decay, Pre-delay, Low Cut, High Cut, Width and Mix. It adds under 3 ms of delay.
+- **Convolution Reverb** (ECHO): a reverb built from a recorded-style room response. Pick the space (Room, Chamber, Hall, Plate, Cathedral, Spring) and set Decay, Pre-delay, Low Cut, High Cut, Width and Mix. It adds under 3 ms of delay. **LOAD IR** plays your own impulse response instead: any audio file from My Files (up to 4 seconds of it), at the same loudness as the built-in spaces. Decay shortens it, and **SPACE** goes back to the built-in spaces.
 
 ## Piano roll
 - **Flam** in the note menu: adds 1 to 4 softer hits just before each selected note. Set the gap in milliseconds and how loud the first hit is.

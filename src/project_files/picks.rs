@@ -38,6 +38,8 @@ pub const WAVESHAPES_FOLDER: &str = "GMSynthWaveshapes";
 pub(crate) const DW_SAMPLER: u16 = 1;
 pub(crate) const SLICER: u16 = 33;
 pub(crate) const THREE_OSC: u16 = 39;
+/// Convolution Reverb, Honeydew's own (0.0.38): an audio file is its response, in its `CSTM` `PATH`.
+pub(crate) const CONVOLUTION: u16 = honeydew_audio::convolution::CONVOLUTION;
 /// The SoundFont Player, whose loader names the file in its `SF2D`.
 pub(crate) const SOUNDFONT_PLAYER: u16 = 52;
 
@@ -47,7 +49,8 @@ fn named_file(name: &Path, type_id: u16) -> bool {
     let audio = is_audio(name);
     match type_id {
         DW_SAMPLER => audio || is(name, DWP_EXT) || is(name, super::SFZ_EXT),
-        SLICER | THREE_OSC => audio,
+        // Convolution Reverb: the file is its response (0.0.38).
+        SLICER | THREE_OSC | CONVOLUTION => audio,
         SOUNDFONT_PLAYER => is_soundfont(name),
         _ => false,
     }
