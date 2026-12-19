@@ -218,6 +218,12 @@ pub struct Settings {
     /// Continue and song position move the transport.
     #[serde(rename = "midiClockSync")]
     pub midi_clock_sync: bool,
+    /// `Low-end phone mode` (our own key, 0.0.38): the lighter settings ([`Settings::set_low_end`]). Off by default.
+    #[serde(rename = "lowEndMode")]
+    pub low_end: bool,
+    /// What `Low-end phone mode` changed, given back when it goes off.
+    #[serde(rename = "lowEndRestore", skip_serializing_if = "Option::is_none")]
+    pub low_end_restore: Option<LowEndRestore>,
     #[serde(rename = "mcpEnabled")]
     pub mcp_enabled: bool,
     #[serde(rename = "mcpPort")]
@@ -575,6 +581,8 @@ impl Default for Settings {
             multi_core: false,
             midi_output: String::new(),
             midi_clock_sync: false,
+            low_end: false,
+            low_end_restore: None,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
             mcp_wifi: false,
@@ -665,7 +673,60 @@ impl Default for Settings {
     }
 }
 
+/// The settings `Low-end phone mode` lightens, as they were before it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LowEndRestore {
+    pub animations: bool,
+    pub inertia: bool,
+    pub analyzer_refresh_hz: u16,
+    pub play_from_saved: bool,
+}
+
+/// `Low-end phone mode`'s Analyzer refresh limit, at most.
+pub const LOW_END_REFRESH_HZ: u16 = 20;
+
+/// The Analyzer refresh limit `Low-end phone mode` sets over `hz` (0: none).
+fn low_end_refresh(hz: u16) -> u16 {
+    match hz {
+        0 => LOW_END_REFRESH_HZ,
+        hz => hz.min(LOW_END_REFRESH_HZ),
+    }
+}
+
 impl Settings {
+    /// `Low-end phone mode` on: no animations or coasting scrolls, the Analyzers refreshed at most
+    /// [`LOW_END_REFRESH_HZ`] times a second, and the song played from its saved copy where
+    /// it can; what was set before is kept. Off: those settings as they were (a setting changed meanwhile keeps the
+    /// change where it is not the mode's value).
+    pub fn set_low_end(&mut self, on: bool) {
+        if on == self.low_end {
+            return;
+        }
+        self.low_end = on;
+        if on {
+            self.low_end_restore = Some(LowEndRestore {
+                animations: self.animations,
+                inertia: self.inertia,
+                analyzer_refresh_hz: self.analyzer_refresh_hz,
+                play_from_saved: self.play_from_saved,
+            });
+            (self.animations, self.inertia) = (false, false);
+            self.analyzer_refresh_hz = low_end_refresh(self.analyzer_refresh_hz);
+            self.play_from_saved = true;
+        } else if let Some(r) = self.low_end_restore.take() {
+            if !self.animations && !self.inertia {
+                (self.animations, self.inertia) = (r.animations, r.inertia);
+            }
+            if self.analyzer_refresh_hz == low_end_refresh(r.analyzer_refresh_hz) {
+                self.analyzer_refresh_hz = r.analyzer_refresh_hz;
+            }
+            if self.play_from_saved {
+                self.play_from_saved = r.play_from_saved;
+            }
+        }
+    }
+
     /// Android: the sound mode `Audio driver:` and `Audio buffer size` match ([`SOUND_PRESETS`]), else `CUSTOM`.
     #[cfg(target_os = "android")]
     pub fn sound_preset(&self) -> u8 {
@@ -1227,6 +1288,13 @@ mod tests {
             spectral_resolution: 5,
             midi_output: "Synth".into(),
             midi_clock_sync: !d.midi_clock_sync,
+            low_end: !d.low_end,
+            low_end_restore: Some(LowEndRestore {
+                animations: true,
+                inertia: false,
+                analyzer_refresh_hz: 45,
+                play_from_saved: true,
+            }),
             analyzer_skip_hidden: !d.analyzer_skip_hidden,
             analyzer_light_pitch: !d.analyzer_light_pitch,
             folder_shortcuts: vec!["Songs|My Samples/Drums".into()],
@@ -1289,6 +1357,30 @@ mod tests {
         );
         // The first import asks first.
         assert!(!d.import_notice_accepted);
+    }
+
+    #[test]
+    fn low_end_mode_lightens_and_gives_back_what_it_changed() {
+        let d = Settings::default();
+        let mut s = d.clone();
+        s.set_low_end(true);
+        assert!(s.low_end && !s.animations && !s.inertia && s.play_from_saved);
+        assert_eq!(s.analyzer_refresh_hz, LOW_END_REFRESH_HZ);
+        s.set_low_end(false);
+        assert_eq!(s, d);
+        // A setting changed meanwhile keeps the change.
+        s.set_low_end(true);
+        s.animations = true;
+        s.set_low_end(false);
+        assert!(s.animations && !s.inertia);
+        assert_eq!(s.analyzer_refresh_hz, d.analyzer_refresh_hz);
+        s.inertia = true;
+        // No limit before: none again.
+        s.analyzer_refresh_hz = 0;
+        s.set_low_end(true);
+        assert_eq!(s.analyzer_refresh_hz, LOW_END_REFRESH_HZ);
+        s.set_low_end(false);
+        assert_eq!(s.analyzer_refresh_hz, 0);
     }
 
     #[test]

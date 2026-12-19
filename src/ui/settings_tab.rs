@@ -368,7 +368,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 76] = {
+const ROWS: [Row; 77] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -427,6 +427,8 @@ const ROWS: [Row; 76] = {
         // The modules' displays' cost on the audio thread (Honeydew's own).
         row("Analyzer refresh limit", AnalyzerRefresh),
         row("Spectral resolution:", Dropdown(Choice::SpectralResolution)),
+        // Lighter settings at once for slow phones (0.0.38).
+        row("Low-end phone mode", Toggle(|s| &mut s.low_end)),
         row("Recording:", Header),
         row("Audio input:", AudioInput),
         row("Input gain", InputGain),
@@ -986,6 +988,8 @@ impl SettingsTab {
                 ui.painter().set(bar, Shape::rect_filled(rect, 0.0, fill));
                 let changed = response.changed();
                 match (changed, field) {
+                    // Its own settings go with it.
+                    (true, Some(_)) if row.label == "Low-end phone mode" => s.set_low_end(v >= 0.5),
                     (true, Some(field)) => *field(s) = v >= 0.5,
                     (true, None) if matches!(row.kind, Kind::Latency) => {
                         s.latency_compensation = v >= 0.5;
@@ -997,6 +1001,14 @@ impl SettingsTab {
                         ui,
                         rect,
                         "NATIVE sound mode only (Android): the smallest buffer the phone plays, for the lowest latency. It may overload the CPU and crackle; the buffer grows by itself when it does.",
+                        None,
+                    );
+                }
+                if row.label == "Low-end phone mode" {
+                    crate::ui::tooltip::tip(
+                        ui,
+                        rect,
+                        "For slower phones: turns animations off, refreshes the Analyzers less often, and plays from the saved copy where it can. Turning it off gives your settings back.",
                         None,
                     );
                 }
@@ -2169,7 +2181,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(4600.0)
+            Self::with_height(4800.0)
         }
 
         fn with_height(height: f32) -> Self {
@@ -2781,6 +2793,16 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn low_end_mode_takes_its_settings_with_it_and_gives_them_back() {
+        let mut rig = Rig::new();
+        rig.click_row("Low-end phone mode");
+        assert!(rig.settings.low_end && !rig.settings.animations && rig.settings.play_from_saved);
+        assert!(rig.take_changed());
+        rig.click_row("Low-end phone mode");
+        assert_eq!(rig.settings, Settings::default());
     }
 
     /// Honeydew change (#129, #130): ON compensates (the earlier toggle compensated while OFF); it is ON by default.

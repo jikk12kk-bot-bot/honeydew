@@ -29,6 +29,9 @@ Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pit
 - **Insert space and Delete space move everything.** Sections and time-signature changes now move with the clips, automation and tempo.
 - **Linked clips.** In a clip's More menu, **Duplicate linked** puts a linked copy right after it. Copy and paste a linked clip anywhere, on any track of the same kind, and the copies stay linked: change the notes, hits, automation or sample of one and all of them change. Each copy keeps its own place, length and mute, so you can reuse a pattern across the whole song. Linked clips show a dot in the corner. **Make unique** unlinks a clip again. FL Studio Mobile opens the song with each clip as its own copy.
 
+## Settings
+- **Low-end phone mode** (under Audio): one switch for slower phones. It turns animations off, refreshes the Analyzers and other displays at most 20 times a second, and plays the song from its saved copy where it can. Turn it off and your earlier settings come back.
+
 # Honeydew 0.0.37: a Spectral Ceiling that holds the line, finer spectral resolution, a smoother Analyzer and one-press Delete Track
 
 ## Spectral Ceiling
