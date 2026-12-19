@@ -485,6 +485,9 @@ pub struct ClipFileState {
     /// `HDLk` (Honeydew's own, 0.0.38): the clip's link ([`super::links`]): clips with the same non-zero id play the
     /// same content. 0: none.
     pub link: u32,
+    /// `HDSo` (Honeydew's own, 0.0.38): the free playlist's track the clip shows on, by channel id and lane index,
+    /// while it stays (and plays) on its own track. None, or a track that is gone: its own.
+    pub shown_on: Option<(i32, u16)>,
 }
 
 impl Default for ClipFileState {
@@ -498,6 +501,7 @@ impl Default for ClipFileState {
             raw_events: Raw::default(),
             shapes: Vec::new(),
             link: 0,
+            shown_on: None,
         }
     }
 }

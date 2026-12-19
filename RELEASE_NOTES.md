@@ -27,6 +27,7 @@ Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pit
 ## Playlist
 - **Time-signature changes.** In the ruler's range menu, the new Time signature column sets the beats per bar from the bar nearest the range's start (for example 3/4 from bar 9). Remove change takes it out again. The playlist's grid, ruler and bar numbers, the metronome's accent and MIDI export follow the changes. FL Studio Mobile opens the song in the song's own time signature.
 - **Insert space and Delete space move everything.** Sections and time-signature changes now move with the clips, automation and tempo.
+- **Free playlist** (Settings, under Application): drag or paste a clip onto any track, of any kind, and it keeps its own sound, as in FL Studio on the desktop. Arrange your drums, bass and melody on whichever tracks you like. FL Studio Mobile and older songs open as before: there each clip shows on its own track.
 - **Linked clips.** In a clip's More menu, **Duplicate linked** puts a linked copy right after it. Copy and paste a linked clip anywhere, on any track of the same kind, and the copies stay linked: change the notes, hits, automation or sample of one and all of them change. Each copy keeps its own place, length and mute, so you can reuse a pattern across the whole song. Linked clips show a dot in the corner. **Make unique** unlinks a clip again. FL Studio Mobile opens the song with each clip as its own copy.
 
 ## Settings

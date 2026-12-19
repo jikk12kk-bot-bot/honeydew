@@ -516,22 +516,12 @@ impl Clips {
         }
 
         // The clips, the selected one last: on top, and first to take the pointer.
-        let mut blocks: Vec<(ClipRef, Rect)> = rows
-            .iter()
-            .flat_map(|&(channel, lane, row)| {
-                let clips = app
-                    .song
-                    .channels
-                    .get(channel)
-                    .and_then(|c| c.lanes.get(lane));
-                clips.into_iter().flat_map(|l| &l.clips).map(move |clip| {
-                    let r = ClipRef {
-                        channel,
-                        lane,
-                        id: clip.id,
-                    };
-                    (r, clip_rect(clip, row, axis))
-                })
+        // Each clip on the track it shows on ([`shown`]): its own, or the free playlist's pick.
+        let mut blocks: Vec<(ClipRef, Rect)> = all_shown(app.song)
+            .into_iter()
+            .filter_map(|(r, at, clip)| {
+                let &(.., row) = rows.iter().find(|&&(c, l, _)| (c, l) == at)?;
+                Some((r, clip_rect(clip, row, axis)))
             })
             .filter(|(_, rect)| rect.intersects(grid))
             .collect();
@@ -795,8 +785,8 @@ impl Clips {
         // edge). Its view is the timeline's and the track list's: a scroll or zoom of either hides it. (Not the clip's
         // own row, which a tap on a clip of another track changes without any scroll.)
         let row_of = |r: ClipRef| {
-            rows.iter()
-                .find(|&&(c, l, _)| (c, l) == (r.channel, r.lane))
+            let at = shown(app.song, r);
+            rows.iter().find(|&&(c, l, _)| (c, l) == at)
         };
         let target = match (self.selected, self.group.first()) {
             (Some(r), _) => row_of(r)
@@ -805,7 +795,7 @@ impl Clips {
                 .map(|(rect, &(.., row))| (first, rect, row)),
             (None, None) => None,
         };
-        let same = |a: &ClipRef, b: &ClipRef| (a.channel, a.lane) == (b.channel, b.lane);
+        let same = |a: &ClipRef, b: &ClipRef| shown(app.song, *a) == shown(app.song, *b);
         let one_row = self.group.windows(2).all(|w| same(&w[0], &w[1]));
         let row = target.map_or(Rect::ZERO, |(.., row)| row);
         let view = GridView {
@@ -999,7 +989,8 @@ impl Clips {
             }
             EditKey::Cut | EditKey::Delete => {}
             EditKey::Paste => {
-                let pasted = paste_clips(app.song, &self.clipboard, tick, (channel, lane), snap);
+                let free = app.settings.free_playlist;
+                let pasted = paste(app.song, &self.clipboard, tick, (channel, lane), snap, free);
                 if !pasted.is_empty() {
                     self.set_selection(pasted);
                     app.song_edited(true);
@@ -1210,7 +1201,8 @@ impl Clips {
                 }
             }
             Some(Tap::Button(_)) => {
-                let pasted = paste_clips(app.song, &self.clipboard, tick, (channel, lane), snap);
+                let free = app.settings.free_playlist;
+                let pasted = paste(app.song, &self.clipboard, tick, (channel, lane), snap, free);
                 if !pasted.is_empty() {
                     self.set_selection(pasted);
                     app.song_edited(true);
@@ -1373,8 +1365,12 @@ impl Clips {
     // ponytail: the lone clip's nearest track may be scrolled out; restrict it to the shown rows if that shows.
     fn drag_rows(&mut self, app: &mut AppCtx, drag: &mut Drag, want: isize) -> bool {
         let tracks = track_rows(app.song);
-        let index =
-            |r: ClipRef| (tracks.iter()).position(|t| (t.channel, t.lane) == (r.channel, r.lane));
+        let index = |r: ClipRef| {
+            let at = shown(app.song, r);
+            (tracks.iter()).position(|t| (t.channel, t.lane) == at)
+        };
+        // The free playlist: a clip shows on any track and keeps playing on its own.
+        let free = app.settings.free_playlist;
         let homes: Option<Vec<(ClipRef, usize, usize)>> = (drag.clips.iter())
             .map(|&(r, ..)| {
                 let at = index(r)?;
@@ -1385,7 +1381,10 @@ impl Clips {
             return false;
         };
         let fits = |r: ClipRef, i: usize| {
-            (tracks.get(i)).is_some_and(|t| takes(app.song, r, (t.channel, t.lane)))
+            (tracks.get(i)).is_some_and(|t| match free {
+                true => t.folder_row.is_none() && t.channel < app.song.channels.len(),
+                false => takes(app.song, r, (t.channel, t.lane)),
+            })
         };
         let to: Vec<usize> = match homes[..] {
             [(r, at, home)] => {
@@ -1409,6 +1408,12 @@ impl Clips {
             return false;
         }
         drag.rows_down = to[0] as isize - homes[0].2 as isize;
+        if free {
+            for &(r, (channel, lane)) in &moves {
+                show_on(app.song, r, (channel, lane));
+            }
+            return true;
+        }
         let current = self.current_clip(app);
         let pairs: Vec<(ClipRef, ClipRef)> = match drag.before.take() {
             Some((refs, lanes)) if drag.rows_down == 0 => {
@@ -1717,7 +1722,8 @@ fn selection_box(
     (sel.iter())
         .filter_map(|&r| {
             let clip = find(song, r)?;
-            let i = (tracks.iter()).position(|t| (t.channel, t.lane) == (r.channel, r.lane))?;
+            let at = shown(song, r);
+            let i = (tracks.iter()).position(|t| (t.channel, t.lane) == at)?;
             let y = top + i as f32 * pitch;
             let x = axis.x(f64::from(clip.start_tick))..=axis.x(end_tick(clip));
             Some(Rect::from_x_y_ranges(x, y..=y + pitch))
@@ -1983,6 +1989,8 @@ fn move_clips(song: &mut Song, moves: &[(ClipRef, (usize, usize))]) -> Vec<ClipR
             let (Some(mut clip), Some(to)) = (clip, lane_mut(song, channel, lane)) else {
                 return r;
             };
+            // Moved for good: it shows where it now is.
+            clip.file.shown_on = None;
             if to.clips.iter().any(|c| c.id == clip.id) {
                 to.last_clip_id += 1;
                 clip.id = to.last_clip_id;
@@ -1993,6 +2001,58 @@ fn move_clips(song: &mut Song, moves: &[(ClipRef, (usize, usize))]) -> Vec<ClipR
             ClipRef { channel, lane, id }
         })
         .collect()
+}
+
+/// The track (channel, lane) clip `r` shows on in the playlist: the free playlist's ([`ClipFileState::shown_on`]) while
+/// that track is there, else its own. It plays on its own track wherever it shows.
+///
+/// [`ClipFileState::shown_on`]: crate::song::ClipFileState::shown_on
+pub(crate) fn shown(song: &Song, r: ClipRef) -> (usize, usize) {
+    let on = find(song, r).and_then(|c| c.file.shown_on);
+    shown_track(song, on, (r.channel, r.lane))
+}
+
+/// The track a clip on track `own` whose `shown_on` is `on` shows on ([`shown`]).
+fn shown_track(song: &Song, on: Option<(i32, u16)>, own: (usize, usize)) -> (usize, usize) {
+    on.and_then(|(id, lane)| {
+        let channel = song.channels.iter().position(|c| c.id == id)?;
+        let lane = usize::from(lane);
+        (lane < song.channels[channel].lanes.len()).then_some((channel, lane))
+    })
+    .unwrap_or(own)
+}
+
+/// Every clip of `song` with the track it shows on ([`shown`]).
+fn all_shown(song: &Song) -> Vec<(ClipRef, (usize, usize), &Clip)> {
+    let mut all = Vec::new();
+    for (channel, ch) in song.channels.iter().enumerate() {
+        for (lane, l) in ch.lanes.iter().enumerate() {
+            for clip in &l.clips {
+                let r = ClipRef {
+                    channel,
+                    lane,
+                    id: clip.id,
+                };
+                let at = shown_track(song, clip.file.shown_on, (channel, lane));
+                all.push((r, at, clip));
+            }
+        }
+    }
+    all
+}
+
+/// The free playlist shows clip `r` on track (`channel`, `lane`): its own track is none.
+pub(crate) fn show_on(song: &mut Song, r: ClipRef, (channel, lane): (usize, usize)) {
+    let on = match (channel, lane) == (r.channel, r.lane) {
+        true => None,
+        false => song
+            .channels
+            .get(channel)
+            .and_then(|c| Some((c.id, u16::try_from(lane).ok()?))),
+    };
+    if let Some(clip) = find_mut(song, r) {
+        clip.file.shown_on = on;
+    }
 }
 
 fn lane_mut(song: &mut Song, channel: usize, lane: usize) -> Option<&mut Lane> {
@@ -2731,6 +2791,10 @@ pub fn paste_clips(
             continue;
         };
         let mut copy = clip.clone();
+        // On another track for good: it shows there.
+        if (c, l) != (r.channel, r.lane) {
+            copy.file.shown_on = None;
+        }
         // `as` saturates at the last tick.
         copy.start_tick = (at + f64::from(clip.start_tick - first)).round() as u32;
         target.last_clip_id += 1;
@@ -2743,6 +2807,28 @@ pub fn paste_clips(
         target.clips.push(copy);
     }
     pasted
+}
+
+/// [`paste_clips`], but in the free playlist (`free`) a lone clip goes on its own track and shows on `track`, whatever
+/// its kind ([`show_on`]).
+fn paste(
+    song: &mut Song,
+    clips: &[(ClipRef, LaneKind, Clip)],
+    tick: f64,
+    track: (usize, usize),
+    grid: f64,
+    free: bool,
+) -> Vec<ClipRef> {
+    match (free, clips) {
+        (true, [(r, ..)]) => {
+            let pasted = paste_clips(song, clips, tick, (r.channel, r.lane), grid);
+            for &p in &pasted {
+                show_on(song, p, track);
+            }
+            pasted
+        }
+        _ => paste_clips(song, clips, tick, track, grid),
+    }
 }
 
 /// Removes clip `id`; returns whether it was there.
@@ -5514,6 +5600,54 @@ mod tests {
             Some(Rect::from_min_max(pos2(292.0, 176.0), pos2(420.0, 240.0)))
         );
         assert_eq!(selection_box(&song, &[], &rows, AXIS, 1.0), None);
+    }
+
+    #[test]
+    fn a_clip_shown_on_another_track_boxes_there_and_stays_on_its_own() {
+        // The free playlist: the audio clip shows on the Drums row (y 112 ... 176), its data on its own track.
+        let (mut song, rows) = three_tracks();
+        song.channels[2].lanes[0].add_clip(768, 4.0);
+        let r = ClipRef {
+            channel: 2,
+            lane: 0,
+            id: 1,
+        };
+        show_on(&mut song, r, (1, 0));
+        assert_eq!(shown(&song, r), (1, 0));
+        assert_eq!(
+            selection_box(&song, &[r], &rows, AXIS, 1.0),
+            Some(Rect::from_min_max(pos2(292.0, 112.0), pos2(420.0, 176.0)))
+        );
+        assert_eq!(song.channels[2].lanes[0].clips.len(), 1);
+        // It saves and loads so; a track that is gone is its own again.
+        let read = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+        assert_eq!(shown(&read, r), (1, 0));
+        song.delete_channel(1);
+        let r = ClipRef { channel: 1, ..r };
+        assert_eq!(shown(&song, r), (1, 0));
+        // Back on its own track: nothing kept.
+        song.add_channel(ChannelKind::Drums);
+        show_on(&mut song, r, (2, 0));
+        show_on(&mut song, r, (1, 0));
+        assert_eq!(song.channels[1].lanes[0].clips[0].file.shown_on, None);
+    }
+
+    #[test]
+    fn the_free_playlist_pastes_a_lone_clip_on_its_own_track_shown_on_any() {
+        let (mut song, _) = three_tracks();
+        let clip = song.channels[2].lanes[0].add_clip(0, 4.0).clone();
+        let r = ClipRef {
+            channel: 2,
+            lane: 0,
+            id: 1,
+        };
+        let board = [(r, LaneKind::Audio, clip)];
+        let pasted = paste(&mut song, &board, 512.0, (1, 0), 128.0, true);
+        assert_eq!(pasted, [ClipRef { id: 2, ..r }]);
+        assert_eq!(shown(&song, pasted[0]), (1, 0));
+        // Off: a track of another kind takes nothing, and it goes back on its own track, shown there.
+        let pasted = paste(&mut song, &board, 1024.0, (1, 0), 128.0, false);
+        assert_eq!(shown(&song, pasted[0]), (2, 0));
     }
 
     #[test]

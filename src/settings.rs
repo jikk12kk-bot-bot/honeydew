@@ -221,6 +221,10 @@ pub struct Settings {
     /// `Low-end phone mode` (our own key, 0.0.38): the lighter settings ([`Settings::set_low_end`]). Off by default.
     #[serde(rename = "lowEndMode")]
     pub low_end: bool,
+    /// `Free playlist` (our own key, 0.0.38): a clip dragged or pasted onto another track shows there and keeps playing
+    /// its own instrument ([`crate::ui::clips`]); off, it moves to that track's instrument. Off by default.
+    #[serde(rename = "freePlaylist")]
+    pub free_playlist: bool,
     /// What `Low-end phone mode` changed, given back when it goes off.
     #[serde(rename = "lowEndRestore", skip_serializing_if = "Option::is_none")]
     pub low_end_restore: Option<LowEndRestore>,
@@ -583,6 +587,7 @@ impl Default for Settings {
             midi_clock_sync: false,
             low_end: false,
             low_end_restore: None,
+            free_playlist: false,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
             mcp_wifi: false,
@@ -1289,6 +1294,7 @@ mod tests {
             midi_output: "Synth".into(),
             midi_clock_sync: !d.midi_clock_sync,
             low_end: !d.low_end,
+            free_playlist: !d.free_playlist,
             low_end_restore: Some(LowEndRestore {
                 animations: true,
                 inertia: false,

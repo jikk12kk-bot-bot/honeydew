@@ -1310,6 +1310,15 @@ impl Reader {
                         .ok_or_else(|| FlmError::new(&child.path, FlmErrorKind::TooLarge))?;
                 }
                 // Honeydew's link (`song::links`): a u32.
+                // Honeydew's free playlist track: an i32 channel id, a u16 lane.
+                b"HDSo" => {
+                    if let (Some(id), Some(lane)) =
+                        (child.payload.first_chunk::<4>(), child.payload.get(4..6))
+                    {
+                        let lane = u16::from_le_bytes([lane[0], lane[1]]);
+                        clip.file.shown_on = Some((i32::from_le_bytes(*id), lane));
+                    }
+                }
                 b"HDLk" => {
                     if let Some(id) = child.payload.first_chunk::<4>() {
                         clip.file.link = u32::from_le_bytes(*id);

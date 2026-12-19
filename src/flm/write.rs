@@ -663,6 +663,13 @@ fn write_clip(
         })?;
     }
     // Honeydew's link (`song::links`): FL Studio Mobile skips it, and plays the clip's own copy of the content.
+    // The free playlist's track (`ui::clips::shown`): FL Studio Mobile skips it and shows the clip on its own track.
+    if let Some((channel, lane)) = clip.file.shown_on {
+        writer.chunk(*b"HDSo", |writer| {
+            writer.u32(channel as u32)?;
+            writer.u16(lane)
+        })?;
+    }
     if clip.file.link != 0 {
         writer.chunk(*b"HDLk", |writer| writer.u32(clip.file.link))?;
     }

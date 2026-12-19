@@ -368,7 +368,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 77] = {
+const ROWS: [Row; 78] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -469,6 +469,8 @@ const ROWS: [Row; 77] = {
             "Keyboard in front of pickers",
             Toggle(|s| &mut s.picker_keys),
         ),
+        // FL Studio's desktop playlist (0.0.38).
+        row("Free playlist", Toggle(|s| &mut s.free_playlist)),
         row(
             "Pick modules from a dropdown",
             Toggle(|s| &mut s.module_dropdown),
@@ -1001,6 +1003,14 @@ impl SettingsTab {
                         ui,
                         rect,
                         "NATIVE sound mode only (Android): the smallest buffer the phone plays, for the lowest latency. It may overload the CPU and crackle; the buffer grows by itself when it does.",
+                        None,
+                    );
+                }
+                if row.label == "Free playlist" {
+                    crate::ui::tooltip::tip(
+                        ui,
+                        rect,
+                        "Drag or paste a clip onto any track and it keeps its own sound, as in FL Studio on the desktop. Off: a clip moved to another track plays that track's instrument.",
                         None,
                     );
                 }
@@ -2181,7 +2191,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(4800.0)
+            Self::with_height(4900.0)
         }
 
         fn with_height(height: f32) -> Self {
