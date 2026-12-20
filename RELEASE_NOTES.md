@@ -1,4 +1,4 @@
-# Honeydew 0.0.38 (work in progress): Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, audio warping, Performance mode, Flam and time-signature changes
+# Honeydew 0.0.38 (work in progress): Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, audio warping and pitch editing, Performance mode, Flam and time-signature changes
 
 ## New instrument
 - **Wavetable** (SYNTH): a synth with two wavetable oscillators. Pick a table (Basic, Pulse, Harmonics, Sync, Formant, Fold, Comb, Digital) and sweep Position to morph through its shapes. Each oscillator has octave, semitone and fine tuning and up to 8 detuned unison voices, spread across the stereo field. Add a sub oscillator and noise, shape it with a low, band or high pass filter, and move the position, filter and pitch with a mod envelope and an LFO that can follow the song's tempo. Plays as Poly, Mono or Legato, with glide, pitch bend and the mod wheel.
@@ -37,6 +37,7 @@ Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pit
 
 ## Audio editor
 - **Audio warping.** The audio clip editor has a new **WARP** lane. Tap the waveform to pin the sound under your finger with a marker, then drag the marker: the audio before and after it plays faster or slower to fit, without changing pitch, so you can line a drum hit or a sung word up with the beat. Each part can go up to 4 times faster or slower. Double-tap a marker to remove it. The markers stay when you stretch the whole sample with its length handle; editing that changes the sample's length (insert, delete, trim, duplicate) clears them. FL Studio Mobile plays the sample unwarped.
+- **Pitch editing.** Select part of an audio clip and use the region menu's new pitch items: **Pitch +1** and **Pitch -1** move it a semitone, **Octave up** and **Octave down** a whole octave, without changing its length or timing. **Tune to scale** listens for each sung or played note in the selection and moves the ones off the song's scale (set in the keyboard settings) to the nearest note that is on it. The edges blend in, so there is no click. Like the other region edits, the result is saved as a new sample.
 
 ## Recording
 - **Punch in/out.** Select a range on the playlist ruler and pick **Punch in/out**: the range shows in red on the ruler, and recording keeps only what you play inside it. Start playback before the range to hear the run-up, and audio, notes and recorded control moves start at punch in and stop at punch out (the audio file keeps the whole take). **Remove punch** in the same menu takes it out.

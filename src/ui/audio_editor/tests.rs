@@ -287,6 +287,11 @@ fn the_region_menu_has_the_audio_items_in_two_columns() {
             ("Normalize", 1, 0),
             ("Fade In", 1, 1),
             ("Fade Out", 1, 2),
+            ("Pitch +1", 1, 3),
+            ("Pitch -1", 1, 4),
+            ("Octave up", 1, 5),
+            ("Octave down", 1, 6),
+            ("Tune to scale", 1, 7),
         ]
     );
     assert!(items.iter().all(|i| !i.disabled));

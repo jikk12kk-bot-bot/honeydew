@@ -8,10 +8,13 @@
 
 use honeydew_audio::analysis::{PitchReading, pitch_track};
 use honeydew_audio::sample::SampleData;
+use honeydew_audio::sample_edit::pitch_shift;
+use std::ops::Range;
 
 use crate::song::{ChannelKind, Event, PPQ, Song, SynthKind};
 use crate::ui::audio_editor::Wave;
 use crate::ui::clips::ClipRef;
+use crate::ui::piano_roll::notes::snap_key;
 
 /// Frames between two readings.
 pub const HOP: usize = 256;
@@ -126,6 +129,43 @@ pub fn notes(sample: &SampleData, wave: Wave) -> Vec<Event> {
         .collect();
     events.sort_by_key(Event::pos);
     events
+}
+
+/// The audio editor's `Tune to scale` (0.0.38): each note of the frames `r` of `ch` (sampled at `rate` Hz), found as
+/// `Audio to MIDI` finds them ([`segments`]), moved by whole semitones to the nearest tone of the scale `mask` on `root`
+/// ([`snap_key`]); what lies between notes, and a note already on the scale, stays as it was. Whether anything moved.
+pub fn tune(ch: &mut [Vec<f32>], r: Range<usize>, rate: u32, root: u8, mask: u16) -> bool {
+    let n = ch.first().map_or(0, Vec::len);
+    let r = r.start.min(n)..r.end.min(n);
+    if r.is_empty() || rate == 0 {
+        return false;
+    }
+    let part = |c: &Vec<f32>| -> std::sync::Arc<[f32]> { c[r.clone()].into() };
+    let range = SampleData {
+        sample_rate: rate,
+        left: part(&ch[0]),
+        right: ch.get(1).map(part),
+        meta: Default::default(),
+    };
+    let mono: Vec<f32> = match &range.right {
+        Some(right) => (range.left.iter().zip(right.iter()))
+            .map(|(l, r)| 0.5 * (l + r))
+            .collect(),
+        None => range.left.to_vec(),
+    };
+    let readings = pitch_track(&mono, rate as f32, HOP);
+    let onsets = honeydew_audio::slicer::detect(&range, ONSETS);
+    let min_frames = (MIN_SECONDS * f64::from(rate)).round() as usize;
+    let mut moved = false;
+    for (start, end, key, _) in segments(&readings, &onsets, min_frames) {
+        let by = i32::from(snap_key(key, root, mask)) - i32::from(key);
+        if by != 0 {
+            let at = r.start + start..(r.start + end).min(r.end);
+            pitch_shift(ch, at, f64::from(by), rate);
+            moved = true;
+        }
+    }
+    moved
 }
 
 /// Puts `events`, the notes of audio clip `r`, on a new MiniSynth channel at the end, in a clip placed as `r` is.
@@ -247,5 +287,34 @@ mod tests {
         assert_eq!(key, 57);
         assert!((i64::from(pos) - i64::from(PPQ)).abs() <= 16, "{pos}");
         assert!((len_beats - 2.0).abs() < 0.15, "{len_beats}");
+    }
+
+    #[test]
+    fn tune_to_scale_moves_an_off_scale_note_to_the_nearest_tone_and_keeps_the_rest() {
+        let rate = 48_000u32;
+        let tone = |hz: f32, n: usize| -> Vec<f32> {
+            (0..n)
+                .map(|i| 0.5 * (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin())
+                .collect()
+        };
+        let median = |x: &[f32]| {
+            let mut hz: Vec<f32> = (pitch_track(x, rate as f32, HOP).into_iter())
+                .map(|r| r.hz)
+                .filter(|&h| h > 0.0)
+                .collect();
+            hz.sort_by(f32::total_cmp);
+            hz[hz.len() / 2]
+        };
+        let major = crate::song::scales::SCALE_MASKS[0];
+        // A#4 (key 70) in C major: A4 and B4 are as near; the lower wins.
+        let mut ch = vec![tone(466.16, rate as usize)];
+        assert!(tune(&mut ch, 0..rate as usize, rate, 0, major));
+        let hz = median(&ch[0][4_800..43_200]);
+        assert!((hz - 440.0).abs() < 440.0 * 0.02, "{hz}");
+        // A4 is in the scale: nothing moves.
+        let a4 = vec![tone(440.0, rate as usize)];
+        let mut same = a4.clone();
+        assert!(!tune(&mut same, 0..rate as usize, rate, 0, major));
+        assert_eq!(same, a4);
     }
 }

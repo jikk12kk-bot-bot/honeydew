@@ -22,7 +22,8 @@
 //!   if the ratio changed, one undo step that re-stretches the sample and turns SYNC on ([`Action::Stretch`]).
 //! - **Ruler tap.** Hides the point selection; while playing it stops (the app's playhead rule), else it seeks only
 //!   before the content end, or with a loop length of 0.
-//! - **Region menu** ([`region::audio_items`]): an [`Action::Region`]. [`apply`] makes its envelope part on the current
+//! - **Region menu** ([`region::audio_items`], with the pitch items `Pitch ±1`, `Octave up/down` and `Tune to scale`):
+//!   an [`Action::Region`]. [`apply`] makes its envelope part on the current
 //!   lane; the app makes that with its audio part, one edit, once the edited sample is saved (`app/audio_edit.rs`).
 //! - **Gestures** on the current lane (the shared law, [`gesture::is_long`] and [`gesture::left_calm`]): a tap on empty
 //!   grid deselects, else adds a point; a touch on a point (1.25 U) binds and drags it once it leaves the calm zone, a

@@ -323,3 +323,31 @@ fn frame_at_clamps_negative_and_non_finite_input_to_frame_0() {
     assert_eq!(f(0.0, 0.0, 1.0), 0, "0 / 0");
     assert_eq!(f(1.0, 120.0, 0.0), 0, "speed 0");
 }
+
+#[test]
+fn pitch_shift_moves_a_range_by_semitones_at_its_length_and_leaves_the_rest() {
+    use honeydew_audio::sample_edit::{PITCH_FADE, pitch_shift};
+    let rate = 44_100;
+    // One second of 220 Hz, mono.
+    let tone: Vec<f32> = (0..rate)
+        .map(|i| (std::f32::consts::TAU * 220.0 * i as f32 / rate as f32).sin() * 0.5)
+        .collect();
+    let mut ch = vec![tone.clone()];
+    let r = 11_025..33_075;
+    pitch_shift(&mut ch, r.clone(), 12.0, rate as u32);
+    assert_eq!(ch[0].len(), tone.len(), "the length stays");
+    assert_eq!(ch[0][..r.start], tone[..r.start]);
+    assert_eq!(ch[0][r.end..], tone[r.end..]);
+    // An octave up: twice the zero crossings in the middle of the range, within 5 %.
+    let crossings = |x: &[f32]| x.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+    let mid = r.start + PITCH_FADE + 2_000..r.end - PITCH_FADE - 2_000;
+    let ratio = crossings(&ch[0][mid.clone()]) as f64 / crossings(&tone[mid]) as f64;
+    assert!((ratio - 2.0).abs() < 0.1, "{ratio}");
+    // No step at the seams: the fade starts from the frame that was there.
+    assert_eq!(ch[0][r.start], tone[r.start]);
+    // Zero semitones, or an empty range, change nothing.
+    let mut same = vec![tone.clone()];
+    pitch_shift(&mut same, r.clone(), 0.4, rate as u32);
+    pitch_shift(&mut same, 30..30, 5.0, rate as u32);
+    assert_eq!(same[0], tone);
+}

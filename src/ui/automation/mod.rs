@@ -1480,6 +1480,8 @@ fn region_op(pts: &mut Vec<Point>, op: RegionOp, range: TimeRange, p: u32, loop_
         | RegionOp::Normalize
         | RegionOp::FadeIn
         | RegionOp::FadeOut
+        | RegionOp::Pitch(_)
+        | RegionOp::TuneToScale
         | RegionOp::Section
         | RegionOp::Meter(_)
         | RegionOp::Punch(_) => {}

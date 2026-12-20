@@ -101,6 +101,12 @@ pub enum RegionOp {
     Normalize,
     FadeIn,
     FadeOut,
+    /// The audio editor's pitch items (0.0.38): the range this many semitones up (or down), at its length
+    /// ([`honeydew_audio::sample_edit::pitch_shift`]).
+    Pitch(i8),
+    /// The audio editor's `Tune to scale` (0.0.38): each note sung or played in the range moved to the song's nearest
+    /// scale tone ([`crate::app`]'s audio edit).
+    TuneToScale,
     /// The playlist's own last item (#80): the range's song section, in its dialog ([`crate::ui::sections`]).
     Section,
     /// The playlist's own column (0.0.38): this many beats a bar from the bar line nearest the range's start on, or
@@ -155,7 +161,8 @@ pub fn items(
 
 /// The audio clip editor's region menu for `range` with the playhead at tick `playhead`: column 0 `Deselect`, `Insert
 /// silence`, `Duplicate`, `Copy to playhead`, `Move to playhead`, `Clear`, `Delete space`, `Trim selection`; column 1
-/// `Normalize`, `Fade In`, `Fade Out`. The playhead items are enabled as in [`items`].
+/// `Normalize`, `Fade In`, `Fade Out`, and the pitch items `Pitch +1`, `Pitch -1`, `Octave up`, `Octave down`, `Tune to
+/// scale`. The playhead items are enabled as in [`items`].
 pub fn audio_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<RegionOp>> {
     use RegionOp::*;
     let cols: [&[(RegionOp, &'static str)]; 2] = [
@@ -173,6 +180,11 @@ pub fn audio_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<Reg
             (Normalize, "Normalize"),
             (FadeIn, "Fade In"),
             (FadeOut, "Fade Out"),
+            (Pitch(1), "Pitch +1"),
+            (Pitch(-1), "Pitch -1"),
+            (Pitch(12), "Octave up"),
+            (Pitch(-12), "Octave down"),
+            (TuneToScale, "Tune to scale"),
         ],
     ];
     let outside = playhead.is_some_and(|p| !range.contains(p));
@@ -374,6 +386,8 @@ fn apply<T: Item>(items: &mut Vec<T>, op: RegionOp, range: TimeRange, playhead: 
         | RegionOp::Normalize
         | RegionOp::FadeIn
         | RegionOp::FadeOut
+        | RegionOp::Pitch(_)
+        | RegionOp::TuneToScale
         | RegionOp::Section
         | RegionOp::Meter(_)
         | RegionOp::Punch(_) => {}

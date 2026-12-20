@@ -2847,8 +2847,13 @@ impl HoneydewApp {
                     }
                     _ => None,
                 };
+                let played = app.playing;
                 let overlay_navs =
                     (self.slots).overlays(&mut self.nav.overlays, ui, &mut app, escape, corner);
+                // An overlay's play (Performance mode's first launch) comes after the transport's buttons drew.
+                if app.playing && !played {
+                    self.main_screen.playing = true;
+                }
                 app.settings.rack_tab_place = tab_place.get();
                 // The Displayer's background, now that the side rack drew in the views' layer too, and its window lifted
                 // over the overlays (0.0.26).
@@ -6740,9 +6745,9 @@ mod tests {
         ] {
             assert_eq!(rig.color_of(item), Some(dim), "{item}");
         }
-        // Standing on the CTRL button (x 669..725, on the panel's top), eight rows of 1.25 U: a disabled item (`Add
+        // Standing on the CTRL button (x 669..725, on the panel's top), nine rows of 1.25 U: a disabled item (`Add
         // automation track`, row 3) does nothing.
-        rig.click(pos2(697.0, PANEL_TOP - 4.5 * 40.0));
+        rig.click(pos2(697.0, PANEL_TOP - 5.5 * 40.0));
         assert_eq!(rig.overlays(), [Overlay::CtrlMenu]);
         // A tap outside closes it and reaches nothing below.
         rig.click(E4);
