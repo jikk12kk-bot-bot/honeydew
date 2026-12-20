@@ -20,6 +20,7 @@ use eframe::egui::{
 };
 
 use super::{AppCtx, Nav};
+use crate::flm::chunk::ContentPath;
 use crate::metrics::FontSize;
 use crate::song::meter::Meter;
 use crate::song::{Clip, LaneKind, PPQ, Song};
@@ -257,9 +258,10 @@ pub fn rows(song: &Song) -> Vec<Row> {
 
 /// Whether two clips of a lane play the same: the same events, loop, offset and length, and the same sample.
 pub fn same(a: &Clip, b: &Clip) -> bool {
-    let sound = |c: &Clip| {
+    type Sound<'a> = (&'a String, &'a Option<ContentPath>, [f32; 11], &'a Vec<(f32, f32)>);
+    fn sound(c: &Clip) -> Option<Sound<'_>> {
         (c.file.sample.as_deref()).map(|s| (&s.name, &s.file.path, s.params, &s.file.warp))
-    };
+    }
     a.events == b.events
         && a.loop_len_beats == b.loop_len_beats
         && a.offset_beats == b.offset_beats
