@@ -48,6 +48,9 @@ enum Phase {
     Separating(usize, usize),
 }
 
+/// The worker's end: the stems' names (the model's) and audio, or why it failed (empty when cancelled).
+type Outcome = Result<(Vec<String>, Vec<SampleData>), String>;
+
 /// A separation under way.
 pub(super) struct Separating {
     /// The clip's channel's id and the clip, by its place when it was picked.
@@ -58,7 +61,7 @@ pub(super) struct Separating {
     phase: Arc<Mutex<Phase>>,
     cancel: Arc<AtomicBool>,
     /// The stems' names (the model's) and audio, or why it failed (empty when cancelled).
-    done: Receiver<Result<(Vec<String>, Vec<SampleData>), String>>,
+    done: Receiver<Outcome>,
 }
 
 /// Where the stems' files go once placed: the separated clip, the source channel's id and the files, in stem order.
@@ -257,7 +260,7 @@ fn run(
     sample: &SampleData,
     phase: &Mutex<Phase>,
     cancel: &AtomicBool,
-) -> Result<(Vec<String>, Vec<SampleData>), String> {
+) -> Outcome {
     let tell = |p: Phase| *phase.lock().unwrap_or_else(|e| e.into_inner()) = p;
     if !path.is_file() {
         tell(Phase::Downloading(0, 0));

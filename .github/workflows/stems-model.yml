@@ -34,7 +34,8 @@ jobs:
         run: |
           exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
           python tools/stems/clip.py clip.wav
-          python -c "from spleeter.separator import Separator; Separator('spleeter:4stems').separate_to_file('clip.wav', 'ref')"
+          # Spleeter takes its models from the repository GITHUB_REPOSITORY names: Actions sets it to this one.
+          GITHUB_REPOSITORY=deezer/spleeter python -c "from spleeter.separator import Separator; Separator('spleeter:4stems').separate_to_file('clip.wav', 'ref')"
           ls -la ref/clip pretrained_models/4stems
       - name: Convert
         run: |
