@@ -117,9 +117,7 @@ impl HoneydewApp {
                 (total > 0).then(|| (done as f64 / total as f64) as f32),
             ),
             Phase::Loading => (SEPARATING, Some(0.0)),
-            Phase::Separating(done, total) => {
-                (SEPARATING, Some(done as f32 / total.max(1) as f32))
-            }
+            Phase::Separating(done, total) => (SEPARATING, Some(done as f32 / total.max(1) as f32)),
         };
         for overlay in &mut self.nav.overlays {
             if let Overlay::Busy { title: t } = overlay
@@ -247,8 +245,7 @@ impl HoneydewApp {
     }
 
     pub(super) fn close_stems_screen(&mut self) {
-        let screen =
-            |o: &Overlay| matches!(o, Overlay::Busy { title } if title == DOWNLOADING || title == SEPARATING);
+        let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == DOWNLOADING || title == SEPARATING);
         self.nav.overlays.retain(|o| !screen(o));
     }
 }
@@ -412,7 +409,12 @@ mod tests {
         let stem = &ch.lanes[0].clips[0];
         assert_eq!(stem.id, 2, "the id its lane gave it");
         assert_eq!(
-            (stem.start_tick, stem.visible_len_beats, stem.offset_beats, stem.loop_len_beats),
+            (
+                stem.start_tick,
+                stem.visible_len_beats,
+                stem.offset_beats,
+                stem.loop_len_beats
+            ),
             (384, 6.0, 1.5, 8.0)
         );
         assert!(!stem.muted);
