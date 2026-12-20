@@ -332,11 +332,20 @@ impl Net {
                 w: s.w.div_ceil(2),
                 c: layer.bias.len(),
             };
-            let c = conv(&x, s, &layer.weights(), &layer.bias, 5, (out.h, out.w), at_down);
+            let c = conv(
+                &x,
+                s,
+                &layer.weights(),
+                &layer.bias,
+                5,
+                (out.h, out.w),
+                at_down,
+            );
             // The skips and the way up take the convolution's output, before its batch norm.
             x = c.clone();
             layer.norm(&mut x);
-            x.iter_mut().for_each(|v| *v = if *v < 0.0 { 0.2 * *v } else { *v });
+            x.iter_mut()
+                .for_each(|v| *v = if *v < 0.0 { 0.2 * *v } else { *v });
             skips.push((c, out));
             s = out;
         }
@@ -349,7 +358,15 @@ impl Net {
                 w: s.w * 2,
                 c: layer.bias.len(),
             };
-            let mut u = conv(&x, s, &layer.weights(), &layer.bias, 5, (out.h, out.w), at_up);
+            let mut u = conv(
+                &x,
+                s,
+                &layer.weights(),
+                &layer.bias,
+                5,
+                (out.h, out.w),
+                at_up,
+            );
             u.iter_mut().for_each(|v| *v = v.max(0.0));
             layer.norm(&mut u);
             (x, s) = match skips.pop() {
@@ -444,8 +461,7 @@ fn separate_with(
     let nch = channels.len();
     // The signal after a window of silence, as Spleeter reads it; frames run past the end into silence.
     let at = |c: usize, i: usize| -> f64 {
-        (i.checked_sub(FRAME).and_then(|j| channels[c].get(j)))
-            .map_or(0.0, |&v| f64::from(v))
+        (i.checked_sub(FRAME).and_then(|j| channels[c].get(j))).map_or(0.0, |&v| f64::from(v))
     };
     let frames = (n + FRAME).div_ceil(HOP);
     let segments = frames.div_ceil(T);
@@ -613,7 +629,10 @@ mod tests {
     }
 
     fn worst(a: &[f32], b: &[f32]) -> f32 {
-        a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f32::max)
     }
 
     #[test]
@@ -626,12 +645,8 @@ mod tests {
             let progress = |done: usize, of: usize| seen.lock().unwrap().push((done, of));
             // One stem has it all (its estimate far above the other's everywhere): it comes back whole, the bins
             // above F too, and the other silent.
-            let all = |mag: &[f32]| {
-                vec![
-                    mag.iter().map(|m| m + 1.0).collect(),
-                    vec![0.0; mag.len()],
-                ]
-            };
+            let all =
+                |mag: &[f32]| vec![mag.iter().map(|m| m + 1.0).collect(), vec![0.0; mag.len()]];
             let stems =
                 separate_with(&sample, 2, Extension::Average, &all, &progress, &cancel).unwrap();
             let segments = if stereo { 2 } else { 1 };
@@ -668,8 +683,15 @@ mod tests {
         cancel.store(true, Relaxed);
         let all = |mag: &[f32]| vec![mag.to_vec()];
         assert!(
-            separate_with(&tone(100, false), 1, Extension::Average, &all, &|_, _| (), &cancel)
-                .is_none()
+            separate_with(
+                &tone(100, false),
+                1,
+                Extension::Average,
+                &all,
+                &|_, _| (),
+                &cancel
+            )
+            .is_none()
         );
     }
 
