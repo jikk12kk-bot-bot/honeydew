@@ -28,8 +28,8 @@ jobs:
       - name: Spleeter
         run: |
           exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
-          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-          pip install -q spleeter==2.4.2
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg libasound2-dev pkg-config
+          pip install -q spleeter==2.4.2 2>&1 | tail -n 3
       - name: Spleeter's stems of the test clip
         run: |
           exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
