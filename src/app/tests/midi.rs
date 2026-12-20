@@ -276,6 +276,24 @@ fn rec_records_a_linked_move_of_the_recent_control_as_it_does_a_hand_move() {
 }
 
 #[test]
+fn rec_records_no_move_of_the_recent_control_outside_the_punch_range() {
+    let (mut rig, keys) = midi_rig();
+    link(&mut rig, 1, 20, LEVEL);
+    rig.app.recent = Some((rig.app.song.channels[1].id, LEVEL));
+    rig.app.song.punch = Some((64 * 128, 72 * 128));
+    rig.app.settings.count_in = false;
+    rig.app.main_screen.armed = true;
+    rig.frame(vec![]);
+    rig.midi(&keys, &[&[0xB0, 20, 64]]);
+    rig.midi(&keys, &[&[0xB0, 20, 32]]);
+    let lanes = &rig.app.song.channels[1].lanes;
+    assert!(
+        lanes.iter().all(|l| l.target != Some(LEVEL)),
+        "punched out: no automation lane"
+    );
+}
+
+#[test]
 fn rec_records_each_midi_cc_and_the_pitch_bend_in_a_thinned_lane_of_its_own_undone_with_the_notes()
 {
     use crate::song::points::{self, PointKey};

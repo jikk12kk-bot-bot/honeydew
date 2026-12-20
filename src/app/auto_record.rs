@@ -185,7 +185,7 @@ impl AutoRecord {
 impl HoneydewApp {
     /// Records the change `values` (old, new) of `target` on channel `channel` at song tick `tick`
     /// ([`AutoRecord::record`]), with the current lane if it is this channel's; a lane it adds re-keys the tracks.
-    /// Whether the song changed.
+    /// Nothing outside the song's punch range ([`Song::punched`]). Whether the song changed.
     pub(super) fn record_point(
         &mut self,
         channel: usize,
@@ -193,6 +193,10 @@ impl HoneydewApp {
         values: (f32, f32),
         tick: u64,
     ) -> bool {
+        // Outside the punch range (0.0.38) REC keeps no change; the first one inside starts from the value it left.
+        if !self.song.punched(tick) {
+            return false;
+        }
         let current = self.current_track().filter(|&(c, _)| c == channel);
         let current = current.map(|(_, lane)| lane);
         let song = &mut self.song;

@@ -36,7 +36,7 @@ Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pit
 - **Audio warping.** The audio clip editor has a new **WARP** lane. Tap the waveform to pin the sound under your finger with a marker, then drag the marker: the audio before and after it plays faster or slower to fit, without changing pitch, so you can line a drum hit or a sung word up with the beat. Each part can go up to 4 times faster or slower. Double-tap a marker to remove it. The markers stay when you stretch the whole sample with its length handle; editing that changes the sample's length (insert, delete, trim, duplicate) clears them. FL Studio Mobile plays the sample unwarped.
 
 ## Recording
-- **Punch in/out.** Select a range on the playlist ruler and pick **Punch in/out**: the range shows in red on the ruler, and recording keeps only what you play inside it. Start playback before the range to hear the run-up, and both audio and notes start at punch in and stop at punch out (the audio file keeps the whole take). **Remove punch** in the same menu takes it out.
+- **Punch in/out.** Select a range on the playlist ruler and pick **Punch in/out**: the range shows in red on the ruler, and recording keeps only what you play inside it. Start playback before the range to hear the run-up, and audio, notes and recorded control moves start at punch in and stop at punch out (the audio file keeps the whole take). **Remove punch** in the same menu takes it out.
 - **Comping takes.** Recording audio over a loop puts each pass on a track of its own. Pick the best one with **Use this take** in an audio clip's More menu: that clip plays and the other takes under it are muted. Slice the takes first to build one performance from the best parts of each.
 
 ## Getting started

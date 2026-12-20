@@ -614,6 +614,12 @@ impl Song {
         }
     }
 
+    /// Whether recording keeps what is played at song tick `tick`: inside the punch range, or anywhere without one.
+    pub fn punched(&self, tick: u64) -> bool {
+        self.punch
+            .is_none_or(|(start, end)| (u64::from(start)..u64::from(end)).contains(&tick))
+    }
+
     /// Takes from `current` what is not an edit, onto a song that undo or redo restored (or that a history compares):
     /// the title (a save sets it), the META display title, author and link and the tag fields (the PROJECT tab types
     /// them), the play loop
@@ -622,12 +628,6 @@ impl Song {
     /// GUID), the META@776 lock (PROJECT confirms it "forever") and the project versions. So none of them is ever an undo
     /// step. (Each track's current clip is view state too: the app carries it across a step wherever the step moved the
     /// track, `app/tracks.rs` `carry_current_clips`.)
-    /// Whether recording keeps what is played at song tick `tick`: inside the punch range, or anywhere without one.
-    pub fn punched(&self, tick: u64) -> bool {
-        self.punch
-            .is_none_or(|(start, end)| (u64::from(start)..u64::from(end)).contains(&tick))
-    }
-
     pub fn keep_unedited(&mut self, current: &Song) {
         self.title.clone_from(&current.title);
         (self.file.meta.display_title).clone_from(&current.file.meta.display_title);
