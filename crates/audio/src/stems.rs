@@ -13,7 +13,8 @@
 //! model was trained at 44.1 kHz.
 //!
 //! **`.hdst`** (little-endian): `HDST`, version `u32` (1), the stem count `u32` and each stem's name (`u8` length,
-//! UTF-8), then each stem's U-Net: its six down convolutions (5×5, stride 2), six up (transposed 5×5, stride 2), each
+//! UTF-8), the activation after the down convolutions' batch norms and the one before the up ones' (`u8` each:
+//! [`Activation`]; Spleeter's 4-stems model has ELU for both), then each stem's U-Net: its six down convolutions (5×5, stride 2), six up (transposed 5×5, stride 2), each
 //! a kernel then its bias and its batch norm's folded scale and shift, and the last convolution (4×4, dilation 2) with
 //! its bias. Each tensor is `u8` type (1 = f16, 2 = f32), `u8` rank, each dimension `u32`, then the values; a kernel is
 //! `[ky][kx][in][out]`, a transposed one's as well (the converter, `tools/stems/convert.py`, swaps TensorFlow's).
@@ -64,6 +65,36 @@ pub enum Extension {
     Zeros,
 }
 
+/// A U-Net's activation, as `.hdst` numbers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activation {
+    /// 0: x, and 0.2·x below 0.
+    LeakyRelu,
+    /// 1: max(x, 0).
+    Relu,
+    /// 2: x, and eˣ − 1 below 0.
+    Elu,
+}
+
+impl Activation {
+    fn of(n: u8) -> Option<Self> {
+        Some(match n {
+            0 => Self::LeakyRelu,
+            1 => Self::Relu,
+            2 => Self::Elu,
+            _ => return None,
+        })
+    }
+
+    fn apply(self, x: &mut [f32]) {
+        match self {
+            Self::LeakyRelu => x.iter_mut().for_each(|v| *v = if *v < 0.0 { 0.2 * *v } else { *v }),
+            Self::Relu => x.iter_mut().for_each(|v| *v = v.max(0.0)),
+            Self::Elu => x.iter_mut().for_each(|v| *v = if *v < 0.0 { v.exp_m1() } else { *v }),
+        }
+    }
+}
+
 /// One convolution and what follows it: its kernel (f16 bits, `[ky][kx][in][out]`), bias, and batch norm as a scale
 /// and a shift (none for the last).
 struct Layer {
@@ -89,11 +120,12 @@ impl Layer {
     }
 }
 
-/// One stem's U-Net.
+/// One stem's U-Net and its activations, down and up.
 struct Net {
     down: Vec<Layer>,
     up: Vec<Layer>,
     last: Layer,
+    act: (Activation, Activation),
 }
 
 /// A stem separation model: its stems' names and their U-Nets.
@@ -181,6 +213,8 @@ impl Model {
             r.read_exact(&mut name)?;
             stems.push(String::from_utf8(name).map_err(|_| bad("a stem name that is not text"))?);
         }
+        let act = |n: u8| Activation::of(n).ok_or_else(|| bad("an unknown activation"));
+        let act = (act(u8_of(&mut r)?)?, act(u8_of(&mut r)?)?);
         let mut nets = Vec::with_capacity(n);
         for _ in 0..n {
             let mut down = Vec::with_capacity(FILTERS.len());
@@ -193,7 +227,12 @@ impl Model {
                 .map(|&(cin, cout)| layer(&mut r, 5, cin, cout, true))
                 .collect::<io::Result<Vec<_>>>()?;
             let last = layer(&mut r, 4, 1, 2, false)?;
-            nets.push(Net { down, up, last });
+            nets.push(Net {
+                down,
+                up,
+                last,
+                act,
+            });
         }
         if r.read(&mut [0; 1])? != 0 {
             return Err(bad("more than a stem separation model"));
@@ -344,8 +383,7 @@ impl Net {
             // The skips and the way up take the convolution's output, before its batch norm.
             x = c.clone();
             layer.norm(&mut x);
-            x.iter_mut()
-                .for_each(|v| *v = if *v < 0.0 { 0.2 * *v } else { *v });
+            self.act.0.apply(&mut x);
             skips.push((c, out));
             s = out;
         }
@@ -367,7 +405,7 @@ impl Net {
                 (out.h, out.w),
                 at_up,
             );
-            u.iter_mut().for_each(|v| *v = v.max(0.0));
+            self.act.1.apply(&mut u);
             layer.norm(&mut u);
             (x, s) = match skips.pop() {
                 Some((skip, ss)) => (
@@ -693,6 +731,20 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn activations_bend_below_zero() {
+        let mut x = [-1.0f32, 0.0, 2.0];
+        Activation::LeakyRelu.apply(&mut x);
+        assert_eq!(x, [-0.2, 0.0, 2.0]);
+        let mut x = [-1.0f32, 0.0, 2.0];
+        Activation::Relu.apply(&mut x);
+        assert_eq!(x, [0.0, 0.0, 2.0]);
+        let mut x = [-1.0f32, 0.0, 2.0];
+        Activation::Elu.apply(&mut x);
+        assert_eq!(x, [(-1.0f32).exp_m1(), 0.0, 2.0]);
+        assert_eq!(Activation::of(3), None);
     }
 
     #[test]

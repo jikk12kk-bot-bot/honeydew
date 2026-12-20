@@ -13,6 +13,8 @@ import tensorflow as tf
 STEMS = ["vocals", "drums", "bass", "other"]
 FILTERS = [16, 32, 64, 128, 256, 512]
 UPS = [(512, 256), (512, 128), (256, 64), (128, 32), (64, 16), (32, 1)]
+# `.hdst`'s number for ELU (LeakyReLU 0, ReLU 1).
+ELU = 2
 # Keras' BatchNormalization default.
 EPSILON = 1e-3
 
@@ -38,6 +40,8 @@ def main(src, dst):
     for stem in STEMS:
         b = stem.encode()
         out.write(struct.pack("<B", len(b)) + b)
+    # The activations, down and up: 4stems.json's conv_activation and deconv_activation, ELU (2) both.
+    out.write(struct.pack("<BB", ELU, ELU))
 
     def tensor(arr, kind):
         arr = np.ascontiguousarray(np.asarray(arr).astype("<f2" if kind == 1 else "<f4"))
