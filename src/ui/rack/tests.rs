@@ -4736,3 +4736,19 @@ fn an_fx_chain_marks_the_effects_it_holds() {
     rack.get_mut(chain).unwrap().params[EFFECTS] = 1.0;
     assert_eq!(chained(&rack), [first, second, third]);
 }
+
+/// A chain in a chain is one of its effects, and holds no more than its own chain has left, as the engine runs it.
+#[test]
+fn a_chain_in_a_chain_holds_only_what_is_left_of_the_outer_one() {
+    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    let mut rack = Rack::default();
+    let outer = rack.add(FX_CHAIN);
+    rack.get_mut(outer).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    let inner = rack.add(FX_CHAIN);
+    rack.get_mut(inner).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    let first = rack.add(9);
+    let after = rack.add(11);
+    // The outer holds the inner and the first effect; the inner, cut there, the first alone.
+    assert_eq!(chained(&rack), [inner, first]);
+    assert!(!chained(&rack).contains(&after));
+}

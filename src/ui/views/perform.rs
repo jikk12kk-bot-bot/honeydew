@@ -338,7 +338,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
     let now = ctx.input(|i| i.time);
     let pulse = (0.5 + 0.5 * (now * PULSE).sin()) as f32;
     let accent = c.accent.to_color32();
-    let mut close = top && crate::keymap::pressed(&ctx, "close");
+    let mut close = top && crate::ui::close_pressed(&ctx);
     let mut launches: Vec<(Track, Option<u32>)> = Vec::new();
     let mut stop_all = false;
     let mut waiting = false;

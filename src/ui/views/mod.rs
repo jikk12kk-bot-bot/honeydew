@@ -1259,6 +1259,8 @@ fn covered_by(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui, windows: b
     overlays.iter().any(|o| match o {
         Overlay::Rack(_) => regions.rack.contains(at),
         Overlay::KeyboardSettings => false,
+        // Performance mode's pads cover the content area; the transport and the keys stay the app's.
+        Overlay::Perform => regions.area.contains(at),
         // The Displayer's panel floats over the views' right side with no backdrop.
         Overlay::Displayer => displayer::panel_rect(ui.ctx()).is_some_and(|r| r.contains(at)),
         _ => true,

@@ -885,7 +885,8 @@ fn audio_effect(type_id: u16) -> bool {
 }
 
 /// The modules an FX Chain holds ([`honeydew_audio::fx_chain`]), as the engine runs them: in each rack (the channel's
-/// own, each drum pad's), the audio effects after a chain, as many as it holds; a chain in a chain is one of them.
+/// own, each drum pad's), the audio effects after a chain, as many as it holds; a chain in a chain is one of them, and
+/// holds no more than is left of its own chain (the engine cuts it there).
 pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
     let mut held = Vec::new();
     let mut pads: Vec<Option<u32>> = Vec::new();
@@ -899,21 +900,32 @@ pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
             .chain(pad)
             .filter(|m| audio_effect(m.type_id))
             .collect();
-        for (k, chain) in effects.iter().enumerate() {
-            if chain.type_id != honeydew_audio::fx_chain::FX_CHAIN {
-                continue;
-            }
-            let span = honeydew_audio::fx_chain::count(
-                (chain.params.get(honeydew_audio::fx_chain::EFFECTS).copied()).unwrap_or(0.0),
-            );
-            for module in effects.iter().skip(k + 1).take(span) {
-                if !held.contains(&module.instance_id) {
-                    held.push(module.instance_id);
-                }
-            }
-        }
+        hold(&effects, 0..effects.len(), &mut held);
     }
     held
+}
+
+/// The effects `effects[run]` chains hold, into `held`, as the engine runs them (`playback::PlaybackChannel::run`).
+fn hold(effects: &[&ModuleInstance], run: std::ops::Range<usize>, held: &mut Vec<i32>) {
+    let mut at = run.start;
+    while at < run.end {
+        let chain = effects[at];
+        if chain.type_id != honeydew_audio::fx_chain::FX_CHAIN {
+            at += 1;
+            continue;
+        }
+        let span = honeydew_audio::fx_chain::count(
+            (chain.params.get(honeydew_audio::fx_chain::EFFECTS).copied()).unwrap_or(0.0),
+        );
+        let inner = at + 1..(at + 1 + span).min(run.end);
+        for module in &effects[inner.clone()] {
+            if !held.contains(&module.instance_id) {
+                held.push(module.instance_id);
+            }
+        }
+        hold(effects, inner.clone(), held);
+        at = inner.end;
+    }
 }
 
 /// Whether module type `type_id` is one of Honeydew's own instruments (the Wavetable, MIDI Out).
