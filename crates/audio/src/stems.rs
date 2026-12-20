@@ -88,9 +88,13 @@ impl Activation {
 
     fn apply(self, x: &mut [f32]) {
         match self {
-            Self::LeakyRelu => x.iter_mut().for_each(|v| *v = if *v < 0.0 { 0.2 * *v } else { *v }),
+            Self::LeakyRelu => x
+                .iter_mut()
+                .for_each(|v| *v = if *v < 0.0 { 0.2 * *v } else { *v }),
             Self::Relu => x.iter_mut().for_each(|v| *v = v.max(0.0)),
-            Self::Elu => x.iter_mut().for_each(|v| *v = if *v < 0.0 { v.exp_m1() } else { *v }),
+            Self::Elu => x
+                .iter_mut()
+                .for_each(|v| *v = if *v < 0.0 { v.exp_m1() } else { *v }),
         }
     }
 }
