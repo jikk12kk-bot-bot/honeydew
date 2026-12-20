@@ -652,7 +652,9 @@ fn menu_items(reset: bool, menu: ParamMenu, fine_tune: bool) -> Vec<PopupItem<Me
         .into_iter())
     .chain(reset.then(|| PopupItem::new(MenuAction::Input, 0, 0, "Input value…")));
     // Rows 1…4 are the CTRL menu's first four, row 5 its last.
-    let fine_tune = ctrl_menu::ITEMS.last().filter(|_| fine_tune);
+    let fine_tune = (ctrl_menu::ITEMS.iter())
+        .find(|(action, _)| *action == CtrlAction::FineTune)
+        .filter(|_| fine_tune);
     let links = (ctrl_menu::ITEMS[..4].iter().chain(fine_tune))
         .filter(|_| bound)
         .map(|&(action, label)| PopupItem {

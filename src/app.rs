@@ -67,6 +67,8 @@ mod plugins;
 mod tracks;
 mod typed;
 mod versions;
+// Performance mode's engine (0.0.38).
+mod perform;
 // A song load on the web waits for its bundled sounds.
 mod bundle_wait;
 // Live editing in a Playground session (web only).
@@ -1023,8 +1025,8 @@ impl HoneydewApp {
         if solo.is_none() {
             self.preview = None;
         }
-        // Saved playback waits while SOLO CLIP plays (0.0.33), from this engine on.
-        crate::audio_engine::saved::set_paused(self.preview.is_some());
+        // Saved playback waits while SOLO CLIP plays (0.0.33), from this engine on, and in Performance mode.
+        crate::audio_engine::saved::set_paused(self.preview.is_some() || self.slots.perform.active);
         // A take's clip stays out of playback while it records.
         let song = solo.or_else(|| self.note_record.without_take(&self.song));
         let song = song.as_ref().unwrap_or(&self.song);
@@ -1146,6 +1148,10 @@ impl HoneydewApp {
 
     /// The loop the engine plays: Preview's ([`preview::engine_loop`]) while it is on, else the song's play loop.
     fn engine_loop(&self) -> Option<(u32, u32)> {
+        // Performance mode loops each launched clip itself.
+        if self.slots.perform.active {
+            return None;
+        }
         match self.preview.and_then(|key| key.clip(&self.song)) {
             Some(clip) => preview::engine_loop(clip, self.song.play_loop),
             None => self.song.play_loop,
@@ -1400,8 +1406,13 @@ impl HoneydewApp {
         );
     }
 
-    /// What the engine plays while Preview is on: the previewed clip alone ([`preview::solo`]).
+    /// What the engine plays while Preview is on: the previewed clip alone ([`preview::solo`]); in Performance mode
+    /// the clips launched ([`views::perform::song`]).
     fn solo(&self) -> Option<Song> {
+        let perform = &self.slots.perform;
+        if perform.active {
+            return Some(views::perform::song(&self.song, &perform.perform));
+        }
         self.preview.and_then(|key| preview::solo(&self.song, key))
     }
 
@@ -3148,6 +3159,7 @@ impl HoneydewApp {
         // The current track's current clip, whatever the view shows, after this frame's edits, undo and track change.
         let current = (self.main_screen.clips).clip_for(&self.song, self.selected_channel);
         self.preview(ctx, actions.preview, current.map(ClipKey::from), tick);
+        self.perform_mode(tick);
         self.live_lane();
         // Channel params moved go into the undo history once no pointer is down and a burst of linked MIDI CC moves has
         // ended: once per gesture, not per frame, and before the channel may go.
@@ -3380,6 +3392,8 @@ mod tests {
     mod new_song;
     mod new_template;
     mod peer_live;
+    // Performance mode (0.0.38).
+    mod perform;
     mod performance_monitor;
     mod picker_rules;
     mod preview;

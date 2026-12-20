@@ -1,6 +1,6 @@
-//! The `•••` CTRL menu of the transport bar: an inverted popup of eight items acting on the most recently touched
+//! The `•••` CTRL menu of the transport bar: an inverted popup of nine items acting on the most recently touched
 //! parameter, the "recent control", but for `Add MIDI CC track…` and `Add Pitch Bend track`, which act on the selected
-//! channel. Disabled items stay in place, dimmed.
+//! channel, and `Performance mode` (0.0.38, always enabled), which opens it. Disabled items stay in place, dimmed.
 //!
 //! An item is enabled when its condition holds **and** the caller lists it as implemented: [`IMPLEMENTED`], every
 //! item now: the three MIDI CC link items, the four automation items and `Fine tune control`
@@ -29,10 +29,12 @@ pub enum CtrlAction {
     AddPitchTrack,
     LinkRecentControl,
     FineTune,
+    /// `Performance mode` (0.0.38): opens it ([`crate::ui::views::perform`]). Not about the recent control.
+    Perform,
 }
 
-/// Its first four rows are also the parameter menu's rows 1…4, its last the parameter menu's `Fine tune control`.
-pub(crate) const ITEMS: [(CtrlAction, &str); 8] = [
+/// Its first four rows are also the parameter menu's rows 1…4, its `Fine tune control` the parameter menu's last.
+pub(crate) const ITEMS: [(CtrlAction, &str); 9] = [
     (CtrlAction::LinkMidiCc, "Link to MIDI CC"),
     (CtrlAction::LinkModWheel, "Link to Mod Wheel"),
     (CtrlAction::UnlinkMidiCc, "Unlink from MIDI CC"),
@@ -41,10 +43,11 @@ pub(crate) const ITEMS: [(CtrlAction, &str); 8] = [
     (CtrlAction::AddPitchTrack, "Add Pitch Bend track"),
     (CtrlAction::LinkRecentControl, "Link to recent control"),
     (CtrlAction::FineTune, "Fine tune control"),
+    (CtrlAction::Perform, "Performance mode"),
 ];
 
 /// The actions the app carries out; the others stay disabled.
-pub const IMPLEMENTED: [CtrlAction; 8] = [
+pub const IMPLEMENTED: [CtrlAction; 9] = [
     CtrlAction::LinkMidiCc,
     CtrlAction::LinkModWheel,
     CtrlAction::UnlinkMidiCc,
@@ -53,6 +56,7 @@ pub const IMPLEMENTED: [CtrlAction; 8] = [
     CtrlAction::AddPitchTrack,
     CtrlAction::LinkRecentControl,
     CtrlAction::FineTune,
+    CtrlAction::Perform,
 ];
 
 /// A press on a control bound to a parameter, or its parameter menu's pick of a CTRL item (which makes the control
@@ -106,6 +110,7 @@ fn allowed(action: CtrlAction, recent: Option<&RecentControl>, main: Option<Lane
             linkable && r.on_current_channel && r.track_automates_other
         }
         CtrlAction::FineTune => r.fine_tune,
+        CtrlAction::Perform => true,
     }
 }
 
@@ -181,7 +186,7 @@ mod tests {
 
     use CtrlAction::*;
 
-    const ALL: [CtrlAction; 8] = [
+    const ALL: [CtrlAction; 9] = [
         LinkMidiCc,
         LinkModWheel,
         UnlinkMidiCc,
@@ -190,6 +195,7 @@ mod tests {
         AddPitchTrack,
         LinkRecentControl,
         FineTune,
+        Perform,
     ];
 
     fn enabled(recent: Option<&RecentControl>) -> Vec<CtrlAction> {
@@ -201,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn eight_items_in_the_spec_order_in_one_column() {
+    fn nine_items_in_the_spec_order_in_one_column() {
         let items = menu_items(None, None, &ALL);
         let cells: Vec<_> = items
             .iter()
@@ -218,6 +224,7 @@ mod tests {
                 (0, 5, "Add Pitch Bend track", Some(AddPitchTrack)),
                 (0, 6, "Link to recent control", Some(LinkRecentControl)),
                 (0, 7, "Fine tune control", Some(FineTune)),
+                (0, 8, "Performance mode", Some(Perform)),
             ]
         );
         assert!(items.iter().all(|i| !i.dot && !i.keep_open && !i.current));
@@ -225,7 +232,8 @@ mod tests {
 
     #[test]
     fn without_a_recent_control_everything_is_disabled() {
-        assert_eq!(enabled(None), []);
+        // `Performance mode` is always there.
+        assert_eq!(enabled(None), [Perform]);
         // But `Add MIDI CC track…` on an instrument or drum channel, and `Add Pitch Bend track` on those or an audio
         // channel: they act on the selected channel.
         let on = |main| -> Vec<_> {
@@ -234,10 +242,10 @@ mod tests {
                 .filter_map(|i| i.id)
                 .collect()
         };
-        assert_eq!(on(LaneKind::Notes), [AddCcTrack, AddPitchTrack]);
-        assert_eq!(on(LaneKind::Drums), [AddCcTrack, AddPitchTrack]);
-        assert_eq!(on(LaneKind::Audio), [AddPitchTrack]);
-        assert_eq!(on(LaneKind::Automation), []);
+        assert_eq!(on(LaneKind::Notes), [AddCcTrack, AddPitchTrack, Perform]);
+        assert_eq!(on(LaneKind::Drums), [AddCcTrack, AddPitchTrack, Perform]);
+        assert_eq!(on(LaneKind::Audio), [AddPitchTrack, Perform]);
+        assert_eq!(on(LaneKind::Automation), [Perform]);
     }
 
     #[test]
@@ -245,7 +253,7 @@ mod tests {
         let plain = RecentControl::default();
         assert_eq!(
             enabled(Some(&plain)),
-            [LinkMidiCc, LinkModWheel, AddAutomationTrack]
+            [LinkMidiCc, LinkModWheel, AddAutomationTrack, Perform]
         );
         let linked = RecentControl {
             cc_linked: true,
@@ -253,7 +261,7 @@ mod tests {
         };
         assert_eq!(
             enabled(Some(&linked)),
-            [LinkMidiCc, LinkModWheel, UnlinkMidiCc, AddAutomationTrack]
+            [LinkMidiCc, LinkModWheel, UnlinkMidiCc, AddAutomationTrack, Perform]
         );
         // A channel MIDI-CC parameter cannot be linked, unlinked or retargeted to.
         let cc = RecentControl {
@@ -263,7 +271,7 @@ mod tests {
             track_automates_other: true,
             fine_tune: true,
         };
-        assert_eq!(enabled(Some(&cc)), [AddAutomationTrack, FineTune]);
+        assert_eq!(enabled(Some(&cc)), [AddAutomationTrack, FineTune, Perform]);
         // Retargeting needs both: the current channel, and an automation track on another parameter.
         for (on_current_channel, track_automates_other, want) in [
             (true, false, false),
@@ -314,14 +322,17 @@ mod tests {
                 .collect()
         };
         let plain = RecentControl::default();
-        assert_eq!(on(&plain), [LinkMidiCc, LinkModWheel, AddAutomationTrack]);
+        assert_eq!(
+            on(&plain),
+            [LinkMidiCc, LinkModWheel, AddAutomationTrack, Perform]
+        );
         let linked = RecentControl {
             cc_linked: true,
             ..plain
         };
         assert_eq!(
             on(&linked),
-            [LinkMidiCc, LinkModWheel, UnlinkMidiCc, AddAutomationTrack]
+            [LinkMidiCc, LinkModWheel, UnlinkMidiCc, AddAutomationTrack, Perform]
         );
         // A channel MIDI-CC pseudo-parameter cannot be linked (the fine tune dialog never supports one; the flag is
         // independent here).
@@ -330,7 +341,7 @@ mod tests {
             fine_tune: true,
             ..linked
         };
-        assert_eq!(on(&cc), [AddAutomationTrack, FineTune]);
+        assert_eq!(on(&cc), [AddAutomationTrack, FineTune, Perform]);
         // `Fine tune control` follows the dialog's support, and so does every item.
         let tunable = RecentControl {
             fine_tune: true,
@@ -428,8 +439,8 @@ mod tests {
         let r = rig.popup_rect().unwrap();
         assert_eq!(r.bottom(), BUTTON.top());
         assert!((r.center().x - BUTTON.center().x).abs() <= 1.0, "{r:?}");
-        // Eight rows of 1.25 U.
-        assert_eq!(r.height(), 8.0 * 40.0);
+        // Nine rows of 1.25 U.
+        assert_eq!(r.height(), 9.0 * 40.0);
         assert!(SCREEN.contains_rect(r));
     }
 
@@ -439,7 +450,7 @@ mod tests {
         items[3].disabled = false;
         let mut rig = Rig::new(items);
         let r = rig.popup_rect().unwrap();
-        // Row 3 of eight: Add automation track.
+        // Row 3 of nine: Add automation track.
         rig.frame_at(Some(pos2(r.center().x, r.top() + 3.5 * 40.0)));
         assert_eq!(rig.picked, [AddAutomationTrack]);
         assert!(!rig.menu.open);

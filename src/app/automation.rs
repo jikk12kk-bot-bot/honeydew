@@ -372,6 +372,7 @@ impl HoneydewApp {
             Some(CtrlAction::LinkModWheel) => self.link_cc(Some(1), tick),
             Some(CtrlAction::UnlinkMidiCc) => self.link_cc(None, tick),
             Some(CtrlAction::FineTune) => self.fine_tune(),
+            Some(CtrlAction::Perform) => self.navigate(Nav::Open(Overlay::Perform)),
             Some(CtrlAction::AddPitchTrack) | None => {}
         }
         // The CC picker's pick: a lane of the CC's channel param.
