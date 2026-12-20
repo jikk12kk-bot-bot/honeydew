@@ -548,7 +548,9 @@ impl Peaks {
         width: usize,
     ) -> &[Vec<(f32, f32)>] {
         let sample = &source.data;
-        let bits: Vec<(u32, u32)> = (warp.iter()).map(|&(s, o)| (s.to_bits(), o.to_bits())).collect();
+        let bits: Vec<(u32, u32)> = (warp.iter())
+            .map(|&(s, o)| (s.to_bits(), o.to_bits()))
+            .collect();
         let hit = (self.key.as_ref()).is_some_and(|(s, w, l, b, n, k)| {
             std::ptr::eq(s.as_ptr(), Arc::as_ptr(sample))
                 && *w == wave
@@ -795,13 +797,19 @@ impl AudioEditor {
         let markers = slot.map_or(&[][..], |s| &s.file.warp[..]);
         if warping && let Some(w) = wave {
             let end = w.end() * f64::from(PPQ);
-            if let Some(new) = self.warp_input(ui, &grid, (axis, origin, snap), markers, end, m, now) {
+            if let Some(new) =
+                self.warp_input(ui, &grid, (axis, origin, snap), markers, end, m, now)
+            {
                 out.push(Action::Warp(new));
             }
         } else {
             (self.warp.press, self.warp.preview) = (None, None);
         }
-        let shown_warp = self.warp.preview.clone().unwrap_or_else(|| markers.to_vec());
+        let shown_warp = self
+            .warp
+            .preview
+            .clone()
+            .unwrap_or_else(|| markers.to_vec());
 
         // 2 … 7 over the grid.
         let gp = ui.painter_at(f.grid);

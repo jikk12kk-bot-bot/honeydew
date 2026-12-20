@@ -56,9 +56,9 @@ mod tape_stop;
 pub mod three_osc;
 pub mod transistor_bass;
 pub mod voice;
+pub mod warp;
 pub mod wav_writer;
 pub mod waveshaper;
-pub mod warp;
 pub mod wavetable;
 
 use biquad::{Biquad, Response, flush};

@@ -184,7 +184,9 @@ impl StretchKey {
         let (mode, ratio, semitones) =
             (file.stretch_mode, file.stretch_ratio, file.pitch_semitones);
         let warp: Vec<_> = match honeydew_audio::warp::warps(&file.warp) {
-            true => (file.warp.iter()).map(|&(s, o)| (s.to_bits(), o.to_bits())).collect(),
+            true => (file.warp.iter())
+                .map(|&(s, o)| (s.to_bits(), o.to_bits()))
+                .collect(),
             false => Vec::new(),
         };
         (mode != 0 || semitones != 0.0 || !warp.is_empty())

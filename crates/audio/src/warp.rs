@@ -79,9 +79,14 @@ pub fn room(markers: &[(f32, f32)], index: usize) -> Option<(f64, f64)> {
         0 => (0.0, 0.0),
         i => (f64::from(markers[i - 1].0), f64::from(markers[i - 1].1)),
     };
-    let (rs, ro) = (markers.get(index + 1)).map_or((1.0, 1.0), |&(s, o)| (f64::from(s), f64::from(o)));
-    let low = (lo + GAP).max(lo + (s - ls) / MOST).max(ro - MOST * (rs - s));
-    let high = (ro - GAP).min(lo + MOST * (s - ls)).min(ro - (rs - s) / MOST);
+    let (rs, ro) =
+        (markers.get(index + 1)).map_or((1.0, 1.0), |&(s, o)| (f64::from(s), f64::from(o)));
+    let low = (lo + GAP)
+        .max(lo + (s - ls) / MOST)
+        .max(ro - MOST * (rs - s));
+    let high = (ro - GAP)
+        .min(lo + MOST * (s - ls))
+        .min(ro - (rs - s) / MOST);
     (low <= high).then_some((low, high))
 }
 

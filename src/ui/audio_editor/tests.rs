@@ -1654,7 +1654,10 @@ fn the_warp_lane_edits_no_envelope() {
     assert!(!apply(&mut s, AT, &points));
     assert!(points::points(clip(&s), key).is_empty());
     assert!(apply(&mut s, AT, &Action::Warp(vec![(0.5, 0.25)])));
-    assert!(!apply(&mut s, AT, &Action::Warp(vec![(0.5, 0.25)])), "no change");
+    assert!(
+        !apply(&mut s, AT, &Action::Warp(vec![(0.5, 0.25)])),
+        "no change"
+    );
 }
 
 #[test]
