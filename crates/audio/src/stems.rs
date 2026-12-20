@@ -581,8 +581,8 @@ mod tests {
         // 5×5 stride 2 on even lengths: one before, two after; tap 1 reads 2·o.
         assert_eq!(at_down(0, 0, 8), None);
         assert_eq!(at_down(0, 1, 8), Some(0));
-        assert_eq!(at_down(3, 4, 8), None);
-        assert_eq!(at_down(3, 3, 8), Some(7));
+        assert_eq!(at_down(3, 3, 8), None);
+        assert_eq!(at_down(3, 2, 8), Some(7));
         // Its transpose onto twice the length: tap 1 lands each input on 2·i.
         assert_eq!(at_up(4, 1, 4), Some(2));
         assert_eq!(at_up(5, 1, 4), None, "odd outputs take the even taps");

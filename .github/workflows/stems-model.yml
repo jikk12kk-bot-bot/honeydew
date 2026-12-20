@@ -27,15 +27,18 @@ jobs:
           python-version: '3.10'
       - name: Spleeter
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
-          pip install spleeter==2.4.2
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          pip install -q spleeter==2.4.2
       - name: Spleeter's stems of the test clip
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
           python tools/stems/clip.py clip.wav
-          spleeter separate -p spleeter:4stems -o ref clip.wav
+          python -c "from spleeter.separator import Separator; Separator('spleeter:4stems').separate_to_file('clip.wav', 'ref')"
           ls -la ref/clip pretrained_models/4stems
       - name: Convert
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
           python tools/stems/convert.py pretrained_models/4stems "$MODEL" > convert.log 2>&1 || { cat convert.log; exit 1; }
           tail -n 80 convert.log
           ls -la "$MODEL"
@@ -44,28 +47,30 @@ jobs:
         with:
           key: stems
       - name: Check against Spleeter
-        id: check
         env:
           HONEYDEW_STEMS_MODEL: ${{ github.workspace }}/honeydew-stems-4.hdst
           HONEYDEW_STEMS_CLIP: ${{ github.workspace }}/clip.wav
           HONEYDEW_STEMS_REF: ${{ github.workspace }}/ref/clip
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
+          set -o pipefail
+          cargo test --release -p honeydew-audio --test stems_model -- --ignored --nocapture 2>&1 | grep -v '^ *Compiling'
+      - name: Report
+        if: always()
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set +e
-          cargo test --release -p honeydew-audio --test stems_model -- --ignored --nocapture > check.log 2>&1
-          status=$?
-          { echo '## stems-model'; echo '```'; grep -E 'read |segment|separated|dB|panicked|test result|^error' check.log | head -c 20000; tail -n 40 convert.log | grep -v '^$'; echo '```'; } > body.md
-          gh api repos/${{ github.repository }}/commits/${{ github.sha }}/comments -F body=@body.md
-          cat check.log | tail -n 60
-          exit $status
+          { echo '## stems-model'; echo '```'; tail -c 30000 "$RUNNER_TEMP/log.txt"; echo '```'; } > body.md
+          gh api repos/${{ github.repository }}/commits/${{ github.sha }}/comments -F body=@body.md > /dev/null
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum "$MODEL" | tee "$MODEL.sha256"
+          info=honeydew-stems-4.txt
+          printf 'bytes %s\nsha256 %s\n' "$(stat -c %s "$MODEL")" "$(sha256sum "$MODEL" | cut -d' ' -f1)" | tee "$info"
           if gh release view "$RELEASE" > /dev/null 2>&1; then
-            gh release upload "$RELEASE" "$MODEL" "$MODEL.sha256" --clobber
+            gh release upload "$RELEASE" "$MODEL" "$info" --clobber
           else
-            gh release create "$RELEASE" "$MODEL" "$MODEL.sha256" --prerelease --target "$GITHUB_SHA" \
+            gh release create "$RELEASE" "$MODEL" "$info" --prerelease --target "$GITHUB_SHA" \
               --title "Stem separation model 1" --notes-file tools/stems/RELEASE.md
           fi

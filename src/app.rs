@@ -78,6 +78,9 @@ pub(crate) mod live;
 mod file_drop;
 // `Freeze Channel` (0.0.31).
 mod freeze;
+// `Separate stems` (0.0.38): its model's download and the separation. Not on the web.
+#[cfg(not(target_arch = "wasm32"))]
+mod stems;
 // The desktop's sound library: its install and the notice at start.
 #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
 mod sounds;
@@ -328,6 +331,11 @@ pub struct HoneydewApp {
     importing: Option<file_drop::Importing>,
     /// `Freeze Channel`'s render under way (`app/freeze.rs`).
     freezing: Option<freeze::Freezing>,
+    /// `Separate stems`' separation under way, and the clip its download question asks for (`app/stems.rs`).
+    #[cfg(not(target_arch = "wasm32"))]
+    separating: Option<stems::Separating>,
+    #[cfg(not(target_arch = "wasm32"))]
+    stems_ask: Option<crate::ui::clips::ClipRef>,
     #[cfg(not(target_arch = "wasm32"))]
     control: Option<control::Bridge>,
     /// MCP's status and the sound edits `revert_sound_edit` can take back (`app/control.rs`).
@@ -425,6 +433,10 @@ impl Default for HoneydewApp {
             gated: Vec::new(),
             importing: None,
             freezing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            separating: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            stems_ask: None,
             #[cfg(not(target_arch = "wasm32"))]
             control: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2441,6 +2453,8 @@ impl HoneydewApp {
         // A slice of the export under way, which stops the transport (`app/export.rs`).
         self.export_slice(ctx);
         self.freeze_slice(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.stems(ctx);
         // The latency calibration's test stops the transport and holds it.
         if matches!(self.calibration, Some(input::Calibrating::Running(_))) {
             self.main_screen.playing = false;

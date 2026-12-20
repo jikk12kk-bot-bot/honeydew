@@ -344,6 +344,8 @@ pub struct Clips {
     /// Issue #64: the clips `Replace sample...` asks about, while it asks (the app keeps it). Each
     /// shows over the question's dim, outlined in `text` ([`message::lift_layer`]); the other clips stay dimmed.
     pub(crate) marked: Vec<ClipRef>,
+    /// `Separate stems` (0.0.38) was picked for this audio clip, for the app to take (`app/stems.rs`).
+    pub(crate) stems: Option<ClipRef>,
 }
 
 /// What a touch-down landed on: a clip (by its body or a handle of the selected one), a track's empty space, or the
@@ -1596,6 +1598,9 @@ impl Clips {
                 _ => false,
             };
         }
+        if result.selected == Some(MoreOp::Stems) {
+            self.stems = Some(first);
+        }
         if result.selected == Some(MoreOp::UseTake) {
             edited |= use_take(app.song, first);
         }
@@ -2078,7 +2083,7 @@ pub(crate) fn find(song: &Song, r: ClipRef) -> Option<&Clip> {
     lane.clips.iter().find(|c| c.id == r.id)
 }
 
-fn find_mut(song: &mut Song, r: ClipRef) -> Option<&mut Clip> {
+pub(crate) fn find_mut(song: &mut Song, r: ClipRef) -> Option<&mut Clip> {
     let lane = lane_mut(song, r.channel, r.lane)?;
     lane.clips.iter_mut().find(|c| c.id == r.id)
 }
@@ -3178,6 +3183,9 @@ pub enum MoreOp {
     TempoMatch,
     /// `Audio to MIDI` (0.0.38): the audio clip's melody on a new synth channel ([`crate::ui::audio_to_midi`]).
     ToMidi,
+    /// `Separate stems` (0.0.38): the audio clip's vocals, drums, bass and the rest, each on a new Audio channel
+    /// (`app/stems.rs`; not on the web).
+    Stems,
     /// Linked clips (`song::links`): a linked copy right after the clip, and leaving the link.
     DuplicateLinked,
     MakeUnique,
@@ -3353,6 +3361,11 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                     (MoreOp::MatchTempo, "Match tempo...", true),
                     (MoreOp::Chop, "Chop...", true),
                     (MoreOp::ToMidi, "Audio to MIDI", true),
+                    (
+                        MoreOp::Stems,
+                        "Separate stems",
+                        !cfg!(target_arch = "wasm32"),
+                    ),
                     (MoreOp::UseTake, "Use this take", true),
                 ]
             }),

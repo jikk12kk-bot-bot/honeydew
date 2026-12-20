@@ -678,6 +678,89 @@ pub fn download_sounds() {
     });
 }
 
+/// The stem separation model's release (0.0.38, `.github/workflows/stems-model.yml`): a pre-release, so that
+/// [`choose`] never takes it for an update. It holds the model ([`STEMS_MODEL`]) and [`STEMS_INFO`].
+pub const STEMS_RELEASE: &str = "stems-1";
+/// The model's file, in the release and in the app data folder's `models` ([`stems_model_path`]).
+pub const STEMS_MODEL: &str = "honeydew-stems-4.hdst";
+/// The model's size and SHA-256, as `bytes <n>` and `sha256 <hex>` lines.
+const STEMS_INFO: &str = "honeydew-stems-4.txt";
+
+/// Where the stem model is kept once downloaded: `<app data>/models/<STEMS_MODEL>`. The app does not ship with it.
+pub fn stems_model_path() -> Option<PathBuf> {
+    let dir = crate::ui::main_menu::library::app_data_dir()?;
+    Some(dir.join("models").join(STEMS_MODEL))
+}
+
+/// The size and SHA-256 (lowercase hex) [`STEMS_INFO`] gives.
+fn stems_info(text: &str) -> Option<(u64, String)> {
+    let field = |key: &str| {
+        (text.lines())
+            .filter_map(|l| l.trim().split_once(' '))
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.trim().to_owned())
+    };
+    let bytes = field("bytes")?.parse().ok().filter(|&n| n > 0)?;
+    let sha = field("sha256")?.to_ascii_lowercase();
+    (sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then_some((bytes, sha))
+}
+
+/// The SHA-256 of the file at `path`, lowercase hex.
+fn sha256_hex(path: &Path) -> io::Result<String> {
+    use sha2::Digest;
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    let (mut sha, mut buf) = (sha2::Sha256::new(), vec![0; 1 << 16]);
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+    }
+    Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Downloads the stem model from its release into `to` ([`stems_model_path`]), unless it is there: into `<to>.part`
+/// first, going on from what a download cut short left there, and renamed into place once whole and of the SHA-256
+/// [`STEMS_INFO`] gives; a damaged one is fetched again from its start once. `grown` hears (bytes so far, of bytes).
+/// One at a time; on Android it waits for Wi-Fi as the sound library does. Blocks: call it on a worker.
+pub fn download_stems_model(to: &Path, grown: &dyn Fn(u64, u64)) -> io::Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if to.is_file() {
+        return Ok(());
+    }
+    let dir = to.parent().ok_or(io::ErrorKind::NotFound)?;
+    fs::create_dir_all(dir)?;
+    let base = format!("https://github.com/{REPO}/releases/download/{STEMS_RELEASE}");
+    network_allowed()?;
+    let info_at = dir.join(format!(".{STEMS_INFO}.part"));
+    let _ = fs::remove_file(&info_at);
+    get(&format!("{base}/{STEMS_INFO}"), &info_at, &|_| ())?;
+    let info = fs::read_to_string(&info_at);
+    let _ = fs::remove_file(&info_at);
+    let (bytes, sha) = stems_info(&info?)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no stem model"))?;
+    let part = dir.join(format!("{STEMS_MODEL}.part"));
+    for _ in 0..2 {
+        if size_of(&part) > bytes {
+            fs::remove_file(&part)?;
+        }
+        if size_of(&part) < bytes {
+            network_allowed()?;
+            get(&format!("{base}/{STEMS_MODEL}"), &part, &|n| {
+                grown(n.min(bytes), bytes)
+            })?;
+        }
+        if size_of(&part) == bytes && sha256_hex(&part)? == sha {
+            return fs::rename(&part, to);
+        }
+        fs::remove_file(&part)?;
+    }
+    Err(io::Error::other("The stem model came damaged twice."))
+}
+
 /// How the sound library's download ended, once: `Err` with why it failed.
 pub fn take_sounds_end() -> Option<Result<(), String>> {
     with(|s| {
@@ -842,6 +925,16 @@ fn transfer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stem_models_info_gives_its_size_and_hash() {
+        let sha = "ab".repeat(32);
+        let text = format!("sha256 {}\nbytes 78627988\n", sha.to_uppercase());
+        assert_eq!(stems_info(&text), Some((78_627_988, sha.clone())));
+        assert_eq!(stems_info(&format!("sha256 {sha}")), None, "no size");
+        assert_eq!(stems_info("bytes 12\nsha256 abc"), None, "a short hash");
+        assert_eq!(stems_info(&format!("bytes 0\nsha256 {sha}")), None);
+    }
 
     #[test]
     fn the_sound_library_offered_is_the_newest_this_build_reads_and_never_older_than_its_own() {
