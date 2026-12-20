@@ -49,6 +49,7 @@ pub mod soundfont;
 pub mod spectral;
 pub mod spectral_ceiling;
 pub mod spectral_ducker;
+pub mod stems;
 mod spreader;
 pub mod stream;
 pub mod supersaw;
