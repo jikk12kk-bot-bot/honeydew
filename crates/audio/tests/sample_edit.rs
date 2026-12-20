@@ -339,7 +339,11 @@ fn pitch_shift_moves_a_range_by_semitones_at_its_length_and_leaves_the_rest() {
     assert_eq!(ch[0][..r.start], tone[..r.start]);
     assert_eq!(ch[0][r.end..], tone[r.end..]);
     // An octave up: twice the zero crossings in the middle of the range, within 5 %.
-    let crossings = |x: &[f32]| x.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+    let crossings = |x: &[f32]| {
+        x.windows(2)
+            .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+            .count()
+    };
     let mid = r.start + PITCH_FADE + 2_000..r.end - PITCH_FADE - 2_000;
     let ratio = crossings(&ch[0][mid.clone()]) as f64 / crossings(&tone[mid]) as f64;
     assert!((ratio - 2.0).abs() < 0.1, "{ratio}");
