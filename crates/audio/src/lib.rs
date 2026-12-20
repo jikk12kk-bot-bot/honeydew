@@ -612,7 +612,7 @@ impl AudioEffect {
             }
             fx_chain::FX_CHAIN => (
                 fx_chain::DEFAULTS.to_vec(),
-                Processor::FxChain(Box::new(fx_chain::ChainState::new())),
+                Processor::FxChain(Box::default()),
             ),
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
