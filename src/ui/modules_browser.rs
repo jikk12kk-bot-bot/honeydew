@@ -291,6 +291,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             M(11),
             M(13),
             M(honeydew_audio::freq_shifter::FREQ_SHIFTER),
+            M(honeydew_audio::fx_chain::FX_CHAIN),
             M(honeydew_audio::half_time::HALF_TIME),
             M(honeydew_audio::modulator::MODULATOR),
             M(4),

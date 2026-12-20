@@ -185,6 +185,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::convolution::CONVOLUTION => 9.0,
         honeydew_audio::wavetable::WAVETABLE => 9.0,
         honeydew_audio::midi_out::MIDI_OUT => 5.0,
+        honeydew_audio::fx_chain::FX_CHAIN => 5.0,
         _ => return None,
     })
 }
@@ -875,6 +876,41 @@ pub(crate) fn is_instrument_type(type_id: u16) -> bool {
     instrument(type_id).is_some()
         || type_id == crate::song::plugin::PLUGIN_INSTRUMENT
         || own_instrument(type_id)
+}
+
+/// Whether module type `type_id` runs as an audio effect: what an FX Chain counts ([`chained`]).
+fn audio_effect(type_id: u16) -> bool {
+    type_id == crate::song::plugin::PLUGIN_EFFECT
+        || module_spec(type_id).is_some_and(|s| s.role == Role::Effect)
+}
+
+/// The modules an FX Chain holds ([`honeydew_audio::fx_chain`]), as the engine runs them: in each rack (the channel's
+/// own, each drum pad's), the audio effects after a chain, as many as it holds; a chain in a chain is one of them.
+pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
+    let mut held = Vec::new();
+    let mut pads: Vec<Option<u32>> = Vec::new();
+    for module in &rack.modules {
+        if !pads.contains(&module.pad) {
+            pads.push(module.pad);
+        }
+    }
+    for pad in pads {
+        let effects: Vec<_> = rack.chain(pad).filter(|m| audio_effect(m.type_id)).collect();
+        for (k, chain) in effects.iter().enumerate() {
+            if chain.type_id != honeydew_audio::fx_chain::FX_CHAIN {
+                continue;
+            }
+            let span = honeydew_audio::fx_chain::count(
+                (chain.params.get(honeydew_audio::fx_chain::EFFECTS).copied()).unwrap_or(0.0),
+            );
+            for module in effects.iter().skip(k + 1).take(span) {
+                if !held.contains(&module.instance_id) {
+                    held.push(module.instance_id);
+                }
+            }
+        }
+    }
+    held
 }
 
 /// Whether module type `type_id` is one of Honeydew's own instruments (the Wavetable, MIDI Out).
@@ -1951,6 +1987,7 @@ impl RackPanel {
         let top = header_bottom + (card_gap(u) / 2.0).floor();
         ui.set_clip_rect(outer.intersect(rect.with_min_y(top / ppp)));
         let (mut confirmed, mut held_rect) = (None, None);
+        let chained = chained(&channel.rack);
         // The held card draws last, over a neighbour sliding past it.
         let mut cards: Vec<_> = channel.rack.modules.iter_mut().zip(&f.cards).collect();
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
@@ -1971,6 +2008,15 @@ impl RackPanel {
                 ink,
                 if input { 1 } else { 2 },
             );
+            // A module an FX Chain holds has a bar in the channel colour down its left edge.
+            if chained.contains(&id) {
+                let corner = m.u(CARD_CORNER);
+                let bar = Rect::from_min_max(
+                    card.left_top() + vec2(0.0, corner),
+                    card.left_bottom() + vec2(m.u(0.15), -corner),
+                );
+                ui.painter().rect_filled(bar, 0.0, ink);
+            }
             // The name label's gestures: a double tap is the menu's `Minimize` / `Maximize`, a long press holds the
             // card, and its release lets go.
             let header = edits.header;

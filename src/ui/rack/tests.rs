@@ -4716,3 +4716,23 @@ fn a_modulator_adds_targets_and_clears_each_alone() {
     assert_eq!(of(&modulations, 6), [a], "another Modulator's stays");
     assert!(!clear_all(&mut modulations, 5));
 }
+
+/// An FX Chain holds the audio effects under it, as many as it holds, past an instrument or a note effect between
+/// them, and only in its own rack: a drum pad's modules are not the channel's.
+#[test]
+fn an_fx_chain_marks_the_effects_it_holds() {
+    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    let mut rack = Rack::default();
+    let chain = rack.add(FX_CHAIN);
+    rack.get_mut(chain).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    let first = rack.add(9);
+    let synth = rack.add(0);
+    let second = rack.add(11);
+    let third = rack.add(13);
+    let pad = rack.add(7);
+    rack.get_mut(pad).unwrap().pad = Some(4);
+    assert_eq!(chained(&rack), [first, second]);
+    assert!(!chained(&rack).contains(&synth) && !chained(&rack).contains(&third));
+    rack.get_mut(chain).unwrap().params[EFFECTS] = 1.0;
+    assert_eq!(chained(&rack), [first, second, third]);
+}

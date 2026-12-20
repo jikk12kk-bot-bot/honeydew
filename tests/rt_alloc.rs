@@ -169,6 +169,8 @@ fn engine_render_and_commands_do_not_allocate() {
     ch.rack.add(honeydew_audio::half_time::HALF_TIME);
     // A Beat Gate (0.0.38): its ring is sized at build too, its Pattern switches in the counted render; and a
     // Frequency Shifter.
+    // An FX Chain (0.0.38) holding the two: they go bypassed and back in the counted render.
+    let chain = ch.rack.add(honeydew_audio::fx_chain::FX_CHAIN);
     let beat_gate = ch.rack.add(honeydew_audio::beat_gate::BEAT_GATE);
     let shifter = ch.rack.add(honeydew_audio::freq_shifter::FREQ_SHIFTER);
     // A Convolution Reverb (0.0.38): a new Space builds its response again in the counted render, in pieces.
@@ -212,6 +214,7 @@ fn engine_render_and_commands_do_not_allocate() {
                     engine.set_param(1, shifter, shift, (i % 9) as f32 / 8.0);
                     let space = honeydew_audio::convolution::SPACE as i32;
                     engine.set_param(1, reverb, space, (i % 6) as f32 / 5.0);
+                    engine.set_param(1, chain, 0, ((i / 50) % 2) as f32);
                 }
                 40 => engine.stop(),
                 45 => engine.play(),

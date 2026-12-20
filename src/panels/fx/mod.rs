@@ -56,6 +56,7 @@ pub(super) mod de_esser;
 pub(super) mod denoise;
 pub(super) mod dynamic_eq;
 pub(super) mod freq_shifter;
+pub(super) mod fx_chain;
 pub(super) mod half_time;
 pub(super) mod lemon;
 pub(super) mod midi_out;

@@ -1,4 +1,4 @@
-# Honeydew 0.0.38 (work in progress): Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, Flam and time-signature changes
+# Honeydew 0.0.38 (work in progress): Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, Flam and time-signature changes
 
 ## New instrument
 - **Wavetable** (SYNTH): a synth with two wavetable oscillators. Pick a table (Basic, Pulse, Harmonics, Sync, Formant, Fold, Comb, Digital) and sweep Position to morph through its shapes. Each oscillator has octave, semitone and fine tuning and up to 8 detuned unison voices, spread across the stereo field. Add a sub oscillator and noise, shape it with a low, band or high pass filter, and move the position, filter and pitch with a mod envelope and an LFO that can follow the song's tempo. Plays as Poly, Mono or Legato, with glide, pitch bend and the mod wheel.
@@ -12,6 +12,7 @@
 - **Beat Gate** (MISC): chops and stutters in time with the song. Draw a 16-step volume pattern (gates and chops) and a 16-step time pattern (repeat a step or part of it, half speed, reverse, tape stop), over 1/2 to 4 bars. Pick a preset, and switch patterns per bar with automation. Smooth softens the edges, Mix blends it with the dry sound.
 - **Frequency Shifter** (MISC): shifts every frequency up or down by the same number of Hz (up to 5000 Hz), for metallic, detuned or barber-pole sounds. Feedback (each pass shifts again, for a rising or falling spiral), Stereo (widens by offsetting the right side's shift) and Mix.
 - **Convolution Reverb** (ECHO): a reverb built from a recorded-style room response. Pick the space (Room, Chamber, Hall, Plate, Cathedral, Spring) and set Decay, Pre-delay, Low Cut, High Cut, Width and Mix. It adds under 3 ms of delay. **LOAD IR** plays your own impulse response instead: any audio file from My Files (up to 4 seconds of it), at the same loudness as the built-in spaces. Decay shortens it, and **SPACE** goes back to the built-in spaces.
+- **FX Chain** (MISC): holds the 1 to 8 effects under it in the rack, marked by a bar down their left edge, and runs them as one. Its Enable bypasses them all, and its Mix, Post Gain and Wet Pan blend the whole group with the dry sound, for parallel compression or a reverb-and-delay send in one rack. Save the rack as a preset to reuse the chain.
 
 ## Piano roll
 - **Flam** in the note menu: adds 1 to 4 softer hits just before each selected note. Set the gap in milliseconds and how loud the first hit is.

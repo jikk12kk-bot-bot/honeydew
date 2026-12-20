@@ -14,6 +14,7 @@ mod dynamic_eq;
 mod effects;
 mod effects_24_51;
 mod freq_shifter;
+mod fx_chain;
 mod half_time;
 #[cfg(test)]
 mod inst_rows;
@@ -50,6 +51,8 @@ pub use effects_24_51::snap_echo_delay;
 pub(crate) use effects_24_51::{arp_pattern, arp_steps};
 /// The Frequency Shifter, Honeydew's own effect (`honeydew_audio::freq_shifter`).
 pub use freq_shifter::MODULE as FREQ_SHIFTER;
+/// The FX Chain, Honeydew's own container (`honeydew_audio::fx_chain`).
+pub use fx_chain::MODULE as FX_CHAIN;
 /// Half Time, Honeydew's own effect (`honeydew_audio::half_time`).
 pub use half_time::MODULE as HALF_TIME;
 pub(crate) use instruments::GMSYNTH_WAVESHAPES;
@@ -68,7 +71,7 @@ pub use wavetable::MODULE as WAVETABLE;
 
 /// Honeydew's own single effects and instruments (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
 /// registry, the panels' and the browser's tests read, so a new one is added here once.
-pub static OWN_MODULES: [&ModuleSpec; 12] = [
+pub static OWN_MODULES: [&ModuleSpec; 13] = [
     &DYNAMIC_EQ,
     &MODULATOR,
     &DE_ESSER,
@@ -81,6 +84,7 @@ pub static OWN_MODULES: [&ModuleSpec; 12] = [
     &CONVOLUTION,
     &WAVETABLE,
     &MIDI_OUT,
+    &FX_CHAIN,
 ];
 
 /// What a module does with the signal.

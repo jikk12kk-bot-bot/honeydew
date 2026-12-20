@@ -16,6 +16,7 @@ pub mod dwp;
 pub mod dynamic_eq;
 pub mod flac_writer;
 pub mod freq_shifter;
+pub mod fx_chain;
 pub mod gm_waveshapes;
 pub mod gmsynth;
 pub mod half_time;
@@ -125,6 +126,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         freq_shifter::FREQ_SHIFTER => ("Frequency Shifter", freq_shifter::PARAMS),
         beat_gate::BEAT_GATE => ("Beat Gate", beat_gate::PARAMS),
         convolution::CONVOLUTION => ("Convolution Reverb", convolution::PARAMS),
+        fx_chain::FX_CHAIN => ("FX Chain", fx_chain::PARAMS),
         _ => return None,
     };
     Some(EffectInfo {
@@ -608,6 +610,10 @@ impl AudioEffect {
                 let state = convolution::ConvolutionState::new(defaults, sample_rate);
                 (defaults.to_vec(), Processor::Convolution(Box::new(state)))
             }
+            fx_chain::FX_CHAIN => (
+                fx_chain::DEFAULTS.to_vec(),
+                Processor::FxChain(Box::new(fx_chain::ChainState::new())),
+            ),
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
         let mut effect = Self {
@@ -756,6 +762,61 @@ impl AudioEffect {
 
     pub fn parameter(&self, index: usize) -> Option<f32> {
         self.params.get(index).copied()
+    }
+
+    /// An FX Chain's effects: the next this many effects of its rack ([`fx_chain::count`]); `None` for any other
+    /// module.
+    pub fn chain_span(&self) -> Option<usize> {
+        matches!(self.processor, Processor::FxChain(_))
+            .then(|| fx_chain::count(self.params.get(fx_chain::EFFECTS).copied().unwrap_or(0.0)))
+    }
+
+    /// An FX Chain takes a block's input before its effects run (`latency`: theirs added, frames). Whether they run:
+    /// Enable on and Mix ≠ 0; else they are bypassed. Any other module runs nothing here ([`Self::process_keyed`]).
+    pub fn chain_begin(
+        &mut self,
+        left: &[f32],
+        right: &[f32],
+        latency: usize,
+        context: ProcessContext,
+    ) -> Result<bool, EffectError> {
+        if left.len() != right.len() {
+            return Err(EffectError::MismatchedBuffers);
+        }
+        if context.sample_rate != self.sample_rate {
+            return Err(EffectError::InvalidSampleRate);
+        }
+        let Processor::FxChain(state) = &mut self.processor else {
+            return Ok(false);
+        };
+        self.common.fresh = false;
+        state.begin(left, right, latency);
+        let mut peak = MeterSnapshot::default();
+        for (&l, &r) in left.iter().zip(right) {
+            peak.input_peak = peak.input_peak.max(l.abs()).max(r.abs());
+        }
+        self.meter = peak;
+        Ok(self.common.runs(self.params[0] >= 0.5))
+    }
+
+    /// An FX Chain after its effects ran (`runs`, [`Self::chain_begin`]): what they made in `left` and `right` × Post
+    /// Gain, mixed into the dry input by Mix and Wet Pan; bypassed, the dry input alone. Both as late as the effects.
+    pub fn chain_end(&mut self, left: &mut [f32], right: &mut [f32], runs: bool) {
+        let Processor::FxChain(state) = &self.processor else {
+            return;
+        };
+        let (mut peak_left, mut peak_right) = (0.0f32, 0.0f32);
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let dry = state.dry(i);
+            (*l, *r) = if runs {
+                self.common.frame(dry, (*l, *r))
+            } else {
+                dry
+            };
+            peak_left = peak_left.max(l.abs());
+            peak_right = peak_right.max(r.abs());
+        }
+        (self.meter.peak_left, self.meter.peak_right) = (peak_left, peak_right);
     }
 
     /// A Convolution Reverb plays `impulse` in place of its space (`None`: its space), built whole now: off the audio
@@ -1097,6 +1158,8 @@ enum Processor {
     FreqShifter(Box<freq_shifter::FreqShifterState>),
     BeatGate(Box<beat_gate::BeatGateState>),
     Convolution(Box<convolution::ConvolutionState>),
+    /// Runs nothing itself: the playback runs its effects ([`AudioEffect::chain_begin`]).
+    FxChain(Box<fx_chain::ChainState>),
     Monitor,
 }
 
@@ -1148,7 +1211,7 @@ impl Processor {
             Self::FreqShifter(state) => state.refresh(params, sample_rate),
             Self::BeatGate(state) => state.refresh(params, sample_rate),
             Self::Convolution(state) => state.refresh(params, sample_rate),
-            Self::Monitor => {}
+            Self::FxChain(_) | Self::Monitor => {}
         }
     }
 
@@ -1236,7 +1299,7 @@ impl Processor {
             Self::FreqShifter(state) => state.process_frame(l, r),
             Self::BeatGate(state) => state.process_frame(l, r),
             Self::Convolution(state) => state.process_frame(l, r),
-            Self::Monitor => (l, r),
+            Self::FxChain(_) | Self::Monitor => (l, r),
         }
     }
 
@@ -1303,6 +1366,7 @@ impl Processor {
             Self::FreqShifter(state) => state.reset(),
             Self::BeatGate(state) => state.reset(),
             Self::Convolution(state) => state.reset(),
+            Self::FxChain(state) => state.reset(),
             Self::Monitor => {}
         }
     }
