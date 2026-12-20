@@ -895,7 +895,10 @@ pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
         }
     }
     for pad in pads {
-        let effects: Vec<_> = rack.chain(pad).filter(|m| audio_effect(m.type_id)).collect();
+        let effects: Vec<_> = rack
+            .chain(pad)
+            .filter(|m| audio_effect(m.type_id))
+            .collect();
         for (k, chain) in effects.iter().enumerate() {
             if chain.type_id != honeydew_audio::fx_chain::FX_CHAIN {
                 continue;

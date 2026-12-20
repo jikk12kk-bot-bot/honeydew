@@ -6,7 +6,9 @@ use honeydew::sample_cache::SampleCache;
 use honeydew::song::{ChannelKind, ModuleInstance, Song};
 use honeydew_audio::dynamic_eq::{self, band};
 use honeydew_audio::lemon::{self, dynamics, norm, reverb};
-use honeydew_audio::{beat_gate, convolution, de_esser, denoise, freq_shifter, fx_chain, half_time};
+use honeydew_audio::{
+    beat_gate, convolution, de_esser, denoise, freq_shifter, fx_chain, half_time,
+};
 
 /// A song with a Lemon Reverb between two of the song format's own effects and a Lemon Limiter on the master, off
 /// their defaults.

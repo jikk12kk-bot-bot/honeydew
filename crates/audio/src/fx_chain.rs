@@ -25,7 +25,11 @@ const RING: usize = 1 << 17;
 
 /// The effects a chain holds for its [`EFFECTS`] value `v`: 1 to [`MOST`].
 pub fn count(v: f32) -> usize {
-    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let v = if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     1 + (v * (MOST - 1) as f32).round() as usize
 }
 

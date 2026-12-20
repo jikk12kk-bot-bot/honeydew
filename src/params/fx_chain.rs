@@ -13,8 +13,14 @@ static PARAM_SPECS: [P; PARAMS] = {
 };
 
 /// The module. Not in [`super::modules`]: that is the song format's effects.
-pub static MODULE: ModuleSpec =
-    ModuleSpec::effect(f::FX_CHAIN, "FX Chain", "FX Chain", false, &PARAM_SPECS, &[]);
+pub static MODULE: ModuleSpec = ModuleSpec::effect(
+    f::FX_CHAIN,
+    "FX Chain",
+    "FX Chain",
+    false,
+    &PARAM_SPECS,
+    &[],
+);
 
 #[cfg(test)]
 mod tests {

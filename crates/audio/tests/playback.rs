@@ -397,7 +397,10 @@ fn chained(enable: f32, mix: f32) -> f32 {
 #[test]
 fn an_fx_chain_runs_what_it_holds_and_its_enable_and_mix_bypass_it_all() {
     let (both, one) = (chained(1.0, 1.0), chained(0.0, 1.0));
-    assert!(one < 0.9, "the Leveller the chain does not hold runs: {one}");
+    assert!(
+        one < 0.9,
+        "the Leveller the chain does not hold runs: {one}"
+    );
     assert!(both < one * 0.95, "the held one ran too: {both} vs {one}");
     assert_eq!(chained(1.0, 0.0), one);
     let half = chained(1.0, 0.5);
