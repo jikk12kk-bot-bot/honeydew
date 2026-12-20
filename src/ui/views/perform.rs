@@ -15,7 +15,9 @@
 //! where it was launched, looping until its track changes ([`Perform`]). Opening and closing it stop the transport;
 //! the song itself never changes.
 
-use eframe::egui::{self, Align2, Area, Id, Order, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Area, Id, Order, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
+};
 
 use super::{AppCtx, Nav};
 use crate::metrics::FontSize;
@@ -80,7 +82,8 @@ impl Perform {
 
     /// Drops what ended by song tick `tick`.
     pub fn prune(&mut self, tick: u64) {
-        self.segments.retain(|s| s.until.is_none_or(|until| until > tick));
+        self.segments
+            .retain(|s| s.until.is_none_or(|until| until > tick));
     }
 
     /// The clip `track` plays at song tick `tick`.
@@ -166,7 +169,9 @@ pub fn song(song: &Song, perform: &Perform) -> Song {
         let Some(clip) = lane.and_then(|l| l.clips.iter().find(|clip| clip.id == s.clip)) else {
             continue;
         };
-        let end = s.until.unwrap_or(perform.horizon.max(s.from + u64::from(PPQ)));
+        let end = s
+            .until
+            .unwrap_or(perform.horizon.max(s.from + u64::from(PPQ)));
         let Ok(start) = u32::try_from(s.from) else {
             continue;
         };
@@ -365,7 +370,11 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
                     false => (c.control_fill.to_color32(), text),
                 };
                 let held = response.is_pointer_button_down_on();
-                painter.rect_filled(b, m.u(BUTTON_RADIUS), if held { pressed(fill) } else { fill });
+                painter.rect_filled(
+                    b,
+                    m.u(BUTTON_RADIUS),
+                    if held { pressed(fill) } else { fill },
+                );
                 painter.text(b.center(), Align2::CENTER_CENTER, label, font.clone(), ink);
                 if response.clicked() {
                     match main {
@@ -387,7 +396,13 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
             );
             let grid = Rect::from_min_max(pos2(inner.left(), hint.bottom()), inner.max);
             if rows.is_empty() {
-                painter.text(grid.center(), Align2::CENTER_CENTER, EMPTY, font.clone(), text);
+                painter.text(
+                    grid.center(),
+                    Align2::CENTER_CENTER,
+                    EMPTY,
+                    font.clone(),
+                    text,
+                );
                 return;
             }
             // The scroll, kept inside the rows.
@@ -410,7 +425,8 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
             let pads_painter = painter.with_clip_rect(pads_clip);
             for (r, row) in rows.iter().enumerate() {
                 let top = grid.top() + r as f32 * m.u(ROW_H) - state.scroll.y;
-                let band = Rect::from_min_size(pos2(grid.left(), top), vec2(grid.width(), m.u(ROW_H)));
+                let band =
+                    Rect::from_min_size(pos2(grid.left(), top), vec2(grid.width(), m.u(ROW_H)));
                 if !band.intersects(grid) {
                     continue;
                 }
@@ -425,9 +441,11 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
                     pos2(grid.left() + m.u(LABEL_W) - m.u(GAP), band.bottom()),
                 );
                 let name = painter.layout_no_wrap(row.name.clone(), font.clone(), text);
-                clipped
-                    .with_clip_rect(label.intersect(grid))
-                    .galley(pos2(label.left(), mid - name.size().y / 2.0), name, text);
+                clipped.with_clip_rect(label.intersect(grid)).galley(
+                    pos2(label.left(), mid - name.size().y / 2.0),
+                    name,
+                    text,
+                );
                 let playing_clip = state.perform.playing(row.track, tick);
                 let wait = state.perform.waiting(row.track, tick);
                 waiting |= wait.is_some();
@@ -436,15 +454,24 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
                     pos2(grid.left() + m.u(LABEL_W) + m.u(CELL_H) / 2.0, mid),
                     Vec2::splat(m.u(CELL_H)),
                 );
-                let response = ui.interact(stop.intersect(grid), id.with(("stop", r)), Sense::click());
+                let response =
+                    ui.interact(stop.intersect(grid), id.with(("stop", r)), Sense::click());
                 let fill = c.control_fill.to_color32();
                 let held = response.is_pointer_button_down_on();
-                clipped.rect_filled(stop, m.u(CELL_RADIUS), if held { pressed(fill) } else { fill });
+                clipped.rect_filled(
+                    stop,
+                    m.u(CELL_RADIUS),
+                    if held { pressed(fill) } else { fill },
+                );
                 let ink = match playing_clip.is_some() || wait.is_some_and(|(_, c)| c.is_some()) {
                     true => text,
                     false => text.gamma_multiply(DIM_ALPHA),
                 };
-                clipped.rect_filled(Rect::from_center_size(stop.center(), Vec2::splat(m.u(CELL_H) * 0.3)), 0.0, ink);
+                clipped.rect_filled(
+                    Rect::from_center_size(stop.center(), Vec2::splat(m.u(CELL_H) * 0.3)),
+                    0.0,
+                    ink,
+                );
                 if wait.is_some_and(|(_, c)| c.is_none()) {
                     let stroke = Stroke::new(2.0 / m.ppp(), accent.gamma_multiply(pulse));
                     clipped.rect_stroke(stop, m.u(CELL_RADIUS), stroke, StrokeKind::Inside);
@@ -465,16 +492,34 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, top: bool) -
                     }
                     let response = ui.interact(shown, id.with(("pad", r, i)), Sense::click());
                     let lit = playing_clip == Some(*clip);
-                    let fill = if lit { color } else { color.gamma_multiply(IDLE_ALPHA) };
+                    let fill = if lit {
+                        color
+                    } else {
+                        color.gamma_multiply(IDLE_ALPHA)
+                    };
                     let held = response.is_pointer_button_down_on();
-                    pads_painter.rect_filled(cell, m.u(CELL_RADIUS), if held { pressed(fill) } else { fill });
+                    pads_painter.rect_filled(
+                        cell,
+                        m.u(CELL_RADIUS),
+                        if held { pressed(fill) } else { fill },
+                    );
                     if lit {
                         let stroke = Stroke::new(2.0 / m.ppp(), text);
-                        pads_painter.rect_stroke(cell, m.u(CELL_RADIUS), stroke, StrokeKind::Inside);
+                        pads_painter.rect_stroke(
+                            cell,
+                            m.u(CELL_RADIUS),
+                            stroke,
+                            StrokeKind::Inside,
+                        );
                     }
                     if wait.is_some_and(|(_, c)| c == Some(*clip)) {
                         let stroke = Stroke::new(2.0 / m.ppp(), accent.gamma_multiply(pulse));
-                        pads_painter.rect_stroke(cell, m.u(CELL_RADIUS), stroke, StrokeKind::Inside);
+                        pads_painter.rect_stroke(
+                            cell,
+                            m.u(CELL_RADIUS),
+                            stroke,
+                            StrokeKind::Inside,
+                        );
                     }
                     let galley = painter.layout_no_wrap(name.clone(), font.clone(), text);
                     let at = pos2(
@@ -633,6 +678,9 @@ mod tests {
         let version = p.version;
         assert!(!p.extend(HOLD_TICKS / 2));
         assert!(p.extend(HOLD_TICKS / 2 + 1));
-        assert_eq!((p.horizon, p.version), (HOLD_TICKS * 3 / 2 + 1, version + 1));
+        assert_eq!(
+            (p.horizon, p.version),
+            (HOLD_TICKS * 3 / 2 + 1, version + 1)
+        );
     }
 }

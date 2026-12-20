@@ -261,7 +261,13 @@ mod tests {
         };
         assert_eq!(
             enabled(Some(&linked)),
-            [LinkMidiCc, LinkModWheel, UnlinkMidiCc, AddAutomationTrack, Perform]
+            [
+                LinkMidiCc,
+                LinkModWheel,
+                UnlinkMidiCc,
+                AddAutomationTrack,
+                Perform
+            ]
         );
         // A channel MIDI-CC parameter cannot be linked, unlinked or retargeted to.
         let cc = RecentControl {
@@ -332,7 +338,13 @@ mod tests {
         };
         assert_eq!(
             on(&linked),
-            [LinkMidiCc, LinkModWheel, UnlinkMidiCc, AddAutomationTrack, Perform]
+            [
+                LinkMidiCc,
+                LinkModWheel,
+                UnlinkMidiCc,
+                AddAutomationTrack,
+                Perform
+            ]
         );
         // A channel MIDI-CC pseudo-parameter cannot be linked (the fine tune dialog never supports one; the flag is
         // independent here).

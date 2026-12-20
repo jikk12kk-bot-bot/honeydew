@@ -46,7 +46,10 @@ fn performance_mode_launches_clips_at_the_bar_and_closing_gives_the_song_back() 
     assert!(!rig.app.main_screen.playing, "opening stops the song");
     let played = rig.app.solo().expect("Performance mode's engine");
     let clips = played.channels.iter().flat_map(|c| &c.lanes);
-    assert!(clips.into_iter().all(|l| l.clips.is_empty()), "nothing launched yet");
+    assert!(
+        clips.into_iter().all(|l| l.clips.is_empty()),
+        "nothing launched yet"
+    );
     // The song keeps its clips.
     assert_eq!(rig.app.song.channels[2].lanes[0].clips.len(), 2);
 
