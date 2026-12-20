@@ -556,6 +556,9 @@ pub struct SlotFileState {
     pub raw_strc: Raw<Vec<u8>>,
     pub raw_str1: Raw<Vec<u8>>,
     pub raw_stretch_state: Raw<(u8, f64, f64)>,
+    /// Honeydew's own `HDWp` (0.0.38): the warp markers, (source, output) fractions of the sample and of its stretched
+    /// length ([`honeydew_audio::warp`]). FL Studio Mobile plays the sample unwarped.
+    pub warp: Vec<(f32, f32)>,
     /// `PTH1` (v1 `PATH`): the sample, an app- or user-root shorthand; `None` = no sample.
     pub path: Option<ContentPath>,
     /// `PRST` #1: the source path. (`ModuleFileState::preset_path` is the module's `DESC` path; this is PRST's.)
@@ -594,6 +597,7 @@ impl Default for SlotFileState {
             raw_strc: Raw::default(),
             raw_str1: Raw::default(),
             raw_stretch_state: Raw::default(),
+            warp: Vec::new(),
             path: None,
             preset_path: String::new(),
             provenance: String::new(),

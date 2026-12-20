@@ -99,6 +99,8 @@ pub fn every_feature_song() -> Song {
         folder: "My Recordings".into(),
         file: honeydew::song::SlotFileState {
             id: 1,
+            // Warped (0.0.38): its middle plays at a quarter of its length.
+            warp: vec![(0.5, 0.25)],
             ..Default::default()
         },
         ..Default::default()

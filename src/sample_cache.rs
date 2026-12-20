@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock};
 
 use honeydew_audio::builtin_drums::builtin;
 use honeydew_audio::drums::{
-    PadSample, STREAM_FRAMES, Stream, Stretching, stretch, stretch_frames,
+    PadSample, STREAM_FRAMES, Stream, Stretching, stretch_frames, stretch_warped,
 };
 use honeydew_audio::dwp::{self, Zone};
 use honeydew_audio::sample::{DecodeError, MAX_FRAMES, SampleData, decode, decode_with_limit};
@@ -171,9 +171,10 @@ impl StretchJob {
     }
 }
 
-/// A slot's sample with its `STR1` rendered: the sample, the mode, and the bits of the ratio and the semitones.
+/// A slot's sample with its `STR1` rendered: the sample, the mode, the bits of the ratio and the semitones, and those
+/// of its warp markers (`HDWp`, [`honeydew_audio::warp`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct StretchKey(SampleKey, u8, u64, u64);
+struct StretchKey(SampleKey, u8, u64, u64, Vec<(u32, u32)>);
 
 impl StretchKey {
     /// The rendered sample `slot` plays, `None` when its `STR1` changes nothing: mode 0 (no time-stretch) and no
@@ -182,8 +183,12 @@ impl StretchKey {
         let file = &slot.file;
         let (mode, ratio, semitones) =
             (file.stretch_mode, file.stretch_ratio, file.pitch_semitones);
-        (mode != 0 || semitones != 0.0)
-            .then(|| Self(key, mode, ratio.to_bits(), semitones.to_bits()))
+        let warp: Vec<_> = match honeydew_audio::warp::warps(&file.warp) {
+            true => (file.warp.iter()).map(|&(s, o)| (s.to_bits(), o.to_bits())).collect(),
+            false => Vec::new(),
+        };
+        (mode != 0 || semitones != 0.0 || !warp.is_empty())
+            .then(|| Self(key, mode, ratio.to_bits(), semitones.to_bits(), warp))
     }
 }
 
@@ -521,7 +526,7 @@ impl SampleCache {
             self.stretched.insert(key, None);
             return;
         }
-        let mut stretching = Stretching::new(&sample, ratio, semitones);
+        let mut stretching = Stretching::warped(&sample, ratio, semitones, &slot.file.warp);
         let stream = stretching.stream().clone();
         stretching.fill(STREAM_FRAMES);
         self.streams.insert(key.clone(), stream.clone());
@@ -1120,7 +1125,7 @@ impl Refs<'_> {
             return;
         };
         let (ratio, semitones) = str1(slot);
-        let rendered = stretch(&sample, ratio, semitones);
+        let rendered = stretch_warped(&sample, ratio, semitones, &slot.file.warp);
         self.cache.streams.remove(&stretched);
         let fits = pcm_bytes(&rendered) <= self.cache.room();
         (self.cache.stretched).insert(stretched, fits.then(|| Arc::new(rendered)));
@@ -1614,6 +1619,7 @@ pub(crate) mod tests {
     use crate::project_files::mem::MemFiles;
     use crate::song::{ChannelKind, SamplerSlot, Song};
     use honeydew_audio::builtin_drums::builtin;
+    use honeydew_audio::drums::stretch;
 
     fn user(relative: &str) -> ContentPath {
         ContentPath::Shorthand {

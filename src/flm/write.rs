@@ -892,6 +892,16 @@ fn write_slot(
             Ok(())
         })?;
     }
+    // Its warp markers: `f32` source and output fractions, each.
+    if !file.warp.is_empty() {
+        writer.chunk(*b"HDWp", |writer| {
+            for &(source, output) in &file.warp {
+                writer.f32(source)?;
+                writer.f32(output)?;
+            }
+            Ok(())
+        })?;
+    }
     if !file.midi_sends.is_empty() {
         writer.chunk(*b"HDPm", |writer| {
             for send in &file.midi_sends {

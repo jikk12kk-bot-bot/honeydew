@@ -69,6 +69,8 @@ pub(super) struct Pending {
     source: Option<SampleKey>,
     rate: u32,
     channels: Vec<Vec<f32>>,
+    /// The op changes the sample's length: its warp markers no longer pin what they pinned, and go.
+    resized: bool,
     /// The file it is written to.
     target: PathBuf,
     stage: Stage,
@@ -109,9 +111,16 @@ pub fn edit_frames(
     playhead: u32,
 ) -> Option<Vec<Vec<f32>>> {
     let (speed, stretch) = (speed_ratio(slot.params[2]), stretch_of(slot));
+    // Through the warp markers too, as they are drawn (`audio_editor::warped`).
+    let knots = honeydew_audio::warp::knots(&slot.file.warp);
+    let n = sample.frames().max(1) as f64;
     let frame = |tick: u32| {
         let beat = f64::from(tick) / f64::from(PPQ);
-        (frame_at(beat, sample.sample_rate, tempo, speed) as f64 / stretch) as usize
+        let at = frame_at(beat, sample.sample_rate, tempo, speed) as f64 / stretch;
+        match slot.file.warp.is_empty() {
+            true => at as usize,
+            false => (honeydew_audio::warp::source_at(&knots, at / n) * n).max(0.0) as usize,
+        }
     };
     let (s, e, p) = (frame(range.start), frame(range.end), frame(playhead));
     let source: Vec<&[f32]> = (std::iter::once(&sample.left).chain(&sample.right))
@@ -227,10 +236,12 @@ impl HoneydewApp {
             self.sample_failed();
             return None;
         };
+        let resized = channels.first().map(Vec::len) != Some(sample.frames());
         let pending = Pending {
             at,
             source: SampleKey::of_slot(slot),
             rate: sample.sample_rate,
+            resized,
             channels,
             target,
             action,
@@ -318,6 +329,16 @@ impl HoneydewApp {
         // shows): the rebuild loads nothing without an output. Then every clip on it (the edited one, and others a
         // `Replace` changed under them) gets @28 and the loop of its new length, in this same undo step.
         let key = SampleKey::File(file);
+        if p.resized {
+            let slots = (self.song.channels.iter_mut())
+                .flat_map(|c| &mut c.lanes)
+                .filter(|l| l.kind == LaneKind::Audio)
+                .flat_map(|l| &mut l.clips)
+                .filter_map(|c| c.file.sample.as_deref_mut());
+            for slot in slots.filter(|s| SampleKey::of_slot(s) == Some(key.clone())) {
+                slot.file.warp.clear();
+            }
+        }
         let samples = &mut self.audio.samples;
         samples.forget(&key);
         samples.load_live(&self.song, &self.song, &sample_cache::reader(&self.files));

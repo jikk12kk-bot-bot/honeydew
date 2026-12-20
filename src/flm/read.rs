@@ -812,6 +812,18 @@ impl Reader {
                         }
                     }
                 }
+                // Honeydew's own warp markers (`flm::write`), the finite ones, as many as `warp` keeps.
+                b"HDWp" => {
+                    let mut reader = child.reader();
+                    let warp = &mut slot.file.warp;
+                    while let (Ok(source), Ok(output)) = (reader.f32(), reader.f32()) {
+                        let finite = source.is_finite() && output.is_finite();
+                        if finite && warp.len() < honeydew_audio::warp::MARKERS {
+                            self.charge(size_of::<(f32, f32)>(), &child.path)?;
+                            warp.push((source, output));
+                        }
+                    }
+                }
                 b"HDPm" => {
                     let mut reader = child.reader();
                     let sends = &mut slot.file.midi_sends;

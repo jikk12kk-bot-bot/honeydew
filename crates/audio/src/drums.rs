@@ -597,11 +597,23 @@ const SEEK: isize = 256;
 /// change. Never on the audio thread: it allocates and costs about (2·[`SEEK`] + 1)·frames multiply-adds. Ratio
 /// and semitones are clamped to the `STRC` normalized ranges, ×¼…×4 and ±24.
 pub fn stretch(sample: &SampleData, ratio: f64, semitones: f64) -> SampleData {
+    stretch_warped(sample, ratio, semitones, &[])
+}
+
+/// [`stretch`] with warp markers ([`crate::warp`]): each stretch of audio between two of them plays as fast as it
+/// needs to reach the next where it is pinned. The length is [`stretch`]'s.
+pub fn stretch_warped(
+    sample: &SampleData,
+    ratio: f64,
+    semitones: f64,
+    warp: &[(f32, f32)],
+) -> SampleData {
     let (ratio, pitch) = factors(ratio, semitones);
-    if ratio == 1.0 && pitch == 1.0 || sample.frames() == 0 {
+    let warped = crate::warp::warps(warp);
+    if ratio == 1.0 && pitch == 1.0 && !warped || sample.frames() == 0 {
         return sample.clone();
     }
-    Stretching::new(sample, ratio, semitones).finish()
+    Stretching::warped(sample, ratio, semitones, warp).finish()
 }
 
 /// The length in frames of [`stretch`]'s render of `frames` source frames: before anything renders, for a byte budget.
@@ -678,6 +690,8 @@ pub struct Stretching {
     source: (Pitched, Option<Pitched>),
     /// The length factor WSOLA stretches by: ratio·pitch.
     factor: f64,
+    /// The warp's time map ([`crate::warp::knots`]); empty for none.
+    warp: Vec<(f64, f64)>,
     /// The source start of each output grain so far ([`Self::grains`]).
     starts: Vec<isize>,
     meta: SampleMeta,
@@ -688,14 +702,23 @@ impl Stretching {
     /// ([`stretch_frames`]) with nothing written; when that changes nothing (the source itself), all of it written at
     /// once.
     pub fn new(sample: &SampleData, ratio: f64, semitones: f64) -> Self {
+        Self::warped(sample, ratio, semitones, &[])
+    }
+
+    /// [`Self::new`] with warp markers ([`stretch_warped`]).
+    pub fn warped(sample: &SampleData, ratio: f64, semitones: f64, warp: &[(f32, f32)]) -> Self {
         let frames = stretch_frames(sample.frames(), ratio, semitones);
         let (ratio, pitch) = factors(ratio, semitones);
+        let warp = match crate::warp::warps(warp) {
+            true => crate::warp::knots(warp),
+            false => Vec::new(),
+        };
         let stream = Arc::new(Stream::new(
             sample.sample_rate,
             frames,
             sample.right.is_some(),
         ));
-        if ratio == 1.0 && pitch == 1.0 {
+        if ratio == 1.0 && pitch == 1.0 && warp.is_empty() {
             stream.push(&sample.left, sample.right.as_deref());
         }
         // The loop and cues move with the audio, by the length actually rendered, and are fitted
@@ -717,6 +740,7 @@ impl Stretching {
             stream,
             source: (Pitched::new(&sample.left, pitch), right),
             factor: ratio * pitch,
+            warp,
             starts: Vec::with_capacity(frames / (GRAIN / 2) + 2),
             meta,
         }
@@ -738,7 +762,7 @@ impl Stretching {
         // 1): frame o sums grains o/hop and o/hop + 1, in that order. Grains up to `last` read the source up to their
         // nominal start (j·hop/factor − hop) + SEEK + GRAIN.
         let last = (upto - 1) / hop + 1;
-        let reach = ((last + 1) * hop) as f64 / self.factor;
+        let reach = self.source_at((last + 1) * hop).max(0.0);
         let reach = reach as usize + SEEK as usize + GRAIN + 2;
         self.source.0.reach(reach);
         if let Some(right) = &mut self.source.1 {
@@ -767,6 +791,16 @@ impl Stretching {
         self.stream.push(&left, right.as_deref());
     }
 
+    /// The (pitched) source frame output frame `o` plays: `o`/factor, along the warp's time map if any.
+    fn source_at(&self, o: usize) -> f64 {
+        let o = o as f64;
+        if self.warp.is_empty() {
+            return o / self.factor;
+        }
+        let frames = self.stream.frames().max(1) as f64;
+        crate::warp::source_at(&self.warp, o / frames) * frames / self.factor
+    }
+
     /// The source starts of the grains up to `last`: each the nominal j·hop/factor − hop, moved by up to [`SEEK`] to
     /// best continue the grain before it.
     fn grains(&mut self, last: usize) {
@@ -775,7 +809,7 @@ impl Stretching {
         let at = |i: isize| usize::try_from(i).map_or(0.0, |i| data.get(i));
         while self.starts.len() <= last {
             let j = self.starts.len();
-            let nominal = ((j * hop) as f64 / self.factor) as isize - hop as isize;
+            let nominal = self.source_at(j * hop) as isize - hop as isize;
             let Some(&previous) = self.starts.last() else {
                 self.starts.push(nominal);
                 continue;
