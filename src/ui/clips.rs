@@ -3361,11 +3361,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                     (MoreOp::MatchTempo, "Match tempo...", true),
                     (MoreOp::Chop, "Chop...", true),
                     (MoreOp::ToMidi, "Audio to MIDI", true),
-                    (
-                        MoreOp::Stems,
-                        "Separate stems",
-                        cfg!(stem_model),
-                    ),
+                    (MoreOp::Stems, "Separate stems", cfg!(stem_model)),
                     (MoreOp::UseTake, "Use this take", true),
                 ]
             }),

@@ -109,7 +109,11 @@ fn gemm_serial(a: &[f32], b: &[f32], c: &mut [f32], k: usize, n: usize) {
                         a[(i + 3) * k + p],
                     );
                     let brow = &b[p * n + n0..p * n + n1];
-                    let rows = c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()).zip(c3.iter_mut());
+                    let rows = c0
+                        .iter_mut()
+                        .zip(c1.iter_mut())
+                        .zip(c2.iter_mut())
+                        .zip(c3.iter_mut());
                     for ((((x0, x1), x2), x3), &bv) in rows.zip(brow) {
                         *x0 += a0 * bv;
                         *x1 += a1 * bv;
@@ -162,7 +166,8 @@ fn erf(x: f32) -> f32 {
     let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
     let poly = t
         * (0.254_829_592
-            + t * (-0.284_496_736 + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+            + t * (-0.284_496_736
+                + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
     let y = 1.0 - poly * (-x * x).exp();
     (if x < 0.0 { -y } else { y }) as f32
 }
@@ -218,7 +223,10 @@ struct Tensors(HashMap<String, Tensor>);
 impl Tensors {
     /// The tensor `name`, which must be of `shape`.
     fn take(&mut self, name: &str, shape: &[usize]) -> io::Result<Vec<f32>> {
-        let t = self.0.remove(name).ok_or_else(|| bad(&format!("the stem model lacks {name}")))?;
+        let t = self
+            .0
+            .remove(name)
+            .ok_or_else(|| bad(&format!("the stem model lacks {name}")))?;
         if t.shape != shape {
             return Err(bad(&format!("{name} is {:?}, not {shape:?}", t.shape)));
         }
@@ -244,7 +252,11 @@ impl GroupNorm {
     fn apply(&self, x: &mut [f32]) {
         let n = x.len() as f64;
         let mean = x.iter().map(|&v| f64::from(v)).sum::<f64>() / n;
-        let var = x.iter().map(|&v| (f64::from(v) - mean).powi(2)).sum::<f64>() / n;
+        let var = x
+            .iter()
+            .map(|&v| (f64::from(v) - mean).powi(2))
+            .sum::<f64>()
+            / n;
         let inv = 1.0 / (var + f64::from(NORM_EPS)).sqrt();
         let per = x.len() / self.weight.len();
         for (c, row) in x.chunks_exact_mut(per).enumerate() {
@@ -381,7 +393,8 @@ impl Lstm {
                 for q in 0..seqs {
                     let g = &gates[q * g4..(q + 1) * g4];
                     let o = &mut out[(q * len + s) * 2 * h + col..][..h];
-                    let state = (hs[q * h..(q + 1) * h].iter_mut()).zip(&mut cs[q * h..(q + 1) * h]);
+                    let state =
+                        (hs[q * h..(q + 1) * h].iter_mut()).zip(&mut cs[q * h..(q + 1) * h]);
                     for (j, ((hv, cell), o)) in state.zip(o.iter_mut()).enumerate() {
                         let (i, f) = (sigmoid(g[j]), sigmoid(g[h + j]));
                         let (c, og) = (g[2 * h + j].tanh(), sigmoid(g[3 * h + j]));
@@ -498,7 +511,11 @@ fn conv3x3(x: &Map, conv: &Conv) -> Map {
                         };
                         let src = x.at(ci, fy);
                         for (tt, v) in row.iter_mut().enumerate() {
-                            *v = (tt + kx).checked_sub(1).and_then(|s| src.get(s)).copied().unwrap_or(0.0);
+                            *v = (tt + kx)
+                                .checked_sub(1)
+                                .and_then(|s| src.get(s))
+                                .copied()
+                                .unwrap_or(0.0);
                         }
                     }
                 }
@@ -602,7 +619,11 @@ impl ConvLayer {
             for kk in 0..3 {
                 let dst = &mut col[(ci * 3 + kk) * t..][..t];
                 for (tt, v) in dst.iter_mut().enumerate() {
-                    *v = (tt + kk).checked_sub(1).and_then(|s| src.get(s)).copied().unwrap_or(0.0);
+                    *v = (tt + kk)
+                        .checked_sub(1)
+                        .and_then(|s| src.get(s))
+                        .copied()
+                        .unwrap_or(0.0);
                 }
             }
         }
@@ -613,7 +634,11 @@ impl ConvLayer {
         gemm_serial(&self.conv1.weight, &col, &mut a, c * 3, t);
         // GLU, then the depthwise conv.
         let (first, gate) = a.split_at(hidden * t);
-        let g: Vec<f32> = first.iter().zip(gate).map(|(&v, &s)| v * sigmoid(s)).collect();
+        let g: Vec<f32> = first
+            .iter()
+            .zip(gate)
+            .map(|(&v, &s)| v * sigmoid(s))
+            .collect();
         let mut d = vec![0.0f32; hidden * t];
         let per_channel = (self.depthwise.weight.chunks_exact(3)).zip(&self.depthwise.bias);
         for (ch, (w, &bias)) in per_channel.enumerate().take(hidden) {
@@ -647,7 +672,12 @@ impl SdBlock {
         let mut modules = Vec::new();
         let hidden = cout / 4;
         for (b, (&k, &depth)) in BAND_KERNEL.iter().zip(&CONV_DEPTHS).enumerate() {
-            bands.push(Conv::read(t, &format!("{name}.SDlayer.convs.{b}"), [cout, cin, k, 1], cout)?);
+            bands.push(Conv::read(
+                t,
+                &format!("{name}.SDlayer.convs.{b}"),
+                [cout, cin, k, 1],
+                cout,
+            )?);
             let layers = (0..depth)
                 .map(|d| {
                     let l = format!("{name}.conv_modules.{b}.layers.{d}");
@@ -678,7 +708,13 @@ impl SdBlock {
         let split = bands(x.f);
         let mut outs = Vec::with_capacity(3);
         for (b, &(from, to)) in split.iter().enumerate() {
-            let mut band = band_conv(x, (from, to), &self.bands[b], BAND_KERNEL[b], BAND_STRIDE[b]);
+            let mut band = band_conv(
+                x,
+                (from, to),
+                &self.bands[b],
+                BAND_KERNEL[b],
+                BAND_STRIDE[b],
+            );
             // Each frequency row is a sequence along time through the band's module, then GELU.
             let (c, f, t) = (band.c, band.f, band.t);
             let layers = &self.modules[b];
@@ -763,7 +799,13 @@ impl Decoder {
                 let to = if b == 2 { fused.f } else { from + lengths[b] };
                 let band = fused.rows(from, to);
                 from = to;
-                band_up(&band, &self.bands[b], BAND_KERNEL[b], BAND_STRIDE[b], original[b])
+                band_up(
+                    &band,
+                    &self.bands[b],
+                    BAND_KERNEL[b],
+                    BAND_STRIDE[b],
+                    original[b],
+                )
             })
             .collect();
         let out = Map::stack(&parts);
@@ -794,7 +836,13 @@ impl DualPath {
             self.norms[path].apply(&mut y);
             // The sequences: one per time step along frequency, or one per frequency along time.
             let (seqs, len) = if along_frequency { (t, f) } else { (f, t) };
-            let row = |s: usize, step: usize| if along_frequency { (step, s) } else { (s, step) };
+            let row = |s: usize, step: usize| {
+                if along_frequency {
+                    (step, s)
+                } else {
+                    (s, step)
+                }
+            };
             let mut input = vec![0.0f32; seqs * len * c];
             for s in 0..seqs {
                 for step in 0..len {
@@ -901,7 +949,8 @@ impl Model {
         for _ in 0..count {
             let mut name = vec![0; usize::from(u16::from_le_bytes(bytes_of(&mut r)?))];
             r.read_exact(&mut name)?;
-            let name = String::from_utf8(name).map_err(|_| bad("a tensor name that is not text"))?;
+            let name =
+                String::from_utf8(name).map_err(|_| bad("a tensor name that is not text"))?;
             let [kind, rank] = bytes_of::<2>(&mut r)?;
             let shape = (0..rank)
                 .map(|_| u32_of(&mut r).map(|d| d as usize))
@@ -957,7 +1006,12 @@ impl Model {
 
     /// One segment, `[2][len]` normalized samples, through SCNet: each stem's `[2][len]`. `step` hears each of its
     /// [`STEPS`]; `None` once `cancel` is set.
-    fn segment(&self, input: [&[f32]; 2], step: &dyn Fn(), cancel: &AtomicBool) -> Option<Vec<[Vec<f32>; 2]>> {
+    fn segment(
+        &self,
+        input: [&[f32]; 2],
+        step: &dyn Fn(),
+        cancel: &AtomicBool,
+    ) -> Option<Vec<[Vec<f32>; 2]>> {
         let len = input[0].len();
         // Padded at the end to an odd number of hops, so that there is an even number of frames.
         let mut padding = HOP - len % HOP;
@@ -970,7 +1024,12 @@ impl Model {
         // Normalized over everything (PyTorch's unbiased deviation).
         let n = x.data.len() as f64;
         let mean = x.data.iter().map(|&v| f64::from(v)).sum::<f64>() / n;
-        let var = x.data.iter().map(|&v| (f64::from(v) - mean).powi(2)).sum::<f64>() / (n - 1.0);
+        let var = x
+            .data
+            .iter()
+            .map(|&v| (f64::from(v) - mean).powi(2))
+            .sum::<f64>()
+            / (n - 1.0);
         let std = var.sqrt() as f32;
         let (mean, scale) = (mean as f32, 1.0 / (NORM_EPS + std));
         x.data.iter_mut().for_each(|v| *v = (*v - mean) * scale);
@@ -986,7 +1045,11 @@ impl Model {
                 return None;
             }
             layer.apply(&mut x);
-            x = if i % 2 == 0 { rfft_time(&x) } else { irfft_time(&x) };
+            x = if i % 2 == 0 {
+                rfft_time(&x)
+            } else {
+                irfft_time(&x)
+            };
             step();
         }
         for level in &self.decoder {
@@ -1084,7 +1147,11 @@ fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
             let frac = ph as f64 / PHASES as f64;
             (0..taps).map(move |j| {
                 let d = j as f64 - reach as f64 + 1.0 - frac;
-                let s = if d == 0.0 { 1.0 } else { (std::f64::consts::PI * cut * d).sin() / (std::f64::consts::PI * cut * d) };
+                let s = if d == 0.0 {
+                    1.0
+                } else {
+                    (std::f64::consts::PI * cut * d).sin() / (std::f64::consts::PI * cut * d)
+                };
                 let w = 0.5 + 0.5 * (std::f64::consts::PI * d / reach as f64).cos();
                 (cut * s * if d.abs() < reach as f64 { w } else { 0.0 }) as f32
             })
@@ -1122,14 +1189,23 @@ pub fn separate(
     let right = (sample.right.as_deref()).map_or_else(|| left.clone(), |r| resample(r, rate, RATE));
     let len = left.len();
     // Normalized by the mono mix's mean and (unbiased) deviation.
-    let mono: Vec<f64> = left.iter().zip(&right).map(|(&l, &r)| (f64::from(l) + f64::from(r)) / 2.0).collect();
+    let mono: Vec<f64> = left
+        .iter()
+        .zip(&right)
+        .map(|(&l, &r)| (f64::from(l) + f64::from(r)) / 2.0)
+        .collect();
     let mean = mono.iter().sum::<f64>() / len.max(1) as f64;
-    let var = mono.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / len.saturating_sub(1).max(1) as f64;
+    let var =
+        mono.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / len.saturating_sub(1).max(1) as f64;
     let std = var.sqrt();
     let stems = model.stems.len();
     let mut out = vec![[vec![0.0f32; len], vec![0.0f32; len]]; stems];
     if std > 1e-9 {
-        let norm = |c: &[f32]| -> Vec<f32> { c.iter().map(|&v| ((f64::from(v) - mean) / std) as f32).collect() };
+        let norm = |c: &[f32]| -> Vec<f32> {
+            c.iter()
+                .map(|&v| ((f64::from(v) - mean) / std) as f32)
+                .collect()
+        };
         let input = [norm(&left), norm(&right)];
         let stride = ((1.0 - OVERLAP) * SEGMENT as f64) as usize;
         let half = SEGMENT / 2;
@@ -1142,7 +1218,10 @@ pub fn separate(
         for &offset in &offsets {
             let end = (offset + SEGMENT).min(len);
             let piece = end - offset;
-            let mut chunk = [input[0][offset..end].to_vec(), input[1][offset..end].to_vec()];
+            let mut chunk = [
+                input[0][offset..end].to_vec(),
+                input[1][offset..end].to_vec(),
+            ];
             for c in &mut chunk {
                 c.resize(piece.max(SHORTEST), 0.0);
             }
@@ -1243,7 +1322,9 @@ mod tests {
             f: 3,
             t: 4,
         };
-        let weight: Vec<f32> = (0..3 * 2 * 9).map(|i| ((i * 7) % 11) as f32 - 5.0).collect();
+        let weight: Vec<f32> = (0..3 * 2 * 9)
+            .map(|i| ((i * 7) % 11) as f32 - 5.0)
+            .collect();
         let conv = Conv {
             weight: weight.clone(),
             bias: vec![1.0, -1.0, 0.5],
@@ -1256,7 +1337,8 @@ mod tests {
                     for ci in 0..2 {
                         for ky in 0..3 {
                             for kx in 0..3 {
-                                let (fy, tx) = (f as isize + ky as isize - 1, t as isize + kx as isize - 1);
+                                let (fy, tx) =
+                                    (f as isize + ky as isize - 1, t as isize + kx as isize - 1);
                                 if (0..3).contains(&fy) && (0..4).contains(&tx) {
                                     want += weight[((co * 2 + ci) * 3 + ky) * 3 + kx]
                                         * x.data[(ci * 3 + fy as usize) * 4 + tx as usize];
@@ -1273,7 +1355,9 @@ mod tests {
     #[test]
     fn the_time_transform_comes_back() {
         let x = Map {
-            data: (0..3 * 2 * 10).map(|i| ((i * 37) % 17) as f32 - 8.0).collect(),
+            data: (0..3 * 2 * 10)
+                .map(|i| ((i * 37) % 17) as f32 - 8.0)
+                .collect(),
             c: 3,
             f: 2,
             t: 10,
@@ -1308,7 +1392,9 @@ mod tests {
     #[test]
     fn the_stft_comes_back() {
         let n = 3 * NFFT + 77;
-        let wave: Vec<f32> = (0..n).map(|i| (i as f32 * 0.01).sin() * 0.5 + ((i * 7) % 13) as f32 * 0.01).collect();
+        let wave: Vec<f32> = (0..n)
+            .map(|i| (i as f32 * 0.01).sin() * 0.5 + ((i * 7) % 13) as f32 * 0.01)
+            .collect();
         let frames = n / HOP + 1;
         let x = stft([&wave, &wave], n, frames);
         let back = istft(&x, 2, n, n);
@@ -1320,7 +1406,9 @@ mod tests {
     #[test]
     fn resampling_keeps_a_tone() {
         let tone = |rate: u32, n: usize| -> Vec<f32> {
-            (0..n).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / f64::from(rate)).sin() as f32).collect()
+            (0..n)
+                .map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / f64::from(rate)).sin() as f32)
+                .collect()
         };
         let x = tone(48_000, 48_000);
         let y = resample(&x, 48_000, 44_100);
