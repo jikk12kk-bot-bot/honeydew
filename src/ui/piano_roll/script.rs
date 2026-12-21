@@ -11,8 +11,8 @@
 //! the next time (the settings' `pianoRollScript`).
 
 use eframe::egui::{
-    self, Align2, Area, Color32, Context, FontId, Id, Key, LayerId, Modifiers, Order, Rect, RichText,
-    ScrollArea, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
+    self, Align2, Area, Color32, Context, FontId, Id, Key, LayerId, Modifiers, Order, Rect,
+    RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
 use crate::metrics::{FontSize, Metrics};
@@ -131,15 +131,15 @@ pub(crate) struct Clip<'a> {
 /// The note events a script works on: the notes, all of them or the selected ones.
 fn targets(events: &[Event], selected: &[bool], all: bool) -> Vec<bool> {
     (events.iter().enumerate())
-        .map(|(i, e)| {
-            matches!(e, Event::Note { .. }) && (all || selected.get(i) == Some(&true))
-        })
+        .map(|(i, e)| matches!(e, Event::Note { .. }) && (all || selected.get(i) == Some(&true)))
         .collect()
 }
 
 /// `events` with the targets replaced by `notes`: the others in their order, then the script's.
 pub(crate) fn merge(events: &[Event], which: &[bool], notes: &[Note]) -> Vec<Event> {
-    let kept = (events.iter().zip(which)).filter(|(_, w)| !**w).map(|(e, _)| *e);
+    let kept = (events.iter().zip(which))
+        .filter(|(_, w)| !**w)
+        .map(|(e, _)| *e);
     kept.chain(notes.iter().map(|n| n.to_event())).collect()
 }
 
@@ -381,7 +381,13 @@ pub(crate) fn show(
                     font: FontSize::Pt10,
                     fill_off: c.control_fill.to_color32(),
                     text_off: Some(text),
-                    ..dialog::button(id.with(("example", k)), button_rect(at, EXAMPLE_W, m), name, c, m)
+                    ..dialog::button(
+                        id.with(("example", k)),
+                        button_rect(at, EXAMPLE_W, m),
+                        name,
+                        c,
+                        m,
+                    )
                 };
                 if widgets::button(ui, cx, &b, false).clicked() {
                     panel.code = (*code).to_owned();
@@ -471,10 +477,7 @@ fn code_editor(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, code: &mut String) {
                     .desired_width(f32::INFINITY)
                     .desired_rows(1)
                     .lock_focus(true);
-                ui.add_sized(
-                    vec2(ui.available_width(), ui.available_height()),
-                    edit,
-                );
+                ui.add_sized(vec2(ui.available_width(), ui.available_height()), edit);
             });
     });
 }

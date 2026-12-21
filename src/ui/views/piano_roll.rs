@@ -78,7 +78,8 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     roll.graph_tab_shift = app.settings.graph_tab_shift;
     roll.generate_memory = generate::Panel::from_prefs(&app.settings.generate_panel);
     if roll.script_memory != app.settings.piano_roll_script {
-        roll.script_memory.clone_from(&app.settings.piano_roll_script);
+        roll.script_memory
+            .clone_from(&app.settings.piano_roll_script);
     }
     let actions = roll.show(ui, app.regions.editor, &app.cx, app.song, &opts);
     [app.settings.velocity_snap, app.settings.pan_snap] = roll.value_snap;
@@ -88,7 +89,9 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         app.settings.generate_panel = panel.to_prefs();
     }
     if roll.script_memory != app.settings.piano_roll_script {
-        app.settings.piano_roll_script.clone_from(&roll.script_memory);
+        app.settings
+            .piano_roll_script
+            .clone_from(&roll.script_memory);
     }
     let mut ghost = None;
     for action in actions {

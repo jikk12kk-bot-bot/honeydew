@@ -142,10 +142,10 @@
 
 mod compose;
 mod flam;
-pub(crate) mod script;
 pub(crate) mod generate;
 mod humanize;
 pub(crate) mod notes;
+pub(crate) mod script;
 
 use std::hash::{BuildHasher, RandomState};
 
@@ -822,7 +822,11 @@ impl PianoRoll {
         let end = g.x(loop_ticks).max(grid.left());
         let past = (end < grid.right()).then(|| grid.with_min_x(end));
         let ghosts = self.ghosts(song, opts, view, px);
-        let shown_sel = if script_shown { &[][..] } else { &self.selected[..] };
+        let shown_sel = if script_shown {
+            &[][..]
+        } else {
+            &self.selected[..]
+        };
         paint_notes(
             &grid_painter,
             &g,
@@ -2628,7 +2632,12 @@ impl PianoRoll {
 
     /// The Script panel's `Apply`: the clip's `events` as its last run left them, re-sorted, the selection hidden, one
     /// final edit that re-syncs.
-    fn apply_script(&mut self, events: Vec<Event>, song: &mut Song, actions: &mut Vec<PianoRollAction>) {
+    fn apply_script(
+        &mut self,
+        events: Vec<Event>,
+        song: &mut Song,
+        actions: &mut Vec<PianoRollAction>,
+    ) {
         let bpb = song.time_sig.bar_beats();
         let Some(clip) = self.clip_mut(song) else {
             return;
