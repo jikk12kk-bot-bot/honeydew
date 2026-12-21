@@ -3351,7 +3351,12 @@ fn match_tempo(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), bpm: f
 /// lists `Replace sample...` last, which opens the sample picker for every clip playing that sample
 /// ([`crate::ui::views::sample_picker::show_replace`]), then (#91) `Match tempo...` ([`match_tempo`]) and `Chop...`
 /// ([`chop`]). `take`: `Use this take` changes something ([`take_changes`]).
-pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool, take: bool) -> Vec<PopupItem<MoreOp>> {
+pub fn more_items(
+    clips: &[&Clip],
+    playhead: u64,
+    combine: bool,
+    take: bool,
+) -> Vec<PopupItem<MoreOp>> {
     let any = |f: &dyn Fn(&Clip) -> bool| clips.iter().any(|c| f(c));
     let one = (clips.len() == 1).then(|| clips[0]);
     [
@@ -4378,7 +4383,11 @@ mod tests {
             lane: a,
             id: ours,
         };
-        assert_eq!(take_changes(&song, r).len(), 2, "ours unmuted, the take over it muted");
+        assert_eq!(
+            take_changes(&song, r).len(),
+            2,
+            "ours unmuted, the take over it muted"
+        );
         assert!(use_take(&mut song, r));
         let muted = |lane: usize, id: u32| {
             song.channels[1].lanes[lane]

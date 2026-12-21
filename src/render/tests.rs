@@ -799,7 +799,10 @@ fn a_freeze_renders_from_the_channels_first_clip_to_its_last_and_its_tail() {
     let audio = freeze.finish().unwrap();
     let len = audio[0].len();
     assert!(len >= frames(2.0), "the clip's range at least: {len}");
-    assert!(len < frames(2.0) + 2 * RATE as usize, "no song-long trail: {len}");
+    assert!(
+        len < frames(2.0) + 2 * RATE as usize,
+        "no song-long trail: {len}"
+    );
     assert!(
         (0..frames(0.5)).any(|i| audible(&audio, i)),
         "the note plays at the start"

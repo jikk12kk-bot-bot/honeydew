@@ -78,16 +78,27 @@ pub fn batch_held(modules: &[ModuleInstance]) -> Vec<(usize, Vec<usize>)> {
     let refs: Vec<&ModuleInstance> = fx.iter().map(|(_, m)| *m).collect();
     let mut held = Held::new();
     walk(&refs, 0..refs.len(), &mut held);
-    let index = |id: i32| fx.iter().find(|(_, m)| m.instance_id == id).map(|(i, _)| *i);
+    let index = |id: i32| {
+        fx.iter()
+            .find(|(_, m)| m.instance_id == id)
+            .map(|(i, _)| *i)
+    };
     held.into_iter()
-        .filter_map(|(c, members)| Some((index(c)?, members.into_iter().filter_map(|i| index(i)).collect())))
+        .filter_map(|(c, members)| {
+            Some((
+                index(c)?,
+                members.into_iter().filter_map(|i| index(i)).collect(),
+            ))
+        })
         .collect()
 }
 
 impl Rack {
     /// The audio effects of rack `pad`, in order.
     fn effects(&self, pad: Option<u32>) -> Vec<&ModuleInstance> {
-        self.chain(pad).filter(|m| audio_effect(m.type_id)).collect()
+        self.chain(pad)
+            .filter(|m| audio_effect(m.type_id))
+            .collect()
     }
 
     /// Every chain of every rack (the channel's, each drum pad's) and what it holds, as the engine runs them.
@@ -176,7 +187,10 @@ impl Rack {
             let Some(Some(chain)) = ids.get(chain).copied() else {
                 continue;
             };
-            let members = members.iter().filter_map(|&i| ids.get(i).copied().flatten()).collect();
+            let members = members
+                .iter()
+                .filter_map(|&i| ids.get(i).copied().flatten())
+                .collect();
             held.retain(|(c, _)| *c != chain);
             held.push((chain, members));
         }
@@ -278,8 +292,10 @@ impl Rack {
     /// Puts rack `pad`'s modules in the order `seq` (their ids), in the places its modules had among the others'.
     fn reorder(&mut self, pad: Option<u32>, seq: &[i32]) {
         let ours: Vec<bool> = self.modules.iter().map(|m| m.pad == pad).collect();
-        let mut taken: Vec<Option<ModuleInstance>> =
-            std::mem::take(&mut self.modules).into_iter().map(Some).collect();
+        let mut taken: Vec<Option<ModuleInstance>> = std::mem::take(&mut self.modules)
+            .into_iter()
+            .map(Some)
+            .collect();
         let index: HashMap<i32, usize> = (taken.iter().enumerate())
             .filter_map(|(i, m)| Some((m.as_ref()?.instance_id, i)))
             .collect();
@@ -287,7 +303,10 @@ impl Rack {
         let mut out = Vec::with_capacity(taken.len());
         for (i, mine) in ours.iter().enumerate() {
             let from = match mine {
-                true => next.next().and_then(|id| index.get(id).copied()).unwrap_or(i),
+                true => next
+                    .next()
+                    .and_then(|id| index.get(id).copied())
+                    .unwrap_or(i),
                 false => i,
             };
             out.extend(taken[from].take());
@@ -339,13 +358,22 @@ mod tests {
         assert_eq!(held_by(&r, chain), [a]);
         // Up from under the last effect: in, in place.
         assert!(r.step(b, true));
-        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a, b], vec![a, b]));
+        assert_eq!(
+            (order(&r), held_by(&r, chain)),
+            (vec![chain, a, b], vec![a, b])
+        );
         // Up again: past the effect over it, still in.
         assert!(r.step(b, true));
-        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, b, a], vec![b, a]));
+        assert_eq!(
+            (order(&r), held_by(&r, chain)),
+            (vec![chain, b, a], vec![b, a])
+        );
         // The last one down: out, in place; then nothing under it.
         assert!(r.step(a, false));
-        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, b, a], vec![b]));
+        assert_eq!(
+            (order(&r), held_by(&r, chain)),
+            (vec![chain, b, a], vec![b])
+        );
         assert!(!r.step(a, false));
         // The top one up: out over the chain's card.
         assert!(r.step(b, true));
@@ -357,7 +385,10 @@ mod tests {
         let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 1), (FX[1], 0)]);
         let (a, chain, b) = (ids[0], ids[1], ids[2]);
         assert!(r.step(a, false));
-        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a, b], vec![a, b]));
+        assert_eq!(
+            (order(&r), held_by(&r, chain)),
+            (vec![chain, a, b], vec![a, b])
+        );
         // An empty chain: a step down passes it, a step up from just under it goes in.
         let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 0)]);
         let (a, chain) = (ids[0], ids[1]);
@@ -375,22 +406,40 @@ mod tests {
         assert_eq!(order(&r), [chain, b, c, a, synth]);
         assert_eq!(held_by(&r, chain), [b, c]);
         assert!(r.step(chain, false));
-        assert!(r.step(chain, false), "past the instrument, which is no effect");
+        assert!(
+            r.step(chain, false),
+            "past the instrument, which is no effect"
+        );
         assert_eq!(order(&r), [a, synth, chain, b, c]);
         assert_eq!(held_by(&r, chain), [b, c]);
     }
 
     #[test]
     fn nested_chains_are_left_innermost_first_and_joined_outermost_first() {
-        let (mut r, ids) = rack(&[(FX_CHAIN, 3), (FX[0], 0), (FX_CHAIN, 1), (FX[1], 0), (FX[2], 0)]);
+        let (mut r, ids) = rack(&[
+            (FX_CHAIN, 3),
+            (FX[0], 0),
+            (FX_CHAIN, 1),
+            (FX[1], 0),
+            (FX[2], 0),
+        ]);
         let (outer, a, inner, b, c) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
-        assert_eq!((held_by(&r, outer), held_by(&r, inner)), (vec![a, inner, b], vec![b]));
+        assert_eq!(
+            (held_by(&r, outer), held_by(&r, inner)),
+            (vec![a, inner, b], vec![b])
+        );
         assert!(r.step(c, true));
-        assert_eq!((held_by(&r, outer), held_by(&r, inner)), (vec![a, inner, b, c], vec![b]));
+        assert_eq!(
+            (held_by(&r, outer), held_by(&r, inner)),
+            (vec![a, inner, b, c], vec![b])
+        );
         assert!(r.step(c, true));
         assert_eq!(held_by(&r, inner), [b, c]);
         assert!(r.step(c, false));
-        assert_eq!((held_by(&r, outer), held_by(&r, inner)), (vec![a, inner, b, c], vec![b]));
+        assert_eq!(
+            (held_by(&r, outer), held_by(&r, inner)),
+            (vec![a, inner, b, c], vec![b])
+        );
         assert!(r.step(c, false));
         assert_eq!(held_by(&r, outer), [a, inner, b]);
         assert_eq!(order(&r), [outer, a, inner, b, c], "never moved");

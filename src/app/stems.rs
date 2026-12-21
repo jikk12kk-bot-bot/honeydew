@@ -72,7 +72,13 @@ const PAD_SECS: f64 = 1.0;
 /// sample reversed or warped, or is cut by the slot's Length, or the part is most of the sample anyway. `raw` is the
 /// sample as loaded (frames, rate), which is separated; `rendered` it with the slot's stretch and pitch, which the clip
 /// plays at the slot's Speed (its offset is in those beats at `bpm`, after the slot's Sample Start).
-fn cut(clip: &Clip, slot: &SamplerSlot, raw: (usize, u32), rendered: (usize, u32), bpm: f64) -> Option<Cut> {
+fn cut(
+    clip: &Clip,
+    slot: &SamplerSlot,
+    raw: (usize, u32),
+    rendered: (usize, u32),
+    bpm: f64,
+) -> Option<Cut> {
     use honeydew_audio::drums::{LENGTH, SAMPLE_START, SPEED, sample_start_seconds};
     let file = &slot.file;
     if file.reverse || !file.warp.is_empty() || slot.params[LENGTH] > 0.0 {
@@ -99,13 +105,19 @@ fn cut(clip: &Clip, slot: &SamplerSlot, raw: (usize, u32), rendered: (usize, u32
         return None;
     }
     let ends = (plays + visible * spb).min(rendered_secs);
-    let (begin, end) = ((plays - PAD_SECS).max(0.0), (ends + PAD_SECS).min(rendered_secs));
+    let (begin, end) = (
+        (plays - PAD_SECS).max(0.0),
+        (ends + PAD_SECS).min(rendered_secs),
+    );
     if end - begin > 0.9 * rendered_secs {
         return None;
     }
     // Raw frames a rendered second holds.
     let q = raw_secs / rendered_secs * f64::from(raw.1);
-    let (from, to) = ((begin * q).floor() as usize, ((end * q).ceil() as usize).min(raw.0));
+    let (from, to) = (
+        (begin * q).floor() as usize,
+        ((end * q).ceil() as usize).min(raw.0),
+    );
     if from >= to {
         return None;
     }
@@ -278,7 +290,11 @@ impl HoneydewApp {
         let (worker_phase, worker_cancel) = (phase.clone(), cancel.clone());
         std::thread::spawn(move || {
             let part = cut.map(|c| part(&sample, c.from, c.to));
-            let _ = tx.send(run(part.as_ref().unwrap_or(&*sample), &worker_phase, &worker_cancel));
+            let _ = tx.send(run(
+                part.as_ref().unwrap_or(&*sample),
+                &worker_phase,
+                &worker_cancel,
+            ));
         });
         self.stop_edit_sounds();
         self.navigate(Nav::Open(Overlay::Busy {
@@ -432,7 +448,11 @@ mod tests {
         let ch = song.insert_channel(1, ChannelKind::AudioClip).unwrap();
         let clip = song.channels[ch].lanes[0].add_clip(0, 128.0);
         // 10 s into a 60 s sample at 120 BPM (a beat is half a second), 5 s of it.
-        (clip.offset_beats, clip.visible_len_beats, clip.loop_len_beats) = (20.0, 10.0, 128.0);
+        (
+            clip.offset_beats,
+            clip.visible_len_beats,
+            clip.loop_len_beats,
+        ) = (20.0, 10.0, 128.0);
         let clip = clip.clone();
         let mut slot = SamplerSlot::default();
         let at = |secs: f64| (secs * 48_000.0) as usize;
@@ -452,12 +472,27 @@ mod tests {
         // The whole sample: the content repeats, it plays reversed, or it plays most of the sample.
         let mut repeats = clip.clone();
         repeats.loop_len_beats = 24.0;
-        assert_eq!(cut(&repeats, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0), None);
+        assert_eq!(
+            cut(
+                &repeats,
+                &slot,
+                (at(60.0), 48_000),
+                (at(60.0), 48_000),
+                120.0
+            ),
+            None
+        );
         let mut most = clip.clone();
         (most.offset_beats, most.visible_len_beats) = (0.0, 116.0);
-        assert_eq!(cut(&most, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0), None);
+        assert_eq!(
+            cut(&most, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0),
+            None
+        );
         slot.file.reverse = true;
-        assert_eq!(cut(&clip, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0), None);
+        assert_eq!(
+            cut(&clip, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0),
+            None
+        );
     }
 
     #[test]
@@ -469,7 +504,10 @@ mod tests {
             meta: Default::default(),
         };
         let p = part(&sample, 1, 3);
-        assert_eq!((&p.left[..], p.right.as_deref()), (&[1.0, 2.0][..], Some(&[5.0, 6.0][..])));
+        assert_eq!(
+            (&p.left[..], p.right.as_deref()),
+            (&[1.0, 2.0][..], Some(&[5.0, 6.0][..]))
+        );
     }
 
     #[test]

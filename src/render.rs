@@ -504,7 +504,10 @@ pub fn channel_span(song: &Song, channel: usize) -> Option<(f64, f64)> {
         .flat_map(|l| &l.clips)
         .filter(|c| !c.muted);
     let span = clips.fold(None, |span: Option<(f64, f64)>, c| {
-        let (start, end) = (f64::from(c.start_tick), f64::from(c.start_tick) + c.visible_ticks());
+        let (start, end) = (
+            f64::from(c.start_tick),
+            f64::from(c.start_tick) + c.visible_ticks(),
+        );
         Some(span.map_or((start, end), |(a, b)| (a.min(start), b.max(end))))
     });
     span.filter(|(a, b)| b > a)
