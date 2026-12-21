@@ -402,7 +402,7 @@ pub fn open_entry<'a>(
         let skip =
             LOCAL_LEN as u64 + u64::from(u16_at(&local, 26)?) + u64::from(u16_at(&local, 28)?);
         let start = u64::from(h.at) + skip;
-        if start + u64::from(h.packed_len) > dir_at.into() {
+        if start + u64::from(h.packed_len) > u64::from(dir_at) {
             return Err(ZipError::Corrupt);
         }
         let listed = Listed {

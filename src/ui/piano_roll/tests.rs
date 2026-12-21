@@ -2700,7 +2700,8 @@ mod component {
     #[test]
     fn every_note_menu_item_is_enabled() {
         let items = crate::ui::piano_roll::more_items();
-        assert_eq!(items.len(), 20);
+        // `Script...` where Python is built in (0.0.38).
+        assert_eq!(items.len(), 20 + usize::from(crate::script::AVAILABLE));
         assert!(items.iter().all(|i| !i.disabled));
     }
 
@@ -2794,6 +2795,37 @@ mod component {
                 "no hit before {pos}: {after:?}"
             );
         }
+    }
+
+    /// 0.0.38: `Script...` runs its Python on `Run`, the song waits for `Apply`, which writes the result.
+    #[cfg(python)]
+    #[test]
+    fn script_runs_on_run_and_apply_writes_its_result() {
+        use std::time::{Duration, Instant};
+        let notes = vec![n(0, 64.0, 60), n(128, 64.0, 64)];
+        let mut rig = Rig::new(notes.clone());
+        more(&mut rig, "Script...");
+        assert!(rig.text("Run").is_some(), "the panel shows");
+        // `Apply` waits for a run.
+        rig.tap(rig.text("Apply").unwrap());
+        rig.frame(vec![]);
+        assert!(rig.text("Run").is_some(), "the panel stays");
+        rig.tap(rig.text("Run").unwrap());
+        let until = Instant::now() + Duration::from_secs(30);
+        while !rig.texts.iter().any(|(t, _)| t.contains("notes in")) {
+            assert!(Instant::now() < until, "no result: {:?}", rig.texts);
+            std::thread::sleep(Duration::from_millis(10));
+            rig.frame(vec![]);
+        }
+        rig.frame(vec![]);
+        assert_eq!(rig.events(), &notes[..], "the song waits for Apply");
+        rig.tap(rig.text("Apply").unwrap());
+        rig.frame(vec![]);
+        assert_eq!(rig.all, [PianoRollAction::Resync]);
+        assert_eq!(rig.text("Run"), None, "the panel closed");
+        // The default script: an octave up.
+        assert_eq!(keys(&rig), [72, 76]);
+        assert!(rig.roll.script_memory.contains("n.key += 12"));
     }
 
     #[test]

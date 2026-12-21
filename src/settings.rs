@@ -433,6 +433,9 @@ pub struct Settings {
     /// ([`crate::ui::piano_roll::generate::Panel::to_prefs`]), empty until it first opens.
     #[serde(rename = "pianoRollGenerate")]
     pub generate_panel: Vec<u32>,
+    /// The piano roll's Script panel's code as it was last left (our own key, 0.0.38); empty until it first opens.
+    #[serde(rename = "pianoRollScript")]
+    pub piano_roll_script: String,
     /// The editors' grid size (our own key; #53): `Auto` by default, the snap menus' `Grid` columns pick it.
     #[serde(rename = "gridSize")]
     pub grid_size: GridSize,
@@ -651,6 +654,7 @@ impl Default for Settings {
             interrupted_loading: false,
             grid_size: GridSize::Auto,
             generate_panel: Vec::new(),
+            piano_roll_script: String::new(),
             version_size_limit: 256,
             audio_input: String::new(),
             check_updates: true,
@@ -1275,6 +1279,7 @@ mod tests {
             interrupted_loading: true,
             grid_size: GridSize::Note(16, true),
             generate_panel: vec![2, 7, 0, 0, 1, 1, 0, 0, 0, 0],
+            piano_roll_script: "notes = []\n".into(),
             version_size_limit: 4096,
             audio_input: "USB".into(),
             check_updates: !d.check_updates,

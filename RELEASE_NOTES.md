@@ -1,4 +1,4 @@
-# Honeydew 0.0.38 (work in progress): Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, audio warping and pitch editing, stem separation, Performance mode, Flam and time-signature changes
+# Honeydew 0.0.38 (work in progress): Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, audio warping and pitch editing, stem separation, Performance mode, Flam, Python scripts and time-signature changes
 
 ## New instrument
 - **Wavetable** (SYNTH): a synth with two wavetable oscillators. Pick a table (Basic, Pulse, Harmonics, Sync, Formant, Fold, Comb, Digital) and sweep Position to morph through its shapes. Each oscillator has octave, semitone and fine tuning and up to 8 detuned unison voices, spread across the stereo field. Add a sub oscillator and noise, shape it with a low, band or high pass filter, and move the position, filter and pitch with a mod envelope and an LFO that can follow the song's tempo. Plays as Poly, Mono or Legato, with glide, pitch bend and the mod wheel.
@@ -16,6 +16,7 @@
 
 ## Piano roll
 - **Flam** in the note menu: adds 1 to 4 softer hits just before each selected note. Set the gap in milliseconds and how loud the first hit is.
+- **Python scripts** (desktop): **Script...** in the note menu opens a code panel. Write a few lines of Python that change the selected notes (or all of them), or make new ones, then **Run** to see the result in the roll and **Apply** to keep it as one undo step. Each note has a key, start, length, velocity, pan and slide; the script also gets the tempo and time signature, `print`, `math`, `random` and scale helpers. Four examples to start from: Strum, Arpeggio, Melody and Reverse. A script that runs longer than 5 seconds is stopped, and **Stop** ends one sooner. Your code is kept for next time.
 
 ## Delay compensation
 Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pitcher) delay their sound, and the rest of the song already waited for them. Now everything else waits too, so what you see and hear lines up:

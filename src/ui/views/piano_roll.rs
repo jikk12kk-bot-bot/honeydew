@@ -77,12 +77,18 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     // And the graph lane tab's place (PR #87), and the Generate panel as it was last left.
     roll.graph_tab_shift = app.settings.graph_tab_shift;
     roll.generate_memory = generate::Panel::from_prefs(&app.settings.generate_panel);
+    if roll.script_memory != app.settings.piano_roll_script {
+        roll.script_memory.clone_from(&app.settings.piano_roll_script);
+    }
     let actions = roll.show(ui, app.regions.editor, &app.cx, app.song, &opts);
     [app.settings.velocity_snap, app.settings.pan_snap] = roll.value_snap;
     app.settings.grid_size = roll.snap.size;
     app.settings.graph_tab_shift = roll.graph_tab_shift;
     if let Some(panel) = roll.generate_memory {
         app.settings.generate_panel = panel.to_prefs();
+    }
+    if roll.script_memory != app.settings.piano_roll_script {
+        app.settings.piano_roll_script.clone_from(&roll.script_memory);
     }
     let mut ghost = None;
     for action in actions {
