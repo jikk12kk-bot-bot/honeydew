@@ -39,6 +39,12 @@ fn main() {
     if arch != "wasm32" && Path::new("assets/models/stems-scnet.hdst").exists() {
         println!("cargo::rustc-cfg=stem_model");
     }
+    // `python`: the piano roll's Python scripts (src/script), RustPython's VM: the desktop, as its dependency's target in
+    // Cargo.toml.
+    println!("cargo::rustc-check-cfg=cfg(python)");
+    if ["linux", "freebsd", "macos", "windows"].contains(&os.as_str()) {
+        println!("cargo::rustc-cfg=python");
+    }
     lemon_presets();
     video(&os);
 }
