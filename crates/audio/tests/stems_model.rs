@@ -1,12 +1,12 @@
-//! The stem separation model against Spleeter itself (`.github/workflows/stems-model.yml`): ignored unless
+//! The stem separation model against SCNet itself (`.github/workflows/stems-model.yml`): ignored unless
 //! `HONEYDEW_STEMS_MODEL` (the converted `.hdst`), `HONEYDEW_STEMS_CLIP` (a WAV) and `HONEYDEW_STEMS_REF` (the folder of
-//! Spleeter's `<stem>.wav` for it) are set. Run with `cargo test --release --test stems_model -- --ignored --nocapture`.
+//! SCNet's `<stem>.wav` for it, `tools/stems/reference.py`) are set. Run with `cargo test --release --test stems_model -- --ignored --nocapture`.
 
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use honeydew_audio::sample::{SampleData, decode};
-use honeydew_audio::stems::{Extension, Model, separate};
+use honeydew_audio::stems::{Model, separate};
 
 fn wav(path: &str) -> SampleData {
     decode(&std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"))).expect(path)
@@ -29,8 +29,8 @@ fn snr(reference: &SampleData, ours: &SampleData) -> f64 {
 }
 
 #[test]
-#[ignore = "needs the converted model and Spleeter's stems"]
-fn the_model_separates_as_spleeter_does() {
+#[ignore = "needs the converted model and SCNet's stems"]
+fn the_model_separates_as_scnet_does() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
     let (model, clip, reference) = (
         var("HONEYDEW_STEMS_MODEL"),
@@ -46,8 +46,7 @@ fn the_model_separates_as_spleeter_does() {
     let stems = separate(
         &model,
         &clip,
-        Extension::Zeros,
-        &|done, of| println!("segment {done}/{of} at {:?}", started.elapsed()),
+        &|done, of| println!("step {done}/{of} at {:?}", started.elapsed()),
         &AtomicBool::new(false),
     )
     .expect("stems");
@@ -60,8 +59,8 @@ fn the_model_separates_as_spleeter_does() {
     for (name, ours) in model.stems.iter().zip(&stems) {
         let theirs = wav(&format!("{reference}/{name}.wav"));
         let db = snr(&theirs, ours);
-        println!("{name}: {db:.1} dB from Spleeter's");
+        println!("{name}: {db:.1} dB from SCNet's");
         worst = worst.min(db);
     }
-    assert!(worst > 20.0, "a stem is {worst:.1} dB from Spleeter's");
+    assert!(worst > 20.0, "a stem is {worst:.1} dB from SCNet's");
 }

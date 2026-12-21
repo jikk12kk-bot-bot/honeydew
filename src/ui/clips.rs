@@ -3184,7 +3184,7 @@ pub enum MoreOp {
     /// `Audio to MIDI` (0.0.38): the audio clip's melody on a new synth channel ([`crate::ui::audio_to_midi`]).
     ToMidi,
     /// `Separate stems` (0.0.38): the audio clip's vocals, drums, bass and the rest, each on a new Audio channel
-    /// (`app/stems.rs`; not on the web).
+    /// (`app/stems.rs`; not on the web, nor in a build without the stem model).
     Stems,
     /// Linked clips (`song::links`): a linked copy right after the clip, and leaving the link.
     DuplicateLinked,
@@ -3364,7 +3364,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                     (
                         MoreOp::Stems,
                         "Separate stems",
-                        !cfg!(target_arch = "wasm32"),
+                        cfg!(stem_model),
                     ),
                     (MoreOp::UseTake, "Use this take", true),
                 ]

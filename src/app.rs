@@ -78,7 +78,7 @@ pub(crate) mod live;
 mod file_drop;
 // `Freeze Channel` (0.0.31).
 mod freeze;
-// `Separate stems` (0.0.38): its model's download and the separation. Not on the web.
+// `Separate stems` (0.0.38): the separation, by the built-in model. Not on the web.
 #[cfg(not(target_arch = "wasm32"))]
 mod stems;
 // The desktop's sound library: its install and the notice at start.
@@ -331,11 +331,9 @@ pub struct HoneydewApp {
     importing: Option<file_drop::Importing>,
     /// `Freeze Channel`'s render under way (`app/freeze.rs`).
     freezing: Option<freeze::Freezing>,
-    /// `Separate stems`' separation under way, and the clip its download question asks for (`app/stems.rs`).
+    /// `Separate stems`' separation under way (`app/stems.rs`).
     #[cfg(not(target_arch = "wasm32"))]
     separating: Option<stems::Separating>,
-    #[cfg(not(target_arch = "wasm32"))]
-    stems_ask: Option<crate::ui::clips::ClipRef>,
     #[cfg(not(target_arch = "wasm32"))]
     control: Option<control::Bridge>,
     /// MCP's status and the sound edits `revert_sound_edit` can take back (`app/control.rs`).
@@ -435,8 +433,6 @@ impl Default for HoneydewApp {
             freezing: None,
             #[cfg(not(target_arch = "wasm32"))]
             separating: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            stems_ask: None,
             #[cfg(not(target_arch = "wasm32"))]
             control: None,
             #[cfg(not(target_arch = "wasm32"))]

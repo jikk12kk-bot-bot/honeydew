@@ -4,13 +4,11 @@
 //! place, length, loop, offset, speed, stretch and warp) on its stem's file, and the clip itself is muted, so the song
 //! sounds as it did until a stem is changed. One undo step, as a freeze is (`app/freeze.rs`).
 //!
-//! The model is not part of the app: the first separation asks, then downloads it (about 80 MB) from its own release
-//! into the app data folder (`update::download_stems_model`). The download and the separation run on a worker behind
-//! the busy screen, with its bar and its ✕, which drops the separation; a download cut short goes on from where it was
-//! the next time. Not on the web, which has no worker threads for it.
+//! The model comes with the app: SCNet's, converted into `assets/models/stems-scnet.hdst` (about 20 MB) by
+//! `.github/workflows/stems-model.yml` and built in ([`MODEL`]; a build without the file has no `Separate stems`). The
+//! separation runs on a worker behind the busy screen, with its bar and its ✕, which drops it. Not on the web, which
+//! has no worker threads for it.
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -18,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use honeydew_audio::sample::SampleData;
-use honeydew_audio::stems::{self, Extension, Model};
+use honeydew_audio::stems::{self, Model};
 use honeydew_audio::wav_writer::float32_wav;
 
 use super::HoneydewApp;
@@ -26,14 +24,17 @@ use super::file_drop::Importing;
 use crate::sample_cache::SampleKey;
 use crate::song::{LaneKind, Song};
 use crate::ui::clips::{ClipRef, find};
-use crate::ui::views::{Answer, Nav, Overlay};
-use crate::update;
+use crate::ui::views::{Nav, Overlay};
 
-/// The busy screen's titles: the model's download, then the separation.
-pub(super) const DOWNLOADING: &str = "Downloading the stem model...";
+/// The stem model, built in when `assets/models/stems-scnet.hdst` is there (`build.rs`).
+#[cfg(stem_model)]
+static MODEL: &[u8] = include_bytes!("../../assets/models/stems-scnet.hdst");
+#[cfg(not(stem_model))]
+static MODEL: &[u8] = &[];
+
+/// The busy screen's title.
 pub(super) const SEPARATING: &str = "Separating stems...";
-/// The download question's and the failure message's tags.
-const ASK_TAG: &str = "stems_download";
+/// The failure message's tag.
 const FAILED_TAG: &str = "stems_failed";
 /// The longest sample separated, in seconds: the stems are held in memory, four times the sample.
 const LONGEST_SECS: usize = 6 * 60;
@@ -41,10 +42,8 @@ const LONGEST_SECS: usize = 6 * 60;
 /// What the worker is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
-    /// The model's download: (bytes, of bytes; 0 while unknown).
-    Downloading(u64, u64),
     Loading,
-    /// (segments done, of segments).
+    /// (steps done, of steps).
     Separating(usize, usize),
 }
 
@@ -72,35 +71,14 @@ pub(super) struct StemsFrom {
 }
 
 impl HoneydewApp {
-    /// Before the screens, each frame: a `Separate stems` pick starts (or first asks to download the model), the
-    /// question's answer starts it, and a separation under way shows its progress; once done its files are written and
-    /// placed (`app/file_drop.rs`, [`stems_placed`]).
+    /// Before the screens, each frame: a `Separate stems` pick starts, and a separation under way shows its progress;
+    /// once done its files are written and placed (`app/file_drop.rs`, [`stems_placed`]).
     pub(super) fn stems(&mut self, ctx: &egui::Context) {
         if let Some(r) = self.main_screen.clips.stems.take()
             && self.separating.is_none()
             && self.importing.is_none()
         {
-            let have = update::stems_model_path().is_some_and(|p| p.is_file());
-            if have {
-                self.separate(r);
-            } else {
-                self.stems_ask = Some(r);
-                self.navigate(Nav::Open(Overlay::Message {
-                    tag: ASK_TAG,
-                    lines: vec![
-                        "Separating stems needs the stem model, an 80 MB download.".into(),
-                        "It is kept for next time.".into(),
-                    ],
-                    confirm: Some(("Download".into(), "Cancel".into())),
-                    extra: None,
-                }));
-            }
-        }
-        if self.nav.answer().is_some_and(|(tag, _)| tag == ASK_TAG) {
-            let r = self.stems_ask.take();
-            if let (Some(Answer::Yes), Some(r)) = (self.nav.take_choice(ASK_TAG), r) {
-                self.separate(r);
-            }
+            self.separate(r);
         }
         let Some(job) = &self.separating else {
             return;
@@ -114,22 +92,10 @@ impl HoneydewApp {
             return;
         }
         let phase = *job.phase.lock().unwrap_or_else(|e| e.into_inner());
-        let (title, progress) = match phase {
-            Phase::Downloading(done, total) => (
-                DOWNLOADING,
-                (total > 0).then(|| (done as f64 / total as f64) as f32),
-            ),
-            Phase::Loading => (SEPARATING, Some(0.0)),
-            Phase::Separating(done, total) => (SEPARATING, Some(done as f32 / total.max(1) as f32)),
+        let progress = match phase {
+            Phase::Loading => Some(0.0),
+            Phase::Separating(done, total) => Some(done as f32 / total.max(1) as f32),
         };
-        for overlay in &mut self.nav.overlays {
-            if let Overlay::Busy { title: t } = overlay
-                && (t == DOWNLOADING || t == SEPARATING)
-                && t != title
-            {
-                *t = title.into();
-            }
-        }
         crate::ui::views::busy_progress(ctx, progress);
         let result = match job.done.try_recv() {
             Err(TryRecvError::Empty) => return,
@@ -191,15 +157,14 @@ impl HoneydewApp {
         }
     }
 
-    /// Starts separating clip `r`'s sample on a worker, the model downloaded first when it is not there.
+    /// Starts separating clip `r`'s sample on a worker.
     fn separate(&mut self, r: ClipRef) {
         let Some(clip) = find(&self.song, r) else {
             return;
         };
         let slot = clip.file.sample.as_deref();
         let sample = (slot.and_then(SampleKey::of_slot)).and_then(|k| self.audio.samples.get(&k));
-        let (Some(slot), Some(sample), Some(path)) = (slot, sample, update::stems_model_path())
-        else {
+        let (Some(slot), Some(sample)) = (slot, sample) else {
             return self.stems_failed("The sample is not loaded.".into());
         };
         if sample.frames() > LONGEST_SECS * sample.sample_rate as usize {
@@ -218,15 +183,11 @@ impl HoneydewApp {
         let (tx, done) = mpsc::channel();
         let (worker_phase, worker_cancel) = (phase.clone(), cancel.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(run(&path, &sample, &worker_phase, &worker_cancel));
+            let _ = tx.send(run(&sample, &worker_phase, &worker_cancel));
         });
         self.stop_edit_sounds();
-        let title = match update::stems_model_path().is_some_and(|p| p.is_file()) {
-            true => SEPARATING,
-            false => DOWNLOADING,
-        };
         self.navigate(Nav::Open(Overlay::Busy {
-            title: title.into(),
+            title: SEPARATING.into(),
         }));
         self.separating = Some(Separating {
             channel_id,
@@ -248,40 +209,28 @@ impl HoneydewApp {
     }
 
     pub(super) fn close_stems_screen(&mut self) {
-        let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == DOWNLOADING || title == SEPARATING);
+        let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == SEPARATING);
         self.nav.overlays.retain(|o| !screen(o));
     }
 }
 
-/// The worker: the model downloaded into `path` when it is not there, read, and `sample` separated by it, `phase`
-/// told as it goes. `Err` with why it failed, empty once `cancel` is set.
-fn run(
-    path: &std::path::Path,
-    sample: &SampleData,
-    phase: &Mutex<Phase>,
-    cancel: &AtomicBool,
-) -> Outcome {
+/// The worker: the built-in model read, and `sample` separated by it, `phase` told as it goes. `Err` with why it failed,
+/// empty once `cancel` is set.
+fn run(sample: &SampleData, phase: &Mutex<Phase>, cancel: &AtomicBool) -> Outcome {
     let tell = |p: Phase| *phase.lock().unwrap_or_else(|e| e.into_inner()) = p;
-    if !path.is_file() {
-        tell(Phase::Downloading(0, 0));
-        update::download_stems_model(path, &|done, total| {
-            tell(Phase::Downloading(done, total));
-        })
-        .map_err(|e| format!("The stem model could not be downloaded: {e}"))?;
-    }
-    if cancel.load(Relaxed) {
-        return Err(String::new());
-    }
     tell(Phase::Loading);
-    let read = File::open(path).and_then(|f| Model::read(BufReader::new(f)));
-    let model = read.map_err(|e| {
-        // A model this build cannot read is fetched again the next time.
-        let _ = std::fs::remove_file(path);
-        format!("The stem model could not be read: {e}")
-    })?;
+    let model = Model::read(MODEL).map_err(|e| format!("The stem model could not be read: {e}"))?;
     let progress = |done: usize, total: usize| tell(Phase::Separating(done, total));
-    let stems = stems::separate(&model, sample, Extension::Average, &progress, cancel);
-    Ok((model.stems.clone(), stems.ok_or_else(String::new)?))
+    let stems = stems::separate(&model, sample, &progress, cancel).ok_or_else(String::new)?;
+    let mut both: Vec<(String, SampleData)> = model.stems.iter().cloned().zip(stems).collect();
+    both.sort_by_key(|(name, _)| stem_rank(name));
+    Ok(both.into_iter().unzip())
+}
+
+/// Where a stem's channel goes among the others: vocals, drums, bass, then the rest in the model's order.
+fn stem_rank(name: &str) -> usize {
+    const FIRST: [&str; 3] = ["vocals", "drums", "bass"];
+    (FIRST.iter().position(|f| name.eq_ignore_ascii_case(f))).unwrap_or(FIRST.len())
 }
 
 /// A stem's name as its file and channel show it: `vocals` → `Vocals`.
@@ -362,6 +311,13 @@ mod tests {
         assert_eq!(stem_label("vocals"), "Vocals");
         assert_eq!(stem_label(" bass "), "Bass");
         assert_eq!(stem_label(""), "Stem");
+    }
+
+    #[test]
+    fn stems_go_vocals_drums_bass_then_the_rest() {
+        let mut names = vec!["drums", "bass", "other", "Vocals", "piano"];
+        names.sort_by_key(|n| stem_rank(n));
+        assert_eq!(names, ["Vocals", "drums", "bass", "other", "piano"]);
     }
 
     #[test]
