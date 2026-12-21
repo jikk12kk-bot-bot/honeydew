@@ -2413,18 +2413,14 @@ impl PianoRoll {
                 // Kept however it closes: the next `Script...` opens with it.
                 self.script_memory.clone_from(&panel.code);
                 match close {
-                    None => {
-                        self.script = Some(panel);
-                    }
+                    None => self.script = Some(panel),
                     Some(close) => {
                         self.menu = None;
                         if let script::Close::Apply(events) = close {
                             self.apply_script(events, song, actions);
                         }
+                        ctx.request_repaint();
                     }
-                }
-                if close.is_some() {
-                    ctx.request_repaint();
                 }
             }
             Some(Menu::Generate(mut panel)) => {

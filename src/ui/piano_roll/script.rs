@@ -16,7 +16,7 @@ use eframe::egui::{
 };
 
 use crate::metrics::{FontSize, Metrics};
-use crate::script::{self, Failure, Input, Job, Note, Output};
+use crate::script::{Failure, Input, Job, Note, Output};
 use crate::song::Event;
 use crate::ui::widgets::{self, Button};
 use crate::ui::{UiCtx, dialog};
