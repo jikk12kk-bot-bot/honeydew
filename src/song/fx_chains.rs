@@ -85,10 +85,7 @@ pub fn batch_held(modules: &[ModuleInstance]) -> Vec<(usize, Vec<usize>)> {
     };
     held.into_iter()
         .filter_map(|(c, members)| {
-            Some((
-                index(c)?,
-                members.into_iter().filter_map(&index).collect(),
-            ))
+            Some((index(c)?, members.into_iter().filter_map(&index).collect()))
         })
         .collect()
 }
