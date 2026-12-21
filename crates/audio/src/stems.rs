@@ -80,8 +80,34 @@ fn par_rows(out: &mut [f32], width: usize, f: impl Fn(usize, &mut [f32]) + Sync)
     });
 }
 
-/// `c += a·b`, all row-major: `a` is `[m][k]` (from its first row), `b` `[k][n]`, `c` `[m][n]`; on one thread.
+/// `c += a·b`, all row-major: `a` is `[m][k]` (from its first row), `b` `[k][n]`, `c` `[m][n]`; on one thread. On an
+/// x86-64 with AVX2 and FMA, by [`gemm_avx2`].
 fn gemm_serial(a: &[f32], b: &[f32], c: &mut [f32], k: usize, n: usize) {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        // SAFETY: the CPU has both features.
+        unsafe { gemm_avx2(a, b, c, k, n) };
+        return;
+    }
+    gemm_kernel::<false>(a, b, c, k, n);
+}
+
+/// [`gemm_kernel`] compiled for AVX2, its multiply-adds fused.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn gemm_avx2(a: &[f32], b: &[f32], c: &mut [f32], k: usize, n: usize) {
+    gemm_kernel::<true>(a, b, c, k, n);
+}
+
+/// `x + a·b`, fused when `FUSED` (only where the CPU has it: otherwise it is a library call).
+#[inline(always)]
+fn mul_add<const FUSED: bool>(x: f32, a: f32, b: f32) -> f32 {
+    if FUSED { a.mul_add(b, x) } else { x + a * b }
+}
+
+/// [`gemm_serial`]'s product, in blocks that stay in the cache.
+#[inline(always)]
+fn gemm_kernel<const FUSED: bool>(a: &[f32], b: &[f32], c: &mut [f32], k: usize, n: usize) {
     const KB: usize = 128;
     const NB: usize = 512;
     let m = c.len() / n;
@@ -115,10 +141,10 @@ fn gemm_serial(a: &[f32], b: &[f32], c: &mut [f32], k: usize, n: usize) {
                         .zip(c2.iter_mut())
                         .zip(c3.iter_mut());
                     for ((((x0, x1), x2), x3), &bv) in rows.zip(brow) {
-                        *x0 += a0 * bv;
-                        *x1 += a1 * bv;
-                        *x2 += a2 * bv;
-                        *x3 += a3 * bv;
+                        *x0 = mul_add::<FUSED>(*x0, a0, bv);
+                        *x1 = mul_add::<FUSED>(*x1, a1, bv);
+                        *x2 = mul_add::<FUSED>(*x2, a2, bv);
+                        *x3 = mul_add::<FUSED>(*x3, a3, bv);
                     }
                 }
                 i += 4;
@@ -132,7 +158,7 @@ fn gemm_serial(a: &[f32], b: &[f32], c: &mut [f32], k: usize, n: usize) {
                     }
                     let brow = &b[p * n + n0..p * n + n1];
                     for (x, &bv) in crow.iter_mut().zip(brow) {
-                        *x += av * bv;
+                        *x = mul_add::<FUSED>(*x, av, bv);
                     }
                 }
             }
@@ -1015,7 +1041,7 @@ impl Model {
         let len = input[0].len();
         // Padded at the end to an odd number of hops, so that there is an even number of frames.
         let mut padding = HOP - len % HOP;
-        if (len + padding) / HOP % 2 == 0 {
+        if ((len + padding) / HOP).is_multiple_of(2) {
             padding += HOP;
         }
         let padded = len + padding;
