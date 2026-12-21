@@ -182,23 +182,43 @@ fn transpose(m: &[f32], rows: usize, cols: usize) -> Vec<f32> {
     t
 }
 
+/// e^x within a few parts in 10⁷, without branches or calls, so that loops of it vectorize: 2^n by the exponent's
+/// bits times a polynomial for the rest (Cephes' split of ln 2).
+#[inline(always)]
+fn exp(x: f32) -> f32 {
+    // 1.5·2²³: added and taken away, it rounds to the nearest integer.
+    const ROUND: f32 = 12_582_912.0;
+    let x = x.clamp(-87.0, 88.0);
+    let n = (x * std::f32::consts::LOG2_E + ROUND) - ROUND;
+    let r = x - n * 0.693_359_4 + n * 2.121_944_4e-4;
+    let p = 1.0
+        + r * (1.0
+            + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r * (1.0 / 720.0))))));
+    p * f32::from_bits(((n as i32 + 127) as u32) << 23)
+}
+
+#[inline(always)]
 fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
+    1.0 / (1.0 + exp(-x))
+}
+
+#[inline(always)]
+fn tanh(x: f32) -> f32 {
+    2.0 * sigmoid(2.0 * x) - 1.0
 }
 
 /// The error function, within 1.5·10⁻⁷ (Abramowitz and Stegun 7.1.26).
+#[inline(always)]
 fn erf(x: f32) -> f32 {
-    let x = f64::from(x);
     let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
     let poly = t
-        * (0.254_829_592
-            + t * (-0.284_496_736
-                + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
-    let y = 1.0 - poly * (-x * x).exp();
-    (if x < 0.0 { -y } else { y }) as f32
+        * (0.254_829_6
+            + t * (-0.284_496_74 + t * (1.421_413_8 + t * (-1.453_152_1 + t * 1.061_405_4))));
+    (1.0 - poly * exp(-x * x)).copysign(x)
 }
 
 /// GELU, exact (by [`erf`]), as PyTorch's default.
+#[inline(always)]
 fn gelu(x: f32) -> f32 {
     0.5 * x * (1.0 + erf(x * std::f32::consts::FRAC_1_SQRT_2))
 }
@@ -416,18 +436,21 @@ impl Lstm {
                     g.copy_from_slice(&gates_in[row * g4..(row + 1) * g4]);
                 }
                 gemm_serial(&hs, &self.recurrent, &mut gates, h, g4);
-                for q in 0..seqs {
-                    let g = &gates[q * g4..(q + 1) * g4];
-                    let o = &mut out[(q * len + s) * 2 * h + col..][..h];
-                    let state =
-                        (hs[q * h..(q + 1) * h].iter_mut()).zip(&mut cs[q * h..(q + 1) * h]);
-                    for (j, ((hv, cell), o)) in state.zip(o.iter_mut()).enumerate() {
-                        let (i, f) = (sigmoid(g[j]), sigmoid(g[h + j]));
-                        let (c, og) = (g[2 * h + j].tanh(), sigmoid(g[3 * h + j]));
+                let state = (gates.chunks_exact_mut(g4)).zip(hs.chunks_exact_mut(h)).zip(cs.chunks_exact_mut(h));
+                for (q, ((g, hs), cs)) in state.enumerate() {
+                    // The gates in place, each a run the compiler vectorizes: i, f, (g), o.
+                    let (ifg, o_gate) = g.split_at_mut(3 * h);
+                    let (i_f, c_gate) = ifg.split_at_mut(2 * h);
+                    i_f.iter_mut().for_each(|v| *v = sigmoid(*v));
+                    o_gate.iter_mut().for_each(|v| *v = sigmoid(*v));
+                    c_gate.iter_mut().for_each(|v| *v = tanh(*v));
+                    let (i_gate, f_gate) = i_f.split_at(h);
+                    let each = (i_gate.iter().zip(f_gate)).zip(c_gate.iter().zip(o_gate.iter()));
+                    for (((&i, &f), (&c, &og)), (hv, cell)) in each.zip(hs.iter_mut().zip(cs.iter_mut())) {
                         *cell = f * *cell + i * c;
-                        *hv = og * cell.tanh();
-                        *o = *hv;
+                        *hv = og * tanh(*cell);
                     }
+                    out[(q * len + s) * 2 * h + col..][..h].copy_from_slice(hs);
                 }
             }
         });
@@ -1012,7 +1035,7 @@ impl Model {
             .map(|i| SdBlock::read(t, i, DIMS[i], DIMS[i + 1]))
             .collect::<io::Result<Vec<_>>>()?;
         let dual_paths = (0..DUAL_PATH_LAYERS)
-            .map(|i| DualPath::read(t, i, DIMS[3] * if i % 2 == 1 { 2 } else { 1 }))
+            .map(|i| DualPath::read(t, i, DIMS[3] * if i.is_multiple_of(2) { 1 } else { 2 }))
             .collect::<io::Result<Vec<_>>>()?;
         // The decoder runs from the deepest level; the first level's gives every stem's four channels.
         let decoder = (0..3)
@@ -1071,7 +1094,7 @@ impl Model {
                 return None;
             }
             layer.apply(&mut x);
-            x = if i % 2 == 0 {
+            x = if i.is_multiple_of(2) {
                 rfft_time(&x)
             } else {
                 irfft_time(&x)
@@ -1446,6 +1469,19 @@ mod tests {
             .fold(0.0f32, f32::max);
         assert!(err < 5e-3, "{err}");
         assert_eq!(resample(&x, 48_000, 48_000), x);
+    }
+
+    #[test]
+    fn the_activations_are_as_the_library_s() {
+        for i in -2000..=2000 {
+            let x = i as f32 * 0.04;
+            let want = f64::from(x).exp();
+            assert!(((f64::from(exp(x)) - want) / want).abs() < 1e-6, "exp {x}");
+            assert!((tanh(x) - x.tanh()).abs() < 1e-6, "tanh {x}");
+            assert!((sigmoid(x) - 1.0 / (1.0 + (-x).exp())).abs() < 1e-6, "sigmoid {x}");
+        }
+        assert_eq!(exp(-200.0), exp(-87.0));
+        assert!(exp(f32::NAN).is_nan());
     }
 
     #[test]
