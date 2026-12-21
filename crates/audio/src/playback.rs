@@ -179,6 +179,31 @@ impl AudioPlayback {
         })
     }
 
+    /// Frames `channel`'s own rack still delays what its effect `instance_id` puts out: the latencies of the effects
+    /// after it. `None` if the effect is not in that rack.
+    pub fn latency_after(&self, channel: usize, instance_id: i32) -> Option<usize> {
+        let c = self.channels.get(channel)?;
+        let own = &c.effects[..c.chain.min(c.effects.len())];
+        let at = own.iter().position(|e| e.id == instance_id)?;
+        Some(
+            own[at + 1..]
+                .iter()
+                .map(|e| e.effect.running_latency())
+                .sum(),
+        )
+    }
+
+    /// Frames `channel`'s own rack delays what enters it below its first `above` effects (an instrument's sound).
+    pub fn latency_below(&self, channel: usize, above: usize) -> usize {
+        self.channels.get(channel).map_or(0, |c| {
+            let own = &c.effects[..c.chain.min(c.effects.len())];
+            own.iter()
+                .skip(above)
+                .map(|e| e.effect.running_latency())
+                .sum()
+        })
+    }
+
     pub fn channel_parameter(&self, channel: usize, index: usize) -> Option<f32> {
         self.channels.get(channel)?.parameters.get(index).copied()
     }
@@ -466,14 +491,38 @@ impl PlaybackChannel {
         {
             return Err(PlaybackError::InvalidContext);
         }
-        for entry in self
-            .effects
-            .iter_mut()
-            .take(effects.end)
-            .skip(effects.start)
-        {
+        self.run(effects, left, right, context)
+    }
+
+    /// [`Self::process_effects`]' run: each effect in turn, an FX Chain's effects (the next ones it holds, cut at the
+    /// run's end) between its [`AudioEffect::chain_begin`] and [`AudioEffect::chain_end`], or skipped while it is
+    /// bypassed. A chain inside a chain runs the same way.
+    fn run(
+        &mut self,
+        effects: std::ops::Range<usize>,
+        left: &mut [f32],
+        right: &mut [f32],
+        context: ProcessContext,
+    ) -> Result<(), PlaybackError> {
+        let end = effects.end.min(self.effects.len());
+        let mut at = effects.start;
+        while at < end {
+            let entry = &mut self.effects[at];
             if entry.effect.sample_rate != context.sample_rate {
                 return Err(PlaybackError::Effect(EffectError::InvalidSampleRate));
+            }
+            if let Some(span) = entry.effect.chain_span() {
+                let inner = at + 1..(at + 1 + span).min(end);
+                let latency = self.effects_latency(inner.clone());
+                let chain = &mut self.effects[at].effect;
+                let runs = (chain.chain_begin(left, right, latency, context))
+                    .map_err(PlaybackError::Effect)?;
+                if runs {
+                    self.run(inner.clone(), left, right, context)?;
+                }
+                self.effects[at].effect.chain_end(left, right, runs);
+                at = inner.end;
+                continue;
             }
             let frames = left.len();
             let key = (entry.key.and_then(|slot| self.keys.get(slot)))
@@ -482,6 +531,7 @@ impl PlaybackChannel {
                 .effect
                 .process_keyed(left, right, key, context)
                 .map_err(PlaybackError::Effect)?;
+            at += 1;
         }
         Ok(())
     }

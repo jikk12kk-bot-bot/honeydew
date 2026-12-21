@@ -301,7 +301,7 @@ impl Monitor {
     /// tap's skip (L, or the engine's buffer size for [`RecordTap::BUFFER`]). Then if S ≥ n, S −= n and nothing is
     /// written; else input frames [S, n) of the segment, indexed from where the take started in this block, are written
     /// and S = 0.
-    fn record(&mut self, frames: usize, rolling: Option<(f64, f64)>) {
+    fn record(&mut self, frames: usize, rolling: Option<(f64, f64)>, lag: usize) {
         let (session, skip) = self.armed;
         let Some((beat, per_frame)) = rolling.filter(|_| session != 0) else {
             self.take = None;
@@ -319,7 +319,9 @@ impl Monitor {
             };
             self.take = Some(Take {
                 session,
-                skip: skip as usize,
+                // 0.0.38: and the racks' lookahead (delay compensation), which plays the song that much late to the
+                // one recording, so the take lands where what they heard is.
+                skip: skip as usize + lag,
                 from: self.at,
                 end: beat,
             });
@@ -347,6 +349,7 @@ impl SongAudioEngine {
     pub(super) fn input_segment(&mut self, cursor: usize, frames: usize, total: usize) {
         let per_frame = f64::from(self.tempo_bpm) / (60.0 * f64::from(self.sample_rate));
         let rolling = self.rolling().then(|| (self.beat(), per_frame));
+        let lag = self.pdc.latency();
         let Some(monitor) = &mut self.monitor else {
             return;
         };
@@ -355,7 +358,7 @@ impl SongAudioEngine {
             monitor.read_block(cursor, total);
         }
         monitor.at = cursor - monitor.block.0;
-        monitor.record(frames, rolling);
+        monitor.record(frames, rolling, lag);
     }
 
     /// While a latency measurement runs, the render call is its test signal alone, on every output channel, against the

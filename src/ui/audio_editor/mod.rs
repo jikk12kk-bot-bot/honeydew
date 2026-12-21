@@ -22,7 +22,8 @@
 //!   if the ratio changed, one undo step that re-stretches the sample and turns SYNC on ([`Action::Stretch`]).
 //! - **Ruler tap.** Hides the point selection; while playing it stops (the app's playhead rule), else it seeks only
 //!   before the content end, or with a loop length of 0.
-//! - **Region menu** ([`region::audio_items`]): an [`Action::Region`]. [`apply`] makes its envelope part on the current
+//! - **Region menu** ([`region::audio_items`], with the pitch items `Pitch ±1`, `Octave up/down` and `Tune to scale`):
+//!   an [`Action::Region`]. [`apply`] makes its envelope part on the current
 //!   lane; the app makes that with its audio part, one edit, once the edited sample is saved (`app/audio_edit.rs`).
 //! - **Gestures** on the current lane (the shared law, [`gesture::is_long`] and [`gesture::left_calm`]): a tap on empty
 //!   grid deselects, else adds a point; a touch on a point (1.25 U) binds and drags it once it leaves the calm zone, a
@@ -54,6 +55,12 @@
 //!   1.25 U) that binds no point drags the selection.
 //! - Markers are drawn between the overlay (6) and the current lane (7).
 //! - The envelope clipboard is the automation editor's app-wide one ([`clipboard`]).
+//! - **WARP lane** ([`WARP`], 0.0.38): the sample's warp markers ([`honeydew_audio::warp`]) instead of an envelope. A
+//!   marker is a line over the value area in the channel colour, a dot at its top (1 px `menuFill` on the other
+//!   lanes). A tap on the grid pins the source point playing there (snapped), a drag on a marker (0.6 U either side)
+//!   moves where it plays, as far as its neighbours let it, and a double tap removes it: each one [`Action::Warp`]
+//!   on release. The waveform is drawn warped ([`warped_columns`]), as the render plays it; region picks there make
+//!   only their audio part.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -85,8 +92,18 @@ use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSele
 use crate::ui::widgets::{self, Bar, ItemList, SnapTouch, item_list_index};
 use crate::ui::{UiCtx, gesture, pinch_press, primary_down_live};
 
-/// The lane list, top to bottom: lane i edits the clip's envelope key ±(i + 1).
-pub const LANES: [&str; 3] = ["VOL", "PAN", "SPEED"];
+/// The lane list, top to bottom: lane i < [`ENVELOPES`] edits the clip's envelope key ±(i + 1); [`WARP`] its sample's
+/// warp markers.
+pub const LANES: [&str; 4] = ["VOL", "PAN", "SPEED", "WARP"];
+/// The envelope lanes, the first of [`LANES`].
+pub const ENVELOPES: usize = 3;
+/// The warp markers' lane (0.0.38, [`honeydew_audio::warp`]): a tap on the wave pins what plays there with a marker, a
+/// drag on a marker moves what it pins (the audio around it plays faster or slower to fit), a double tap removes it.
+pub const WARP: usize = 3;
+/// A warp marker takes a touch this far either side of its line, U.
+const WARP_HIT: f32 = 0.6;
+/// Two taps on a marker this close, s, are a double tap.
+const DOUBLE_TAP: f64 = 0.4;
 /// Beat marks are never closer than this, in U.
 pub const MARK_GAP: f32 = 2.4;
 /// The waveform colour: `text` mixed this much with the channel colour's rest, at [`WAVE_ALPHA`].
@@ -145,6 +162,8 @@ pub enum Action {
     Play,
     /// The playhead knob's drop: seek to this song tick, playing or stopped, as the playlist's knob does.
     Seek(u64),
+    /// The WARP lane's markers after a gesture (one undo step): (source, output) fractions, in order.
+    Warp(Vec<(f32, f32)>),
     /// A region menu pick for the current lane `key`: content ticks, the playhead at content tick `playhead`.
     Region {
         key: PointKey,
@@ -217,6 +236,46 @@ pub fn columns(
     let mirrored = wave.frames as f64 - first - width as f64 * fpp;
     let mut cols = peaks(samples, summary, fpp, mirrored, width);
     cols.reverse();
+    cols
+}
+
+/// [`columns`] through the warp's time map `knots` ([`honeydew_audio::warp::knots`]): each stretch between two knots
+/// drawn at its own pace, as the warped render plays it.
+pub fn warped_columns(
+    samples: &[f32],
+    summary: &[(f32, f32)],
+    (wave, knots): (Wave, &[(f64, f64)]),
+    left: f64,
+    beats_per_px: f64,
+    width: usize,
+) -> Vec<(f32, f32)> {
+    let end = wave.end();
+    let mut cols = vec![(0.0, 0.0); width];
+    for pair in knots.windows(2) {
+        let ((s0, o0), (s1, o1)) = (pair[0], pair[1]);
+        let (b0, b1) = (o0 * end, o1 * end);
+        // The columns that start in [b0, b1).
+        let column = |b: f64| (((b - left) / beats_per_px).ceil().max(0.0) as usize).min(width);
+        let (first, last) = (column(b0), column(b1));
+        if first >= last || o1 <= o0 {
+            continue;
+        }
+        let part = Wave {
+            per_beat: wave.per_beat * (s1 - s0) / (o1 - o0),
+            ..wave
+        };
+        let beat = left + first as f64 * beats_per_px;
+        let frame = s0 * wave.frames as f64 + (beat - b0) * part.per_beat;
+        let drawn = columns(
+            samples,
+            summary,
+            part,
+            frame / part.per_beat,
+            beats_per_px,
+            last - first,
+        );
+        cols[first..last].copy_from_slice(&drawn);
+    }
     cols
 }
 
@@ -352,7 +411,12 @@ pub fn apply(song: &mut Song, at: At, action: &Action) -> bool {
     let Some(clip) = find_mut(song, at) else {
         return false;
     };
+    // The WARP lane has no envelope.
+    let envelope = |key: PointKey| !matches!(key, PointKey::Envelope(k) if k as usize >= ENVELOPES);
     let set = |clip: &mut Clip, key, pts: Vec<Point>| {
+        if !envelope(key) {
+            return false;
+        }
         let changed = points::points(clip, key) != pts;
         if changed {
             points::set_points(clip, key, pts);
@@ -362,12 +426,23 @@ pub fn apply(song: &mut Song, at: At, action: &Action) -> bool {
     };
     match action {
         Action::Points { key, points } => set(clip, *key, points.clone()),
+        Action::Warp(markers) => {
+            let Some(slot) = clip.file.sample.as_deref_mut() else {
+                return false;
+            };
+            let changed = slot.file.warp != *markers;
+            slot.file.warp.clone_from(markers);
+            changed
+        }
         &Action::Region {
             key,
             op,
             range,
             playhead,
         } => {
+            if !envelope(key) {
+                return false;
+            }
             let mut pts = points::points(clip, key);
             let loop_end = clip.loop_ticks().map_or(0, |t| t as u32);
             envelope_op(&mut pts, op, range, playhead, loop_end);
@@ -447,7 +522,7 @@ enum Gesture {
 /// What a waveform's columns were made for: the sample (its generation: a `Weak`, so a replaced sample's frames are
 /// freed; it pins only the small `SampleData` block, so no new sample takes its address), the wave, the left beat and
 /// the beats a column (as bits), and how many.
-type PeakKey = (Weak<SampleData>, Wave, u64, u64, usize);
+type PeakKey = (Weak<SampleData>, Wave, u64, u64, usize, Vec<(u32, u32)>);
 
 /// A gesture's final points, their selection and the animation it starts.
 type Edit = (Vec<Point>, Vec<bool>, Anim);
@@ -468,23 +543,31 @@ impl Peaks {
     fn get(
         &mut self,
         source: &Waveform,
-        wave: Wave,
+        (wave, warp): (Wave, &[(f32, f32)]),
         left: f64,
         bpp: f64,
         width: usize,
     ) -> &[Vec<(f32, f32)>] {
         let sample = &source.data;
-        let hit = (self.key.as_ref()).is_some_and(|(s, w, l, b, n)| {
+        let bits: Vec<(u32, u32)> = (warp.iter())
+            .map(|&(s, o)| (s.to_bits(), o.to_bits()))
+            .collect();
+        let hit = (self.key.as_ref()).is_some_and(|(s, w, l, b, n, k)| {
             std::ptr::eq(s.as_ptr(), Arc::as_ptr(sample))
                 && *w == wave
                 && *l == left.to_bits()
                 && *b == bpp.to_bits()
                 && *n == width
+                && *k == bits
         });
         if !hit {
             self.misses += 1;
+            let knots = honeydew_audio::warp::knots(warp);
             self.cols = (source.channels())
-                .map(|(c, summary)| columns(c, summary, wave, left, bpp, width))
+                .map(|(c, summary)| match warp.is_empty() {
+                    true => columns(c, summary, wave, left, bpp, width),
+                    false => warped_columns(c, summary, (wave, &knots), left, bpp, width),
+                })
                 .collect();
             let key = (
                 Arc::downgrade(sample),
@@ -492,6 +575,7 @@ impl Peaks {
                 left.to_bits(),
                 bpp.to_bits(),
                 width,
+                bits,
             );
             self.key = Some(key);
         }
@@ -506,6 +590,16 @@ struct Stretch {
     origin: Option<Pos2>,
     pressed: Option<f64>,
     released: Option<(f64, f32)>,
+}
+
+/// The WARP lane's gesture: the press (where, and the marker it bound), whether it left the calm zone, the markers
+/// it drags to, and the last tap on a marker (which, when) for a double tap.
+#[derive(Default)]
+struct WarpGesture {
+    press: Option<(Pos2, Option<usize>)>,
+    armed: bool,
+    preview: Option<Vec<(f32, f32)>>,
+    tapped: Option<(usize, f64)>,
 }
 
 /// The audio clip editor's state (module docs).
@@ -537,6 +631,7 @@ pub struct AudioEditor {
     handle: Option<Rect>,
     /// The view's scroll and zoom controller.
     scroller: Scroller,
+    warp: WarpGesture,
 }
 
 impl AudioEditor {
@@ -571,6 +666,7 @@ impl AudioEditor {
         self.gesture = Gesture::Idle;
         self.paste = None;
         (self.stretch.len, self.stretch.origin, self.stretch.pressed) = (None, None, None);
+        (self.warp.press, self.warp.preview) = (None, None);
     }
 
     /// Draws the editor over `ui`'s rect for the audio clip `at` of `song`, its sample `sample` if decoded, and
@@ -612,7 +708,11 @@ impl AudioEditor {
         // The selection follows the clip, the lane and their points.
         let key = PointKey::Envelope(self.lane as i16);
         let max = key.max();
-        let mut pts = points::points(clip, key);
+        let warping = self.lane == WARP;
+        let mut pts = match warping {
+            true => Vec::new(),
+            false => points::points(clip, key),
+        };
         if (self.seen.as_ref()).is_none_or(|s| s.0 != at || s.1 != self.lane || s.2 != pts) {
             if self.seen.as_ref().is_some_and(|s| s.0 != at) {
                 // Another clip's view: a fling of the last one stops.
@@ -651,7 +751,10 @@ impl AudioEditor {
         // The gestures: the grid's first, then the widgets over it.
         let grid = ui.interact(f.grid, id.with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
-        let edit = self.grid_input(ui, &grid, &f, axis, &pts, max, snap, m, now);
+        let edit = match warping {
+            true => None,
+            false => self.grid_input(ui, &grid, &f, axis, &pts, max, snap, m, now),
+        };
         self.views.insert(at, view);
         if let Some((new, sel, anim)) = edit {
             pts = self.commit(at, key, new, sel, anim, now, &mut out);
@@ -691,12 +794,30 @@ impl AudioEditor {
             let s = sample?;
             wave_of(self.preview_stretch(s, tempo, slot))
         });
+        // The WARP lane's gestures on the grid, over the sample's stretched length.
+        let markers = slot.map_or(&[][..], |s| &s.file.warp[..]);
+        if warping && let Some(w) = wave {
+            let end = w.end() * f64::from(PPQ);
+            if let Some(new) =
+                self.warp_input(ui, &grid, (axis, origin, snap), markers, end, m, now)
+            {
+                out.push(Action::Warp(new));
+            }
+        } else {
+            (self.warp.press, self.warp.preview) = (None, None);
+        }
+        let shown_warp = self
+            .warp
+            .preview
+            .clone()
+            .unwrap_or_else(|| markers.to_vec());
 
         // 2 … 7 over the grid.
         let gp = ui.painter_at(f.grid);
         if let (Some(s), Some(w)) = (source, wave) {
             let tint = mix(c.text, color, 1.0 - WAVE_TEXT).to_color32();
-            self.paint_wave(&gp, &f, axis, s, w, tint.gamma_multiply(WAVE_ALPHA), m);
+            let wave = (w, &shown_warp[..]);
+            self.paint_wave(&gp, &f, axis, s, wave, tint.gamma_multiply(WAVE_ALPHA), m);
         }
         let (t0, t1) = (axis.tick(f.grid.left()), axis.tick(f.grid.right()));
         let control = crate::theme::grid_ink(c);
@@ -712,7 +833,7 @@ impl AudioEditor {
         }
         let line_w = LINE_PX * px;
         let menu = c.menu_fill.to_color32();
-        for other in (0..LANES.len()).filter(|&k| k != self.lane) {
+        for other in (0..ENVELOPES).filter(|&k| k != self.lane) {
             let key = PointKey::Envelope(other as i16);
             curve(
                 &gp,
@@ -724,7 +845,7 @@ impl AudioEditor {
                 |_| menu,
             );
         }
-        if self.lane > 0 {
+        if self.lane > 0 && !warping {
             let y = m.floor_px(f.value.center().y);
             let r = Rect::from_x_y_ranges(f.grid.x_range(), y..=y + px);
             gp.rect_filled(r, 0.0, control);
@@ -748,6 +869,27 @@ impl AudioEditor {
         };
         if let Some(w) = wave {
             marker(axis.x(w.end() * f64::from(PPQ)), menu);
+            // The warp markers: on the WARP lane in the channel colour with a dot at the top, faint on the others.
+            for &(_, o) in &shown_warp {
+                let x = axis.x(f64::from(o) * w.end() * f64::from(PPQ));
+                if !(f.grid.left() < x && x < f.grid.right()) {
+                    continue;
+                }
+                let x = m.floor_px(x);
+                let (w_px, fill) = match warping {
+                    true => (LINE_PX * px, ink),
+                    false => (px, menu),
+                };
+                gp.rect_filled(
+                    Rect::from_x_y_ranges(x..=x + w_px, f.value.y_range()),
+                    0.0,
+                    fill,
+                );
+                if warping {
+                    let top = pos2(x + w_px / 2.0, f.value.top() + m.u(POINT_R));
+                    gp.circle_filled(top, m.u(POINT_R), ink);
+                }
+            }
         }
         if let Some((s, e)) = song.play_loop {
             for edge in [s, e] {
@@ -761,7 +903,9 @@ impl AudioEditor {
             }) => (p.clone(), s.clone()),
             _ => (pts.clone(), self.sel.clone()),
         };
-        self.paint_points(&gp, cx, &f, axis, &shown, max, ink, now);
+        if !warping {
+            self.paint_points(&gp, cx, &f, axis, &shown, max, ink, now);
+        }
         let boxing = if let Gesture::Marquee { from, to } = self.gesture {
             let r = Rect::from_two_pos(from, to);
             let text = c.text.to_color32();
@@ -1166,6 +1310,95 @@ impl AudioEditor {
         }
     }
 
+    /// The WARP lane's input on the grid ([`WARP`]): `markers` over the sample's stretched length `end` (content ticks);
+    /// the new markers on the release of a gesture that changed them.
+    #[allow(clippy::too_many_arguments)]
+    fn warp_input(
+        &mut self,
+        ui: &Ui,
+        grid: &Response,
+        (axis, origin, snap): (TimeAxis, i64, Option<f64>),
+        markers: &[(f32, f32)],
+        end: f64,
+        m: &Metrics,
+        now: f64,
+    ) -> Option<Vec<(f32, f32)>> {
+        use honeydew_audio::warp;
+        let down = primary_down_live(ui, grid.id);
+        let (pressed, pos, multi) = ui.input(|i| {
+            let p = &i.pointer;
+            (
+                p.primary_pressed(),
+                p.interact_pos(),
+                i.multi_touch().is_some(),
+            )
+        });
+        let stale = !down && ui.input(|i| i.pointer.primary_down());
+        if multi || stale || end <= 0.0 || ui.input(|i| !i.focused || crate::ui::focus_lost(i)) {
+            (self.warp.press, self.warp.preview) = (None, None);
+            return None;
+        }
+        let u = m.u(1.0);
+        // The output fraction at x, on the song's grid.
+        let at_x = |x: f32| {
+            let o = origin as f64;
+            (snap_round(axis.tick(x) + o, snap) - o) / end
+        };
+        if pressed
+            && grid.is_pointer_button_down_on()
+            && let Some(p) = pos
+        {
+            let near = (markers.iter().enumerate())
+                .map(|(i, &(_, o))| (i, (axis.x(f64::from(o) * end) - p.x).abs()))
+                .filter(|&(_, d)| d <= u * WARP_HIT)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i);
+            (self.warp.press, self.warp.armed, self.warp.preview) = (Some((p, near)), false, None);
+            // A marker's drag is the marker's; empty grid scrolls until it is a tap.
+            match near {
+                Some(_) => self.scroller.yield_touch(),
+                None => self.scroller.claim(),
+            }
+        }
+        let (at, bound) = self.warp.press?;
+        ui.ctx().request_repaint();
+        if down {
+            if let Some(p) = pos {
+                self.warp.armed |= gesture::left_calm(at, Some(p), u);
+                if let (Some(i), true) = (bound, self.warp.armed)
+                    && let Some((low, high)) = warp::room(markers, i)
+                {
+                    let mut moved = markers.to_vec();
+                    let margin = ((high - low) * 0.01).min(1e-5);
+                    moved[i].1 = at_x(p.x).clamp(low + margin, high - margin) as f32;
+                    self.warp.preview = Some(moved);
+                }
+            }
+            return None;
+        }
+        self.warp.press = None;
+        let preview = self.warp.preview.take();
+        match (bound, self.warp.armed) {
+            (Some(_), true) => preview.filter(|p| p != markers),
+            (Some(i), false) => {
+                if (self.warp.tapped).is_some_and(|(j, t)| j == i && now - t < DOUBLE_TAP) {
+                    self.warp.tapped = None;
+                    let mut left = markers.to_vec();
+                    left.remove(i);
+                    Some(left)
+                } else {
+                    self.warp.tapped = Some((i, now));
+                    None
+                }
+            }
+            (None, false) => {
+                self.warp.tapped = None;
+                warp::add(markers, at_x(at.x))
+            }
+            (None, true) => None,
+        }
+    }
+
     /// The stretch handle's input: a drag sets L; returns L on release (module docs).
     fn stretch_input(
         &mut self,
@@ -1231,7 +1464,7 @@ impl AudioEditor {
         f: &Frame,
         axis: TimeAxis,
         source: &Waveform,
-        wave: Wave,
+        (wave, warp): (Wave, &[(f32, f32)]),
         fill: Color32,
         m: &Metrics,
     ) {
@@ -1240,7 +1473,7 @@ impl AudioEditor {
         let bpp = f64::from(px / axis.beat_w);
         let left = axis.tick(x0) / f64::from(PPQ);
         let end = wave.end();
-        let cols = self.peaks.get(source, wave, left, bpp, n);
+        let cols = self.peaks.get(source, (wave, warp), left, bpp, n);
         let rows = wave_rows(f.value, cols.len() == 2);
         let mut mesh = Mesh::default();
         for (col, &row) in cols.iter().zip(&rows) {

@@ -257,14 +257,21 @@ impl MidiLink {
 }
 
 /// Hands one message from a device callback to the link, with the name of the `port` it came in on ([`device_name`]),
-/// and wakes the UI. Only what [`MidiMsg::parse`] reads is kept: system messages (SysEx, clock, active sensing), poly
-/// pressure and malformed bytes are skipped.
+/// and wakes the UI. Only what [`MidiMsg::parse`] reads is kept, and, while Settings `Sync to MIDI clock` listens
+/// ([`super::clock::listening`]), the clock's Start, Continue, Stop and song position; its pulses are timed here
+/// ([`super::clock::pulse_now`]). SysEx, active sensing, poly pressure and malformed bytes are skipped.
 #[cfg(any(target_arch = "wasm32", native_midi, test))]
 fn forward(port: &str, bytes: &[u8], tx: &SyncSender<Message>, ctx: Option<&Context>) {
+    use super::clock;
+    if clock::listening() && *bytes == [0xF8] {
+        clock::pulse_now();
+        return;
+    }
+    let transport = clock::listening() && clock::is_transport(bytes);
     // ponytail: a full queue (an app that stopped drawing frames) drops new messages; a ring that keeps the newest
     // if that ever matters.
     let message = (device_name(port).to_owned(), bytes.to_vec());
-    if MidiMsg::parse(bytes).is_some() && tx.try_send(message).is_ok() {
+    if (transport || MidiMsg::parse(bytes).is_some()) && tx.try_send(message).is_ok() {
         // ponytail: the message waits for the next egui frame; a direct path to the engine if latency matters.
         if let Some(ctx) = ctx {
             ctx.request_repaint();
@@ -323,7 +330,8 @@ mod backend {
             let connections = connect_each(choice, &names, |i| {
                 // `connect` consumes its client, so each port takes one.
                 let mut input = client()?;
-                input.ignore(Ignore::All);
+                // SysEx and active sensing are skipped; the clock is read while `Sync to MIDI clock` is on.
+                input.ignore(Ignore::SysexAndActiveSense);
                 let (tx, ctx, port) = (tx.clone(), ctx.clone(), names[i].clone());
                 let on_message = move |_: u64, bytes: &[u8], _: &mut ()| {
                     forward(&port, bytes, &tx, ctx.as_ref())

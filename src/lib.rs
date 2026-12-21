@@ -28,6 +28,7 @@ pub mod project_files;
 pub mod recording;
 pub mod render;
 pub mod sample_cache;
+pub mod script;
 pub mod settings;
 pub mod sf2;
 pub mod smf;

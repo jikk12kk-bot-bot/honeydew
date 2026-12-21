@@ -292,6 +292,11 @@ const CHECK: usize = 512;
 const HIDE_AFTER_S: f32 = 0.5;
 
 impl Analyzer {
+    /// How far behind its input's newest sample its spectrum is centred, frames: half its FFT window.
+    pub(super) fn lag(&self) -> usize {
+        self.fft / 2
+    }
+
     pub(super) fn new(sample_rate: f32) -> Self {
         let largest = spectral::largest_fft(sample_rate);
         let turn = |i: usize| std::f64::consts::TAU * i as f64 / largest as f64;

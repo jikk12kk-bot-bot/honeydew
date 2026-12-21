@@ -106,6 +106,8 @@ enum Kind {
     SpectralCeiling,
     /// Spectral Ducker: each band's key level, then each band's cut now, dB.
     SpectralDucker,
+    /// Beat Gate: where it is in its pattern, 0…1.
+    BeatGate,
 }
 
 impl Probe {
@@ -140,6 +142,7 @@ impl Probe {
             crate::spectral_ducker::SPECTRAL_DUCKER => {
                 (Kind::SpectralDucker, 2 * crate::spectral_ducker::BANDS)
             }
+            crate::beat_gate::BEAT_GATE => (Kind::BeatGate, 1),
             _ => (Kind::None, 0),
         };
         let mut probe = Self {
@@ -158,6 +161,15 @@ impl Probe {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// How far behind the newest sample its analysis is centred, frames: the Analyzer's half window; 0 for the
+    /// others, whose readings follow the sound closely.
+    pub(crate) fn lag(&self) -> usize {
+        match &self.kind {
+            Kind::Analyzer(analyzer) => analyzer.lag(),
+            _ => 0,
         }
     }
 
@@ -191,7 +203,12 @@ impl Probe {
                 let levels = &mut self.slab[..crate::spectral_ducker::BANDS];
                 levels.fill(crate::spectral_ducker::FLOOR_DB);
             }
-            Kind::None | Kind::Tremolo | Kind::Waveshaper | Kind::DynamicEq | Kind::Modulator => {}
+            Kind::None
+            | Kind::Tremolo
+            | Kind::Waveshaper
+            | Kind::DynamicEq
+            | Kind::Modulator
+            | Kind::BeatGate => {}
         }
     }
 
@@ -272,6 +289,7 @@ impl Probe {
             (Kind::Modulator, Processor::Modulator(state)) => slab[0] = state.signal(),
             (Kind::SpectralCeiling, Processor::SpectralCeiling(state)) => state.view(slab),
             (Kind::SpectralDucker, Processor::SpectralDucker(state)) => state.view(slab),
+            (Kind::BeatGate, Processor::BeatGate(state)) => slab[0] = state.position(),
             _ => {}
         }
     }
@@ -570,6 +588,34 @@ impl Detector {
     }
 }
 
+/// One reading of [`pitch_track`]: the frame its window is centred on, the pitch in Hz (0: none) and the window's RMS.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PitchReading {
+    pub frame: usize,
+    pub hz: f32,
+    pub rms: f32,
+}
+
+/// The Tuner's detector run offline over `mono` at `rate` Hz (Audio to MIDI, 0.0.38): a reading every `hop` frames once
+/// its window is full, each at the centre of its window.
+pub fn pitch_track(mono: &[f32], rate: f32, hop: usize) -> Vec<PitchReading> {
+    let mut detector = Detector::new(rate);
+    detector.hop = hop.max(1);
+    // Half the window (two of the longest lags, decimated).
+    let half = (detector.scores.len() - 2) * detector.decimation;
+    let mut readings = Vec::with_capacity(mono.len() / detector.hop + 1);
+    for (i, &sample) in mono.iter().enumerate() {
+        if let Some(hz) = detector.frame(sample) {
+            let frame = (i + 1).saturating_sub(half);
+            let window = &mono[(i + 1).saturating_sub(2 * half)..=i];
+            let energy: f32 = window.iter().map(|x| x * x).sum();
+            let rms = (energy / window.len().max(1) as f32).sqrt();
+            readings.push(PitchReading { frame, hz, rms });
+        }
+    }
+    readings
+}
+
 /// Σ a·b and Σ b² over `a` and `b` (as long), each in eight interleaved partial sums (term i into sum i % 8) added up
 /// in order at the end: no add waits on the one before it, so the loop runs vectorised, about six times as fast as one
 /// running sum (the Tuner's and the Analyzer's pitch readings were most of the Analyzer's time).
@@ -748,6 +794,14 @@ pub fn tremolo(slab: &[f32]) -> Option<f32> {
 pub fn tape_stop(slab: &[f32]) -> Option<f32> {
     match slab {
         &[theta] => Some(theta),
+        _ => None,
+    }
+}
+
+/// Beat Gate: where it is in its pattern, 0…1 (step `k` of `n` from `k/n`).
+pub fn beat_gate(slab: &[f32]) -> Option<f32> {
+    match slab {
+        &[position] if position.is_finite() => Some(position.clamp(0.0, 1.0)),
         _ => None,
     }
 }
@@ -1432,6 +1486,32 @@ mod tests {
             "{}",
             analyzer::CORRELATIONS
         );
+    }
+
+    #[test]
+    fn the_pitch_track_reads_a_tone_then_silence() {
+        let rate = 48_000.0;
+        let mut mono: Vec<f32> = (0..48_000)
+            .map(|i| 0.5 * (std::f32::consts::TAU * 330.0 * i as f32 / rate).sin())
+            .collect();
+        mono.extend(std::iter::repeat_n(0.0, 24_000));
+        let track = super::pitch_track(&mono, rate, 512);
+        let tone: Vec<_> = track
+            .iter()
+            .filter(|r| r.frame > 6_000 && r.frame < 40_000)
+            .collect();
+        assert!(!tone.is_empty());
+        for r in tone {
+            assert!((r.hz - 330.0).abs() < 3.0, "{r:?}");
+            assert!((r.rms - 0.354).abs() < 0.02, "{r:?}");
+        }
+        assert!(
+            track
+                .iter()
+                .filter(|r| r.frame > 52_000)
+                .all(|r| r.hz == 0.0)
+        );
+        assert!(track.windows(2).all(|w| w[1].frame > w[0].frame));
     }
 
     #[test]

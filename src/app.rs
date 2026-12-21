@@ -67,6 +67,8 @@ mod plugins;
 mod tracks;
 mod typed;
 mod versions;
+// Performance mode's engine (0.0.38).
+mod perform;
 // A song load on the web waits for its bundled sounds.
 mod bundle_wait;
 // Live editing in a Playground session (web only).
@@ -76,6 +78,9 @@ pub(crate) mod live;
 mod file_drop;
 // `Freeze Channel` (0.0.31).
 mod freeze;
+// `Separate stems` (0.0.38): the separation, by the built-in model. Not on the web.
+#[cfg(not(target_arch = "wasm32"))]
+mod stems;
 // The desktop's sound library: its install and the notice at start.
 #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
 mod sounds;
@@ -220,6 +225,8 @@ pub struct HoneydewApp {
     history: History,
     /// A param edit's undo step is open until no pointer is down.
     param_gesture: bool,
+    /// What the linked clips played at the last edit (`song::links`).
+    links: crate::song::links::Seen,
     /// A sample-row slider's ongoing edit waits for its release, or the pointer's lift once its row went.
     row_drag: bool,
     /// Channel params moved that the undo history does not have yet ([`History::sync`]).
@@ -324,6 +331,9 @@ pub struct HoneydewApp {
     importing: Option<file_drop::Importing>,
     /// `Freeze Channel`'s render under way (`app/freeze.rs`).
     freezing: Option<freeze::Freezing>,
+    /// `Separate stems`' separation under way (`app/stems.rs`).
+    #[cfg(not(target_arch = "wasm32"))]
+    separating: Option<stems::Separating>,
     #[cfg(not(target_arch = "wasm32"))]
     control: Option<control::Bridge>,
     /// MCP's status and the sound edits `revert_sound_edit` can take back (`app/control.rs`).
@@ -368,6 +378,7 @@ impl Default for HoneydewApp {
             history: History::new(&Song::default()),
             shown: View::Playlist,
             param_gesture: false,
+            links: Default::default(),
             row_drag: false,
             params_moved: false,
             plugin_edits: std::collections::HashMap::new(),
@@ -421,6 +432,8 @@ impl Default for HoneydewApp {
             importing: None,
             freezing: None,
             #[cfg(not(target_arch = "wasm32"))]
+            separating: None,
+            #[cfg(not(target_arch = "wasm32"))]
             control: None,
             #[cfg(not(target_arch = "wasm32"))]
             control_state: Default::default(),
@@ -470,6 +483,7 @@ impl HoneydewApp {
         #[cfg(target_os = "android")]
         crate::android::request_orientation(app.settings.android_orientation());
         app.midi.link = crate::midi::device::MidiLink::platform(cc.egui_ctx.clone());
+        app.midi.output = crate::midi::output::MidiOutLink::platform();
         app.start_plugins(&cc.egui_ctx);
         #[cfg(not(target_arch = "wasm32"))]
         app.start_control(&cc.egui_ctx);
@@ -537,6 +551,11 @@ impl HoneydewApp {
     /// What's New, once per notes version ([`views::whats_new::due`]): it opens by itself on phones and tablets after an
     /// upgrade; a `fresh` install (no stored settings) only takes the version.
     fn whats_new_at_start(&mut self, fresh: bool) {
+        // A fresh install takes the tour instead, once.
+        if fresh && !self.settings.tour_seen {
+            self.nav.overlays.push(Overlay::Tour);
+        }
+        self.settings.tour_seen = true;
         if !views::whats_new::due(&self.settings.whats_new_seen) {
             return;
         }
@@ -745,6 +764,21 @@ impl HoneydewApp {
     ///   state but the clipboard, the clip selection and the timeline scroll (they belong to the old song), selects
     ///   the first channel after the master, stops the transport and rebuilds.
     fn song_edited(&mut self, edit: SongEdit, tick: u64) {
+        // Linked clips play the same content again: an edit to one is made to the others.
+        if edit == SongEdit::Replaced {
+            self.links.clear();
+        }
+        if matches!(
+            edit,
+            SongEdit::Final
+                | SongEdit::Quiet
+                | SongEdit::Ongoing
+                | SongEdit::Audition
+                | SongEdit::Resync
+                | SongEdit::Replaced
+        ) {
+            crate::song::links::sync(&mut self.song, &mut self.links);
+        }
         if edit != SongEdit::Replaced {
             self.rekey(&[]);
             self.count_time();
@@ -999,8 +1033,8 @@ impl HoneydewApp {
         if solo.is_none() {
             self.preview = None;
         }
-        // Saved playback waits while SOLO CLIP plays (0.0.33), from this engine on.
-        crate::audio_engine::saved::set_paused(self.preview.is_some());
+        // Saved playback waits while SOLO CLIP plays (0.0.33), from this engine on, and in Performance mode.
+        crate::audio_engine::saved::set_paused(self.preview.is_some() || self.slots.perform.active);
         // A take's clip stays out of playback while it records.
         let song = solo.or_else(|| self.note_record.without_take(&self.song));
         let song = song.as_ref().unwrap_or(&self.song);
@@ -1122,6 +1156,10 @@ impl HoneydewApp {
 
     /// The loop the engine plays: Preview's ([`preview::engine_loop`]) while it is on, else the song's play loop.
     fn engine_loop(&self) -> Option<(u32, u32)> {
+        // Performance mode loops each launched clip itself.
+        if self.slots.perform.active {
+            return None;
+        }
         match self.preview.and_then(|key| key.clip(&self.song)) {
             Some(clip) => preview::engine_loop(clip, self.song.play_loop),
             None => self.song.play_loop,
@@ -1376,8 +1414,13 @@ impl HoneydewApp {
         );
     }
 
-    /// What the engine plays while Preview is on: the previewed clip alone ([`preview::solo`]).
+    /// What the engine plays while Preview is on: the previewed clip alone ([`preview::solo`]); in Performance mode
+    /// the clips launched ([`views::perform::song`]).
     fn solo(&self) -> Option<Song> {
+        let perform = &self.slots.perform;
+        if perform.active {
+            return Some(views::perform::song(&self.song, &perform.perform));
+        }
         self.preview.and_then(|key| preview::solo(&self.song, key))
     }
 
@@ -2406,6 +2449,8 @@ impl HoneydewApp {
         // A slice of the export under way, which stops the transport (`app/export.rs`).
         self.export_slice(ctx);
         self.freeze_slice(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.stems(ctx);
         // The latency calibration's test stops the transport and holds it.
         if matches!(self.calibration, Some(input::Calibrating::Running(_))) {
             self.main_screen.playing = false;
@@ -2628,6 +2673,7 @@ impl HoneydewApp {
                     playhead: None,
                     seek: None,
                     midi_devices: self.midi.link.ports(),
+                    midi_outputs: self.midi.output.ports(),
                     midi_rescan: false,
                 };
                 // The view, then the transport and keyboard over it, then the overlays bottom to top: what is
@@ -2811,8 +2857,13 @@ impl HoneydewApp {
                     }
                     _ => None,
                 };
+                let played = app.playing;
                 let overlay_navs =
                     (self.slots).overlays(&mut self.nav.overlays, ui, &mut app, escape, corner);
+                // An overlay's play (Performance mode's first launch) comes after the transport's buttons drew.
+                if app.playing && !played {
+                    self.main_screen.playing = true;
+                }
                 app.settings.rack_tab_place = tab_place.get();
                 // The Displayer's background, now that the side rack drew in the views' layer too, and its window lifted
                 // over the overlays (0.0.26).
@@ -2861,6 +2912,10 @@ impl HoneydewApp {
         let tick = snapshot.as_ref().map_or(0, |s| s.transport_tick);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(at) = self.control_frame(tick) {
+            actions.seek = Some(at);
+        }
+        // A MIDI clock's Start or song position (Settings `Sync to MIDI clock`).
+        if let Some(at) = self.midi.clock_seek.take() {
             actions.seek = Some(at);
         }
         // The chord editor's edit: the set in use with the new chord, marked edited, an undo step.
@@ -3119,6 +3174,7 @@ impl HoneydewApp {
         // The current track's current clip, whatever the view shows, after this frame's edits, undo and track change.
         let current = (self.main_screen.clips).clip_for(&self.song, self.selected_channel);
         self.preview(ctx, actions.preview, current.map(ClipKey::from), tick);
+        self.perform_mode(tick);
         self.live_lane();
         // Channel params moved go into the undo history once no pointer is down and a burst of linked MIDI CC moves has
         // ended: once per gesture, not per frame, and before the channel may go.
@@ -3351,6 +3407,8 @@ mod tests {
     mod new_song;
     mod new_template;
     mod peer_live;
+    // Performance mode (0.0.38).
+    mod perform;
     mod performance_monitor;
     mod picker_rules;
     mod preview;
@@ -5251,9 +5309,9 @@ mod tests {
             .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
         rig.frame(vec![]);
         rig.frame(vec![]);
-        // `Multi core processing`, the settings tab's row 5.
-        rig.click_id(egui::Id::new("settings_tab").with(5_usize));
-        assert!(rig.app.settings.multi_core);
+        // `Sync to MIDI clock`, the settings tab's row 3 (a toggle on the first screen).
+        rig.click_id(egui::Id::new("settings_tab").with(3_usize));
+        assert!(rig.app.settings.midi_clock_sync);
         assert_eq!(spy.counts(), (1, 1));
         let stored = Settings::load(&spy);
         assert_eq!(stored, rig.app.settings);
@@ -6697,9 +6755,9 @@ mod tests {
         ] {
             assert_eq!(rig.color_of(item), Some(dim), "{item}");
         }
-        // Standing on the CTRL button (x 669..725, on the panel's top), eight rows of 1.25 U: a disabled item (`Add
+        // Standing on the CTRL button (x 669..725, on the panel's top), nine rows of 1.25 U: a disabled item (`Add
         // automation track`, row 3) does nothing.
-        rig.click(pos2(697.0, PANEL_TOP - 4.5 * 40.0));
+        rig.click(pos2(697.0, PANEL_TOP - 5.5 * 40.0));
         assert_eq!(rig.overlays(), [Overlay::CtrlMenu]);
         // A tap outside closes it and reaches nothing below.
         rig.click(E4);

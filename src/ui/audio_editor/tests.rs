@@ -287,6 +287,11 @@ fn the_region_menu_has_the_audio_items_in_two_columns() {
             ("Normalize", 1, 0),
             ("Fade In", 1, 1),
             ("Fade Out", 1, 2),
+            ("Pitch +1", 1, 3),
+            ("Pitch -1", 1, 4),
+            ("Octave up", 1, 5),
+            ("Octave down", 1, 6),
+            ("Tune to scale", 1, 7),
         ]
     );
     assert!(items.iter().all(|i| !i.disabled));
@@ -584,8 +589,9 @@ fn the_lane_list_picks_the_envelope_the_grid_edits() {
     assert!(labels.contains(&("VOL".into(), text)), "{labels:?}");
     assert!(labels.contains(&("PAN".into(), ink)));
     assert!(labels.contains(&("SPEED".into(), ink)));
-    // Equal rows down the 1.5 U column below the ruler: PAN in the middle third.
-    rig.click(pos2(24.0, 194.0));
+    assert!(labels.contains(&("WARP".into(), ink)));
+    // Equal rows down the 1.5 U column below the ruler (y 48..340): PAN the second of four.
+    rig.click(pos2(24.0, 158.0));
     assert_eq!(rig.ed.lane, 1);
     rig.click(pos2(306.0, 100.0));
     match &rig.take()[..] {
@@ -896,6 +902,7 @@ impl AppRig {
                 playhead: None,
                 seek: None,
                 midi_devices: &[],
+                midi_outputs: &[],
                 midi_rescan: false,
             };
             assert_eq!(views::audio_editor::show(state, ui, &mut app, 1), None);
@@ -1610,4 +1617,69 @@ fn a_second_finger_cancels_a_stretch_drag() {
     fresh.run(vec![]);
     assert_ne!(rig.ed.handle.unwrap().center(), handle);
     assert_eq!(rig.ed.handle, fresh.ed.handle);
+}
+
+/// The WARP lane (0.0.38): a tap pins what plays there, a drag on the marker moves it, a double tap removes it; no
+/// envelope point on the way.
+#[test]
+fn the_warp_lane_adds_moves_and_removes_markers() {
+    // 1 s at 44.1 kHz and 120 BPM: 2 beats, 256 points from x 50.
+    let mut rig = Rig::new(song(), Some(sample(44_100, vec![0.5; 44_100], None)));
+    rig.ed.lane = WARP;
+    rig.run(vec![]);
+    // A tap at beat 1, the middle of the sample: the middle is pinned there.
+    rig.click(pos2(178.0, 200.0));
+    assert_eq!(rig.take(), [Action::Warp(vec![(0.5, 0.5)])]);
+    // Its drag half a beat left: the middle plays at beat 0.5.
+    rig.drag(pos2(178.0, 200.0), pos2(114.0, 200.0));
+    assert_eq!(rig.take(), [Action::Warp(vec![(0.5, 0.25)])]);
+    assert_eq!(slot(&mut rig.song).file.warp, [(0.5, 0.25)]);
+    assert!(points::points(clip(&rig.song), VOL).is_empty());
+    // A double tap on it removes it.
+    rig.click(pos2(114.0, 200.0));
+    rig.click(pos2(114.0, 200.0));
+    assert_eq!(rig.take(), [Action::Warp(vec![])]);
+    assert!(slot(&mut rig.song).file.warp.is_empty());
+}
+
+/// The WARP lane has no envelope: a region pick or points for it change none.
+#[test]
+fn the_warp_lane_edits_no_envelope() {
+    let mut s = song();
+    let key = PointKey::Envelope(WARP as i16);
+    let pt = Point {
+        tick: 64,
+        value: 100,
+        ..Default::default()
+    };
+    let points = Action::Points {
+        key,
+        points: vec![pt],
+    };
+    assert!(!apply(&mut s, AT, &points));
+    assert!(points::points(clip(&s), key).is_empty());
+    assert!(apply(&mut s, AT, &Action::Warp(vec![(0.5, 0.25)])));
+    assert!(
+        !apply(&mut s, AT, &Action::Warp(vec![(0.5, 0.25)])),
+        "no change"
+    );
+}
+
+#[test]
+fn warped_columns_draw_each_stretch_at_its_own_pace() {
+    let ramp: Vec<f32> = (0..8).map(|i| i as f32).collect();
+    // 1 frame a beat, 8 beats; the middle (frame 4) pinned at beat 2.
+    let w = Wave::new(8, 1, 60.0, 0.5, 1.0, false);
+    let knots = honeydew_audio::warp::knots(&[(0.5, 0.25)]);
+    let cols = warped_columns(&ramp, &[], (w, &knots), 0.0, 1.0, 8);
+    // Beats 0..2 play frames 0..4, two a column; beats 2..8 the rest, two thirds of a frame a column.
+    assert_eq!(cols[0], (0.0, 1.0));
+    assert_eq!(cols[1], (2.0, 3.0));
+    assert!(cols[2].0 >= 4.0 && cols[7].1 <= 7.0, "{cols:?}");
+    // No warp: as `columns`.
+    let plain = honeydew_audio::warp::knots(&[]);
+    assert_eq!(
+        warped_columns(&ramp, &[], (w, &plain), 0.0, 2.0, 4),
+        columns(&ramp, &[], w, 0.0, 2.0, 4)
+    );
 }

@@ -12,16 +12,19 @@ const SPEC: &[(&str, &[&str])] = &[
             "3x Osc",
             "DW Sampler",
             "GMSynth",
+            "MIDI Out",
             "MiniSynth",
             "Slicer",
             "SoundFont Player",
             "SuperSaw",
             "Transistor Bass",
+            "Wavetable",
         ],
     ),
     (
         "ECHO",
         &[
+            "Convolution Reverb",
             "Reverb",
             "Reverb 2",
             "Lemon Reverb",
@@ -65,8 +68,11 @@ const SPEC: &[(&str, &[&str])] = &[
         "MISC",
         &[
             "Analyzer",
+            "Beat Gate",
             "Chorus",
             "Flanger",
+            "Frequency Shifter",
+            "FX Chain",
             "Half Time",
             "Modulator",
             "MultiFX",
@@ -178,9 +184,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
     let mut listed_sorted = listed.clone();
     listed_sorted.sort();
     let current: Vec<u16> = (params::modules().chain(&params::LEMON_MODULES))
-        .chain([&params::DYNAMIC_EQ, &params::MODULATOR])
-        .chain([&params::DE_ESSER, &params::DENOISE, &params::HALF_TIME])
-        .chain([&params::SPECTRAL_CEILING, &params::SPECTRAL_DUCKER])
+        .chain(params::OWN_MODULES)
         .filter(|m| !m.legacy)
         .map(|m| m.id)
         .collect();
@@ -251,6 +255,8 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
             *n == "Instrument"
                 || *n == "SYNTH"
                 || synths.contains(n)
+                || *n == "Wavetable"
+                || *n == "MIDI Out"
                 || lemon.contains(n)
                 || notes.contains(n)
         };
@@ -307,6 +313,8 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Equalizer",
             "Graphic EQ",
             "Tuned EQ",
+            "MISC",
+            "Frequency Shifter",
             "LEMON STUDIO",
             "Lemon Parametric EQ"
         ]
@@ -892,7 +900,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Instrument",
             "Paste",
             "Rack Preset",
-            // Instruments: 0, 1, 2, 19, 23, 33, 39, 52.
+            // Instruments: 0, 1, 2, 19, 23, 33, 39, 52, then 1014 and 1015.
             "MiniSynth",
             "DW Sampler",
             "GMSynth",
@@ -901,6 +909,9 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Slicer",
             "3x Osc",
             "SoundFont Player",
+            // Honeydew's own: 1014, 1015.
+            "Wavetable",
+            "MIDI Out",
             // The built-in plugins, which have no type id of their own: by name.
             "Citrus",
             "Lemon Drum Sampler",
@@ -954,6 +965,10 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Half Time",
             "Spectral Ceiling",
             "Spectral Ducker",
+            "Frequency Shifter",
+            "Beat Gate",
+            "Convolution Reverb",
+            "FX Chain",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",

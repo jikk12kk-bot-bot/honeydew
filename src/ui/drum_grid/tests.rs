@@ -648,6 +648,53 @@ fn the_pop_in_scales_from_nothing_past_full_size_and_settles() {
     assert_eq!(scale(10.0), 1.0);
 }
 
+#[test]
+fn a_meter_with_changes_draws_each_run_of_bars_from_its_own_bar_line() {
+    // 0.0.38: 4/4, then 3/4 from bar 2, at 2 U a beat; the 4 px lines are the bar lines, at beats 0, 4, 7 and 10.
+    use crate::song::Meter;
+    use crate::ui::piano_roll::notes::GridSize;
+    let mut meter = Meter::uniform(TimeSig::default());
+    meter.set(1, Some(3));
+    for size in [
+        GridSize::Auto,
+        GridSize::Note(4, false),
+        GridSize::Note(16, false),
+    ] {
+        let lines = grid_lines_in(0.0, 11.0 * BEAT, 64.0, 32.0, &meter, MARK_GAP, size);
+        let bars: Vec<f64> = (lines.iter())
+            .filter(|l| l.1 == 4.0)
+            .map(|l| l.0 / BEAT)
+            .collect();
+        assert_eq!(bars, [0.0, 4.0, 7.0, 10.0], "{size:?}");
+        assert!(
+            lines.windows(2).all(|w| w[0].0 < w[1].0),
+            "in order, once each: {size:?}"
+        );
+    }
+    // Without changes: the uniform lines.
+    let uniform = Meter::uniform(TimeSig::default());
+    assert_eq!(
+        grid_lines_in(
+            0.0,
+            11.0 * BEAT,
+            64.0,
+            32.0,
+            &uniform,
+            MARK_GAP,
+            GridSize::Auto
+        ),
+        grid_lines(
+            0.0,
+            11.0 * BEAT,
+            64.0,
+            32.0,
+            TimeSig::default(),
+            MARK_GAP,
+            GridSize::Auto
+        )
+    );
+}
+
 // Offscreen egui: the view in a real context, driven by synthetic input. Each action is applied to the song.
 
 use eframe::egui::{self, Color32, Context, Modifiers, PointerButton, RawInput, Vec2, vec2};

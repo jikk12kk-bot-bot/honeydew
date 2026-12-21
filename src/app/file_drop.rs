@@ -27,7 +27,7 @@ use eframe::egui;
 use super::{HoneydewApp, SongEdit};
 use crate::metrics::Metrics;
 use crate::project_files::IMPORT_FAILED;
-use crate::song::{Channel, ChannelKind, Clip, Event, Lane, LaneKind, PPQ, SynthKind};
+use crate::song::{Channel, ChannelKind, Clip, Event, Lane, LaneKind, PPQ, Song, SynthKind};
 use crate::ui::UiCtx;
 use crate::ui::clips::{ClipRef, end_tick};
 use crate::ui::file_drag::{self, Dropped, Place};
@@ -51,7 +51,13 @@ pub(super) struct Importing {
     shown: bool,
     /// `Freeze Channel`'s (0.0.31, `app/freeze.rs`): the id of the channel its file was rendered from.
     frozen: Option<i32>,
+    /// What else the placing does in its undo step (`Separate stems`, `app/stems.rs`), and the busy screen it closes.
+    after: Option<After>,
+    busy: &'static str,
 }
+
+/// [`Importing`]'s step after its clips are placed, when it placed any.
+pub(super) type After = Box<dyn FnOnce(&mut Song)>;
 
 impl Importing {
     /// `Freeze Channel`'s file `path` (0.0.31): a new Audio channel at index `at`, its clip at the song start, for
@@ -70,6 +76,29 @@ impl Importing {
             frame: u64::MAX,
             shown: true,
             frozen: Some(frozen),
+            after: None,
+            busy: super::freeze::FREEZING,
+        }
+    }
+
+    /// Files rendered behind the busy screen `busy`: a new Audio channel for each, from index `at`, each clip at song
+    /// tick `tick`; `after` then runs in the same undo step.
+    pub(super) fn rendered(
+        app: &HoneydewApp,
+        paths: Vec<PathBuf>,
+        (at, tick): (usize, u32),
+        after: After,
+        busy: &'static str,
+    ) -> Self {
+        Self {
+            done: drop_decode(&app.song, paths, &app.files),
+            place: Some(Place::Insert { at, tick }),
+            tick: u64::from(tick),
+            frame: u64::MAX,
+            shown: true,
+            frozen: None,
+            after: Some(after),
+            busy,
         }
     }
 }
@@ -113,6 +142,8 @@ impl HoneydewApp {
                     frame: ctx.cumulative_frame_nr(),
                     shown: false,
                     frozen: None,
+                    after: None,
+                    busy: IMPORTING,
                 });
             }
             ctx.request_repaint();
@@ -138,15 +169,17 @@ impl HoneydewApp {
             tick,
             shown,
             frozen,
+            after,
+            busy,
             ..
         } = self.importing.take().expect("importing");
         if shown {
-            let busy = [IMPORTING, super::freeze::FREEZING];
+            let busy = [IMPORTING, super::freeze::FREEZING, busy];
             let screen =
                 |o: &Overlay| matches!(o, Overlay::Busy { title } if busy.contains(&&**title));
             self.nav.overlays.retain(|o| !screen(o));
         }
-        self.place_clips(picks, place, tick, frozen);
+        self.place_clips(picks, place, tick, frozen, after);
         ctx.request_repaint();
     }
 
@@ -213,6 +246,7 @@ impl HoneydewApp {
         place: Option<Place>,
         tick: u64,
         frozen: Option<i32>,
+        after: Option<After>,
     ) {
         let song = &mut self.song;
         let audio = |c: usize, l: usize| {
@@ -263,6 +297,9 @@ impl HoneydewApp {
         }
         if made && let Some(id) = frozen {
             super::freeze::frozen(&mut self.song, id, self.selected_channel);
+        }
+        if made && let Some(after) = after {
+            after(&mut self.song);
         }
         if made {
             self.song_edited(SongEdit::Final, tick);

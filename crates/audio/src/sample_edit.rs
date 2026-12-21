@@ -161,6 +161,38 @@ fn fade(ch: &mut [Vec<f32>], r: Range<usize>, gain: impl Fn(f64) -> f64) {
     }
 }
 
+/// The frames over which a pitch-shifted range ([`pitch_shift`]) fades in from, and back out to, what it was.
+pub const PITCH_FADE: usize = 256;
+
+/// The audio pitch editor's move (0.0.38): the frames of `r` (sampled at `rate` Hz) shifted by `semitones` (rounded,
+/// ±24) at their own length, as a slot's `STR1` pitch renders ([`crate::drums::stretch`]), crossfaded with what was
+/// there over [`PITCH_FADE`] frames at each end (at most half the range), so no click marks the seams. The part past
+/// the end changes nothing.
+pub fn pitch_shift(ch: &mut [Vec<f32>], r: Range<usize>, semitones: f64, rate: u32) {
+    let n = ch.first().map_or(0, Vec::len);
+    let r = r.start.min(n)..r.end.min(n);
+    if r.is_empty() || !semitones.is_finite() || semitones.round() == 0.0 {
+        return;
+    }
+    let part = crate::sample::SampleData {
+        sample_rate: rate,
+        left: ch[0][r.clone()].into(),
+        right: ch.get(1).map(|c| c[r.clone()].into()),
+        meta: Default::default(),
+    };
+    let shifted = crate::drums::stretch(&part, 1.0, semitones);
+    let len = r.len();
+    let fade = PITCH_FADE.min(len / 2).max(1);
+    let gain = |i: usize| (i.min(len - 1 - i) as f32 / fade as f32).min(1.0);
+    let outs = std::iter::once(&shifted.left).chain(shifted.right.as_ref());
+    for (c, out) in ch.iter_mut().zip(outs) {
+        for (i, x) in c[r.clone()].iter_mut().enumerate() {
+            let g = gain(i);
+            *x = *x * (1.0 - g) + out.get(i).copied().unwrap_or(0.0) * g;
+        }
+    }
+}
+
 /// Frames each pair of a waveform summary ([`summarize`]) covers.
 pub const SUMMARY_FRAMES: usize = 256;
 

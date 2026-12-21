@@ -25,6 +25,7 @@ use super::chunk::{
 };
 use crate::params;
 use crate::song::Section;
+use crate::song::meter::{MAX_BEATS, MeterChange};
 use crate::song::plugin::{self, PluginParam, PluginRef};
 use crate::song::points::{Shape, ShapeKind};
 use crate::song::{
@@ -248,7 +249,11 @@ pub fn read_rack(
 /// `Ok` when module `type_id` may carry the `CSTM` `payload` (the allowed modules, their minimum sizes, DirectWave's
 /// magic and ZONE sizes). The writer checks the same.
 pub(super) fn check_cstm(type_id: u16, payload: &[u8], path: &str) -> Result<(), FlmError> {
-    if !matches!(type_id, 1 | 2 | 16 | 24 | 25 | 26 | 33 | 39 | 45 | 52) {
+    // 1013, Honeydew's own Convolution Reverb (0.0.38): its response's `PATH`, inside an `HDPm`.
+    if !matches!(
+        type_id,
+        1 | 2 | 16 | 24 | 25 | 26 | 33 | 39 | 45 | 52 | 1013
+    ) {
         return Err(FlmError::new(path, FlmErrorKind::BadValue));
     }
     let minimum = match type_id {
@@ -459,6 +464,27 @@ impl Reader {
                         None => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
                     }
                 }
+                // A time-signature change (0.0.38, `flm::write`): `u32` bar and `u8` beats a bar, else kept as unknown.
+                b"HDMt" => {
+                    self.charge(2 * size_of::<MeterChange>(), &chunk.path)?;
+                    let mut r = chunk.reader();
+                    match (r.u32(), r.u8()) {
+                        (Ok(bar), Ok(beats_per_bar))
+                            if bar >= 1 && (1..=MAX_BEATS).contains(&beats_per_bar) =>
+                        {
+                            song.meter_changes.push(MeterChange { bar, beats_per_bar })
+                        }
+                        _ => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
+                    }
+                }
+                // The punch range (0.0.38, `flm::write`): `u32` start and end ticks, start < end, else kept as unknown.
+                b"HDPu" => {
+                    let mut r = chunk.reader();
+                    match (r.u32(), r.u32()) {
+                        (Ok(start), Ok(end)) if start < end => song.punch = Some((start, end)),
+                        _ => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
+                    }
+                }
                 // An older save's project sample rate (PR #87): read, but unused (Settings' `Sample rate:` plays and
                 // renders) and not written again. A rate it does not offer is kept as unknown.
                 b"HDSR" => match <[u8; 4]>::try_from(chunk.payload).map(u32::from_le_bytes) {
@@ -484,6 +510,7 @@ impl Reader {
                 _ => self.unknown(&chunk, &mut song.file.unknown_chunks)?,
             }
         }
+        crate::song::meter::normalize(song.time_sig, &mut song.meter_changes);
         // Channels sort by rack kind, equal kinds in file order; CHNL i pairs with the i-th.
         racks.sort_by_key(|rack: &RackRead| rack.kind);
         for (order, rack) in racks.iter_mut().enumerate() {
@@ -782,6 +809,18 @@ impl Reader {
                                 level_init: level,
                                 ..SendState::default()
                             });
+                        }
+                    }
+                }
+                // Honeydew's own warp markers (`flm::write`), the finite ones, as many as `warp` keeps.
+                b"HDWp" => {
+                    let mut reader = child.reader();
+                    let warp = &mut slot.file.warp;
+                    while let (Ok(source), Ok(output)) = (reader.f32(), reader.f32()) {
+                        let finite = source.is_finite() && output.is_finite();
+                        if finite && warp.len() < honeydew_audio::warp::MARKERS {
+                            self.charge(size_of::<(f32, f32)>(), &child.path)?;
+                            warp.push((source, output));
                         }
                     }
                 }
@@ -1293,6 +1332,21 @@ impl Reader {
                     payload.extend_from_slice(child.payload);
                     clip.events = decode_events(&payload, kind, file_param, &mut self.budget)
                         .ok_or_else(|| FlmError::new(&child.path, FlmErrorKind::TooLarge))?;
+                }
+                // Honeydew's link (`song::links`): a u32.
+                // Honeydew's free playlist track: an i32 channel id, a u16 lane.
+                b"HDSo" => {
+                    if let (Some(id), Some(lane)) =
+                        (child.payload.first_chunk::<4>(), child.payload.get(4..6))
+                    {
+                        let lane = u16::from_le_bytes([lane[0], lane[1]]);
+                        clip.file.shown_on = Some((i32::from_le_bytes(*id), lane));
+                    }
+                }
+                b"HDLk" => {
+                    if let Some(id) = child.payload.first_chunk::<4>() {
+                        clip.file.link = u32::from_le_bytes(*id);
+                    }
                 }
                 b"HDSh" if kind == LaneKind::Automation => {
                     self.charge(2 * child.payload.len(), &child.path)?;

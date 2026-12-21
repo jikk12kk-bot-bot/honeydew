@@ -1,6 +1,6 @@
 [package]
 name = "honeydew"
-version = "0.0.37"
+version = "0.0.38"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
@@ -120,6 +120,9 @@ os-vst2 = { path = "vendor/lemon-studio/os-vst2" }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_os = "windows"))'.dependencies]
 getrandom = "0.3.4"
+# The piano roll's Python scripts (`python` in build.rs, src/script): RustPython's VM and compiler alone, MIT. 0.4.0 is the
+# last release that builds with our Rust 1.91 (0.5 wants 1.93); none of its standard library crate (sockets, SQLite).
+rustpython-vm = { version = "=0.4.0", default-features = false, features = ["compiler"] }
 
 # The rack worker pool (`multi_core` in build.rs): the desktop and, a Honeydew change (#145, #156), Android.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_os = "windows", target_os = "android"))'.dependencies]

@@ -951,3 +951,35 @@ fn a_pad_without_a_sample_ends_the_voices_it_takes_over() {
     assert_eq!(back.active_voices(0), 0);
     assert!(left(&mut back, 0, 256).iter().all(|&s| s == 0.0));
 }
+
+#[test]
+fn a_warp_marker_moves_the_audio_it_pins_and_keeps_the_length() {
+    // Silence with a 440 Hz burst at the middle; a marker pins the middle at a quarter of the length.
+    let n = 48_000;
+    let samples: Vec<f32> = (0..n)
+        .map(|i| match i {
+            24_000..24_400 => (TAU * 440.0 * i as f32 / 48_000.0).sin(),
+            _ => 0.0,
+        })
+        .collect();
+    let source = mono(samples, 48_000);
+    let warp = [(0.5_f32, 0.25_f32)];
+    let warped = honeydew_audio::drums::stretch_warped(&source, 1.0, 0.0, &warp);
+    assert_eq!(warped.frames(), n);
+    let loudest = |s: &SampleData| {
+        (s.left.iter().enumerate())
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .map(|(i, _)| i)
+            .unwrap()
+    };
+    let at = loudest(&warped);
+    assert!((11_000..14_000).contains(&at), "the burst plays at {at}");
+    // No warp (or one that moves nothing) renders the source itself.
+    let plain = honeydew_audio::drums::stretch_warped(&source, 1.0, 0.0, &[(0.5, 0.5)]);
+    assert_eq!(plain, source);
+    // Streamed in pieces it renders the same.
+    let mut render = Stretching::warped(&source, 1.0, 0.0, &warp);
+    render.fill(STREAM_FRAMES);
+    render.fill(20_001);
+    assert_eq!(render.finish(), warped);
+}

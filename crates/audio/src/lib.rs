@@ -1,10 +1,12 @@
 pub mod analysis;
 pub mod automation;
+pub mod beat_gate;
 mod biquad;
 pub mod builtin_drums;
 pub mod builtin_loops;
 pub mod builtin_shapes;
 mod comb;
+pub mod convolution;
 pub mod de_esser;
 pub mod denoise;
 pub mod device;
@@ -13,6 +15,8 @@ pub mod dw_sampler;
 pub mod dwp;
 pub mod dynamic_eq;
 pub mod flac_writer;
+pub mod freq_shifter;
+pub mod fx_chain;
 pub mod gm_waveshapes;
 pub mod gmsynth;
 pub mod half_time;
@@ -21,6 +25,7 @@ pub mod instrument;
 pub mod lemon;
 pub mod listen;
 pub mod metronome;
+pub mod midi_out;
 pub mod minisynth;
 pub mod mixer;
 pub mod modulator;
@@ -45,14 +50,17 @@ pub mod spectral;
 pub mod spectral_ceiling;
 pub mod spectral_ducker;
 mod spreader;
+pub mod stems;
 pub mod stream;
 pub mod supersaw;
 mod tape_stop;
 pub mod three_osc;
 pub mod transistor_bass;
 pub mod voice;
+pub mod warp;
 pub mod wav_writer;
 pub mod waveshaper;
+pub mod wavetable;
 
 use biquad::{Biquad, Response, flush};
 use comb::CombState;
@@ -117,6 +125,10 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         spectral_ceiling::SPECTRAL_CEILING => ("Spectral Ceiling", spectral_ceiling::PARAMS),
         spectral_ducker::SPECTRAL_DUCKER => ("Spectral Ducker", spectral_ducker::PARAMS),
+        freq_shifter::FREQ_SHIFTER => ("Frequency Shifter", freq_shifter::PARAMS),
+        beat_gate::BEAT_GATE => ("Beat Gate", beat_gate::PARAMS),
+        convolution::CONVOLUTION => ("Convolution Reverb", convolution::PARAMS),
+        fx_chain::FX_CHAIN => ("FX Chain", fx_chain::PARAMS),
         _ => return None,
     };
     Some(EffectInfo {
@@ -302,6 +314,11 @@ pub trait ExternalEffect: Send {
     }
     /// Clears its tails and delay lines (ResetSound).
     fn reset(&mut self);
+    /// How late its output comes for its own processing, frames: delay compensation lines the rest up with it. The
+    /// default: not at all.
+    fn latency(&self) -> usize {
+        0
+    }
     /// A controller plugin's output (0…1) as its last block left it, which its link sets its target to; `None` for
     /// any other effect, or before its first output.
     fn control(&self) -> Option<f32> {
@@ -580,6 +597,25 @@ impl AudioEffect {
                     Processor::SpectralDucker(Box::new(state)),
                 )
             }
+            freq_shifter::FREQ_SHIFTER => {
+                let defaults = &freq_shifter::DEFAULTS;
+                let state = freq_shifter::FreqShifterState::new(defaults, sample_rate);
+                (defaults.to_vec(), Processor::FreqShifter(Box::new(state)))
+            }
+            beat_gate::BEAT_GATE => {
+                let defaults = &beat_gate::DEFAULTS;
+                let state = beat_gate::BeatGateState::new(defaults, sample_rate);
+                (defaults.to_vec(), Processor::BeatGate(Box::new(state)))
+            }
+            convolution::CONVOLUTION => {
+                let defaults = &convolution::DEFAULTS;
+                let state = convolution::ConvolutionState::new(defaults, sample_rate);
+                (defaults.to_vec(), Processor::Convolution(Box::new(state)))
+            }
+            fx_chain::FX_CHAIN => (
+                fx_chain::DEFAULTS.to_vec(),
+                Processor::FxChain(Box::default()),
+            ),
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
         let mut effect = Self {
@@ -642,6 +678,9 @@ impl AudioEffect {
     /// How late its output comes, frames, while it runs. No Spreader latency. The engine's delay compensation sums the
     /// running ones a channel ([`Self::running_latency`]).
     pub fn latency_samples(&self) -> usize {
+        if let Some(external) = &self.external {
+            return external.effect.latency();
+        }
         match &self.processor {
             Processor::SpectralCeiling(state) => state.latency(),
             Processor::SpectralDucker(state) => state.latency(),
@@ -694,6 +733,7 @@ impl AudioEffect {
         match &mut self.processor {
             Processor::TapeStop(state) => state.prepare(tempo_bpm),
             Processor::HalfTime(state) => state.prepare(tempo_bpm),
+            Processor::BeatGate(state) => state.prepare(tempo_bpm),
             Processor::TapeDelay(state) => state.prepare(tempo_bpm),
             _ => {}
         }
@@ -712,13 +752,81 @@ impl AudioEffect {
             // A room size the running reverb held back (`lemon::ReverbFx`).
             (Processor::LemonReverb(state), Processor::LemonReverb(theirs)) => state.take(theirs),
             (Processor::HalfTime(state), Processor::HalfTime(theirs)) => state.take_ring(theirs),
+            (Processor::BeatGate(state), Processor::BeatGate(theirs)) => state.take_ring(theirs),
             (Processor::TapeDelay(state), Processor::TapeDelay(theirs)) => state.take_lines(theirs),
+            // A user's response the edit changed (`convolution::Impulse`).
+            (Processor::Convolution(state), Processor::Convolution(theirs)) => {
+                state.take_impulse(theirs)
+            }
             _ => {}
         }
     }
 
     pub fn parameter(&self, index: usize) -> Option<f32> {
         self.params.get(index).copied()
+    }
+
+    /// An FX Chain's effects: the next this many effects of its rack ([`fx_chain::count`]); `None` for any other
+    /// module.
+    pub fn chain_span(&self) -> Option<usize> {
+        matches!(self.processor, Processor::FxChain(_))
+            .then(|| fx_chain::count(self.params.get(fx_chain::EFFECTS).copied().unwrap_or(0.0)))
+    }
+
+    /// An FX Chain takes a block's input before its effects run (`latency`: theirs added, frames). Whether they run:
+    /// Enable on and Mix ≠ 0; else they are bypassed. Any other module runs nothing here ([`Self::process_keyed`]).
+    pub fn chain_begin(
+        &mut self,
+        left: &[f32],
+        right: &[f32],
+        latency: usize,
+        context: ProcessContext,
+    ) -> Result<bool, EffectError> {
+        if left.len() != right.len() {
+            return Err(EffectError::MismatchedBuffers);
+        }
+        if context.sample_rate != self.sample_rate {
+            return Err(EffectError::InvalidSampleRate);
+        }
+        let Processor::FxChain(state) = &mut self.processor else {
+            return Ok(false);
+        };
+        self.common.fresh = false;
+        state.begin(left, right, latency);
+        let mut peak = MeterSnapshot::default();
+        for (&l, &r) in left.iter().zip(right) {
+            peak.input_peak = peak.input_peak.max(l.abs()).max(r.abs());
+        }
+        self.meter = peak;
+        Ok(self.common.runs(self.params[0] >= 0.5))
+    }
+
+    /// An FX Chain after its effects ran (`runs`, [`Self::chain_begin`]): what they made in `left` and `right` × Post
+    /// Gain, mixed into the dry input by Mix and Wet Pan; bypassed, the dry input alone. Both as late as the effects.
+    pub fn chain_end(&mut self, left: &mut [f32], right: &mut [f32], runs: bool) {
+        let Processor::FxChain(state) = &self.processor else {
+            return;
+        };
+        let (mut peak_left, mut peak_right) = (0.0f32, 0.0f32);
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let dry = state.dry(i);
+            (*l, *r) = if runs {
+                self.common.frame(dry, (*l, *r))
+            } else {
+                dry
+            };
+            peak_left = peak_left.max(l.abs());
+            peak_right = peak_right.max(r.abs());
+        }
+        (self.meter.peak_left, self.meter.peak_right) = (peak_left, peak_right);
+    }
+
+    /// A Convolution Reverb plays `impulse` in place of its space (`None`: its space), built whole now: off the audio
+    /// thread, as its engine is made. Any other effect ignores it.
+    pub fn set_impulse(&mut self, impulse: Option<std::sync::Arc<convolution::Impulse>>) {
+        if let Processor::Convolution(state) = &mut self.processor {
+            state.set_impulse(impulse, &self.params);
+        }
     }
 
     pub fn set_parameter(&mut self, index: usize, value: f32) -> Result<(), EffectError> {
@@ -833,6 +941,12 @@ impl AudioEffect {
     /// an effect without one.
     pub fn analysis(&self) -> &[f32] {
         self.probe.slab()
+    }
+
+    /// How far behind its newest input [`Self::analysis`] is centred, frames (the Analyzer's half window): the display
+    /// shows it that much sooner to line up with the sound.
+    pub fn analysis_lag(&self) -> usize {
+        self.probe.lag()
     }
 
     /// Keeps the input of its blocks, up to `frames` frames between two [`Self::take_tap`]s (0: none); allocates, so
@@ -1043,6 +1157,11 @@ enum Processor {
     HalfTime(Box<half_time::HalfTimeState>),
     SpectralCeiling(Box<spectral_ceiling::SpectralCeilingState>),
     SpectralDucker(Box<spectral_ducker::SpectralDuckerState>),
+    FreqShifter(Box<freq_shifter::FreqShifterState>),
+    BeatGate(Box<beat_gate::BeatGateState>),
+    Convolution(Box<convolution::ConvolutionState>),
+    /// Runs nothing itself: the playback runs its effects ([`AudioEffect::chain_begin`]).
+    FxChain(Box<fx_chain::ChainState>),
     Monitor,
 }
 
@@ -1091,7 +1210,10 @@ impl Processor {
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::SpectralCeiling(state) => state.refresh(params, sample_rate),
             Self::SpectralDucker(state) => state.refresh(params, sample_rate),
-            Self::Monitor => {}
+            Self::FreqShifter(state) => state.refresh(params, sample_rate),
+            Self::BeatGate(state) => state.refresh(params, sample_rate),
+            Self::Convolution(state) => state.refresh(params, sample_rate),
+            Self::FxChain(_) | Self::Monitor => {}
         }
     }
 
@@ -1123,6 +1245,7 @@ impl Processor {
             Self::LemonReverb(state) => state.set_tempo(context.tempo_bpm),
             Self::Modulator(state) => state.prepare_block(context),
             Self::HalfTime(state) => state.prepare_block(context),
+            Self::BeatGate(state) => state.prepare_block(context),
             Self::Waveshaper(state) => {
                 state
                     .prepare_block(
@@ -1175,7 +1298,10 @@ impl Processor {
             Self::SpectralCeiling(state) => state.process_frame(l, r),
             // Without a sidechain it passes the audio as it is.
             Self::SpectralDucker(state) => state.process_frame(l, r, None),
-            Self::Monitor => (l, r),
+            Self::FreqShifter(state) => state.process_frame(l, r),
+            Self::BeatGate(state) => state.process_frame(l, r),
+            Self::Convolution(state) => state.process_frame(l, r),
+            Self::FxChain(_) | Self::Monitor => (l, r),
         }
     }
 
@@ -1239,6 +1365,10 @@ impl Processor {
             Self::HalfTime(state) => state.reset(),
             Self::SpectralCeiling(state) => state.reset(),
             Self::SpectralDucker(state) => state.reset(),
+            Self::FreqShifter(state) => state.reset(),
+            Self::BeatGate(state) => state.reset(),
+            Self::Convolution(state) => state.reset(),
+            Self::FxChain(state) => state.reset(),
             Self::Monitor => {}
         }
     }

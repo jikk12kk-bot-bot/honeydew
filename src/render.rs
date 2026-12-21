@@ -80,8 +80,8 @@ pub const MAX_SECS: u32 = 30 * 60;
 
 /// The song length estimate in beats: the latest clip end rounded up to whole bars, at least one bar.
 pub fn song_length_beats(song: &Song) -> f64 {
-    let bar = f64::from(song.time_sig.bar_beats());
-    (song_end_beats(song) / bar).ceil().max(1.0) * bar
+    // Whole bars in the song's meter (0.0.38).
+    song.meter().ceil_to_bar(song_end_beats(song))
 }
 
 /// The range in song ticks: `Full` and `TrimSilence` = [0, the song length estimate]; `Selection` = the play loop,

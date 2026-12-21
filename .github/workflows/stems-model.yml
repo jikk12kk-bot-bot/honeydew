@@ -1,0 +1,94 @@
+name: stems-model
+# The stem separation model (crates/audio/src/stems.rs): SCNet's MUSDB18-HQ checkpoint (starrytong/SCNet, MIT
+# License) converted to `.hdst`, checked against SCNet's own separation of a test clip, then committed to the branch
+# as `assets/models/stems-scnet.hdst`, which the app bundles. Runs when the model's code or tools change, or by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [arena/c909a00b-honeydew]
+    paths:
+      - tools/stems/**
+      - crates/audio/src/stems.rs
+      - crates/audio/tests/stems_model.rs
+      - .github/workflows/stems-model.yml
+permissions:
+  contents: write
+env:
+  CARGO_TERM_COLOR: never
+  MODEL: assets/models/stems-scnet.hdst
+  # SCNet's small MUSDB18-HQ checkpoint, from its README.
+  CHECKPOINT: 1CdEIIqsoRfHn1SJ7rccPfyYioW3BlXcW
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: SCNet
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
+          sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev pkg-config libsndfile1
+          pip install -q torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu 2>&1 | tail -n 3
+          pip install -q 'numpy<2' soundfile PyYAML tqdm julius==0.2.7 accelerate==0.32.1 einops gdown 2>&1 | tail -n 3
+          git clone -q --depth 1 https://github.com/starrytong/SCNet "$RUNNER_TEMP/SCNet"
+          git -C "$RUNNER_TEMP/SCNet" log --oneline -1
+          mkdir -p "$RUNNER_TEMP/ckpt"
+          gdown -q "$CHECKPOINT" -O "$RUNNER_TEMP/ckpt/" || gdown -q --folder "$CHECKPOINT" -O "$RUNNER_TEMP/ckpt/"
+          ls -laR "$RUNNER_TEMP/ckpt"
+          ckpt=$(find "$RUNNER_TEMP/ckpt" -type f \( -name '*.th' -o -name '*.pth' -o -name '*.pt' -o -name '*.ckpt' \) | head -n 1)
+          [ -n "$ckpt" ] || ckpt=$(find "$RUNNER_TEMP/ckpt" -type f | head -n 1)
+          echo "checkpoint: $ckpt"; sha256sum "$ckpt"
+          echo "CKPT=$ckpt" >> "$GITHUB_ENV"
+      - name: SCNet's stems of the test clip
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
+          set -o pipefail
+          python tools/stems/clip.py clip.wav
+          python tools/stems/reference.py "$RUNNER_TEMP/SCNet" "$CKPT" clip.wav ref 2>&1 | grep -v DEBUG
+          ls -la ref
+      - name: Convert
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
+          mkdir -p "$(dirname "$MODEL")"
+          python tools/stems/convert.py "$CKPT" "$MODEL" > convert.log 2>&1 || { cat convert.log; exit 1; }
+          tail -n 200 convert.log
+          ls -la "$MODEL"; sha256sum "$MODEL"
+      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: stems
+      - name: Check against SCNet
+        env:
+          HONEYDEW_STEMS_MODEL: ${{ github.workspace }}/assets/models/stems-scnet.hdst
+          HONEYDEW_STEMS_CLIP: ${{ github.workspace }}/clip.wav
+          HONEYDEW_STEMS_REF: ${{ github.workspace }}/ref
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/log.txt") 2>&1
+          set -o pipefail
+          cargo test --release -p honeydew-audio --test stems_model -- --ignored --nocapture 2>&1 | grep -v '^ *Compiling'
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo '## stems-model'; echo '```'; tail -c 30000 "$RUNNER_TEMP/log.txt"; echo '```'; } > body.md
+          gh api repos/${{ github.repository }}/commits/${{ github.sha }}/comments -F body=@body.md > /dev/null
+      - name: Commit the model
+        run: |
+          cp "$MODEL" "$RUNNER_TEMP/model.hdst"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3; do
+            git fetch -q origin "$GITHUB_REF_NAME"
+            git checkout -q -B model FETCH_HEAD
+            mkdir -p "$(dirname "$MODEL")"
+            cp "$RUNNER_TEMP/model.hdst" "$MODEL"
+            git add "$MODEL"
+            if git diff --cached --quiet; then echo "the model is unchanged"; exit 0; fi
+            git commit -q -m "The stem model: SCNet converted (stems-model)"
+            git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
+            sleep 10
+          done
+          exit 1

@@ -1039,6 +1039,9 @@ impl HoneydewApp {
             | Overlay::MidiPicker(_)
             | Overlay::Credits
             | Overlay::WhatsNew
+            | Overlay::Tour
+            // Its tracks are kept by channel id.
+            | Overlay::Perform
             | Overlay::Versions
             | Overlay::Displayer
             | Overlay::SectionSettings { .. } => true,

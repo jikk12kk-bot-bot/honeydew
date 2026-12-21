@@ -363,3 +363,46 @@ fn adopt_effects_takes_the_running_effect_a_tape_stop_at_a_slower_tempo_too() {
     }
     assert!(heard(&running, 2));
 }
+
+/// An FX Chain (0.0.38) holding one Leveller turned down, then one more Leveller turned down that it does not hold,
+/// over a block of ones.
+fn chained(enable: f32, mix: f32) -> f32 {
+    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    let mut host = AudioPlayback::new(1, AutomationPlayback::default());
+    let mut chain = AudioEffect::new(FX_CHAIN, 128.0).unwrap();
+    chain.set_parameter(0, enable).unwrap();
+    chain.set_parameter(EFFECTS, 0.0).unwrap();
+    host.add_effect(0, 1, chain).unwrap();
+    for id in [2, 3] {
+        let mut leveller = AudioEffect::new(20, 128.0).unwrap();
+        leveller.set_parameter(1, 0.0).unwrap();
+        host.add_effect(0, id, leveller).unwrap();
+    }
+    host.set_target(
+        AutomationTarget {
+            channel: 0,
+            instance_id: 1,
+            parameter_index: -2,
+        },
+        mix,
+    )
+    .unwrap();
+    let mut left = [1.0; 2048];
+    let mut right = [1.0; 2048];
+    host.process_effects(0, 0..3, &mut left, &mut right, CONTEXT)
+        .unwrap();
+    left[2047]
+}
+
+#[test]
+fn an_fx_chain_runs_what_it_holds_and_its_enable_and_mix_bypass_it_all() {
+    let (both, one) = (chained(1.0, 1.0), chained(0.0, 1.0));
+    assert!(
+        one < 0.9,
+        "the Leveller the chain does not hold runs: {one}"
+    );
+    assert!(both < one * 0.95, "the held one ran too: {both} vs {one}");
+    assert_eq!(chained(1.0, 0.0), one);
+    let half = chained(1.0, 0.5);
+    assert!(half > both && half < one, "half the Mix: {half}");
+}

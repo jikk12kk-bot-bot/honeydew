@@ -30,7 +30,7 @@ use eframe::egui::{
 
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
-use crate::song::{PPQ, TimeSig};
+use crate::song::{Meter, PPQ, TimeSig};
 use crate::theme::RECORD_COLOR;
 use crate::ui::buttons::filled_circle_button;
 use crate::ui::clips::TimeAxis;
@@ -171,12 +171,18 @@ pub fn units_per_beat(s0: f64, d: u32) -> u32 {
 /// A top-level mark's label, `j` mark units from tick 0 at `n` units a beat ([`units_per_beat`]): the 1-based bar, then
 /// `.beat` off a bar line, then `.step` off a beat.
 pub fn label(j: i64, n: u32, sig: TimeSig) -> String {
+    label_from(j, n, sig, 0)
+}
+
+/// [`label`] in a run of bars in one meter (0.0.38) that starts at bar `first` (0-based), `j` counted from its start.
+pub fn label_from(j: i64, n: u32, sig: TimeSig, first: u32) -> String {
     let (n, d, b) = (
         i64::from(n),
         i64::from(sig.steps_per_beat()),
         i64::from(sig.bar_beats()),
     );
-    let (bar, beat, step) = (j / (n * b) + 1, j % (n * b) / n + 1, j % n / (n / d) + 1);
+    let bar = j / (n * b) + 1 + i64::from(first);
+    let (beat, step) = (j % (n * b) / n + 1, j % n / (n / d) + 1);
     match (beat, step) {
         (1, 1) => bar.to_string(),
         (_, 1) => format!("{bar}.{beat}"),
@@ -203,16 +209,18 @@ pub fn marks(from: i64, to: i64, s: [f64; 3], n: u32) -> impl Iterator<Item = (i
 
 /// Paints the ruler over `rect` (module docs): its fill and baseline, then its ticks and labels clipped to `marks` (all
 /// of `rect`, or the part right of a header column). Tick 0 is at `x0` (left of `marks` once scrolled), a beat is
-/// `beat_w` wide and `sig` is the song's `TDIV`.
+/// `beat_w` wide and `meter` is the song's `TDIV` (a clip editor's), or with its time-signature changes (the
+/// playlist's, 0.0.38).
 pub fn ruler(
     painter: &Painter,
     rect: Rect,
     marks: Rect,
     x0: f32,
     beat_w: f32,
-    sig: TimeSig,
+    meter: impl Into<Meter>,
     cx: &UiCtx,
 ) {
+    let meter = meter.into();
     let (c, q) = (&cx.theme.colors, q(cx.m));
     // See-through over the Displayer's background whatever the ruler's size (0.0.29): squeezed between the side pages,
     // or under a tall keyboard, it is smaller than a backdrop the Displayer finds by its size; its baseline too.
@@ -220,7 +228,7 @@ pub fn ruler(
     painter.rect_filled(rect, 0.0, c.background.to_color32().gamma_multiply(under));
     let base = Rect::from_x_y_ranges(rect.x_range(), baseline_top(rect, cx.m)..=rect.bottom() - q);
     painter.rect_filled(base, 0.0, c.menu_fill.to_color32().gamma_multiply(under));
-    ruler_marks(painter, rect, marks, x0, beat_w, sig, cx);
+    ruler_marks(painter, rect, marks, x0, beat_w, &meter, cx);
 }
 
 /// Saved playback's bar (0.0.32) over the ruler `rect`'s bottom, ⅓ U × the theme's `savedBarThickness`, clipped to
@@ -281,14 +289,52 @@ fn saved_strip(painter: &Painter, base: Rect, marks: Rect, x0: f32, beat_w: f32,
     }
 }
 
-/// The ruler's ticks and bar labels ([`ruler`]), clipped to `marks`.
+/// The ruler's ticks and bar labels ([`ruler`]), clipped to `marks`: each run of bars in one meter on its own, from
+/// its first bar line (one run without time-signature changes), whose label then names the new meter too.
 fn ruler_marks(
     painter: &Painter,
     rect: Rect,
     marks: Rect,
     x0: f32,
     beat_w: f32,
+    meter: &Meter,
+    cx: &UiCtx,
+) {
+    if beat_w.is_nan() || beat_w <= 0.0 {
+        return;
+    }
+    for seg in meter.segments() {
+        let left = x0 + seg.beat as f32 * beat_w;
+        let right = seg.end.map_or(f32::INFINITY, |e| x0 + e as f32 * beat_w);
+        if left > marks.right() {
+            break;
+        }
+        if right < marks.left() {
+            continue;
+        }
+        let units = seg.end.map(|e| e - seg.beat);
+        let changed = (seg.bar > 0).then_some(seg.sig);
+        run_marks(
+            painter,
+            rect,
+            marks,
+            (left, beat_w),
+            seg.sig,
+            (seg.bar, units, changed),
+            cx,
+        );
+    }
+}
+
+/// One run of [`ruler_marks`]: its first bar line at `x0`, in `sig`, starting at bar `first` and `beats` long (`None`:
+/// to the end), its first label naming `changed`, the meter it changes to.
+fn run_marks(
+    painter: &Painter,
+    rect: Rect,
+    marks: Rect,
+    (x0, beat_w): (f32, f32),
     sig: TimeSig,
+    (first, beats, changed): (u32, Option<u64>, Option<TimeSig>),
     cx: &UiCtx,
 ) {
     let (c, m) = (&cx.theme.colors, cx.m);
@@ -304,10 +350,14 @@ fn ruler_marks(
     let n = units_per_beat(s[0], d);
     let step_w = beat_w / n as f32;
     let at = |x: f32| f64::from((x - x0) / step_w);
-    let (from, to) = (
+    let (from, mut to) = (
         at(marks.left()).floor() as i64,
         at(marks.right()).ceil() as i64,
     );
+    if let Some(beats) = beats {
+        // The next run's first bar line is its own.
+        to = to.min((beats as i64).saturating_mul(i64::from(n)) - 1);
+    }
     let baseline = baseline_top(rect, m);
     let tall = baseline - rect.top();
     let font = m.font_id(FontSize::Pt8);
@@ -323,7 +373,10 @@ fn ruler_marks(
         painter.rect_filled(tick, 0.0, ink);
         if level == Level::Top && x >= marks.left() {
             let at = pos2(x + m.u(LABEL_X), label_top);
-            let text = self::label(j, n, sig);
+            let mut text = self::label_from(j, n, sig, first);
+            if let Some(sig) = changed.filter(|_| j == 0) {
+                text = format!("{text} {}/{}", sig.bar_beats(), sig.steps_per_beat());
+            }
             painter.text(at, Align2::LEFT_TOP, text, font.clone(), label);
         }
     }
@@ -524,6 +577,20 @@ impl RangeSelect {
         items: &dyn Fn(TimeRange, Option<f64>) -> Vec<popup::PopupItem<RegionOp>>,
         cx: &UiCtx,
     ) -> RulerOutput {
+        self.show_in(ui, id, at, items, &Meter::uniform(at.sig), cx)
+    }
+
+    /// [`Self::show_with`], its marks over the range in `meter` (the playlist's, with the song's time-signature
+    /// changes, 0.0.38).
+    pub fn show_in(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: Id,
+        at: &RangeRuler,
+        items: &dyn Fn(TimeRange, Option<f64>) -> Vec<popup::PopupItem<RegionOp>>,
+        meter: &Meter,
+        cx: &UiCtx,
+    ) -> RulerOutput {
         let m = cx.m;
         let mut out = RulerOutput::default();
         let response = ui.interact(at.strip, id, Sense::click_and_drag());
@@ -628,7 +695,7 @@ impl RangeSelect {
         }
 
         let range = out.range.unwrap_or(at.range);
-        self.paint(ui, at, range, cx);
+        self.paint(ui, at, range, meter, cx);
         if let Some(r) = range
             && let Some(edge) = self.plus.filter(|&e| e == r.start || e == r.end)
             && at.strip.x_range().contains(x(edge))
@@ -672,7 +739,14 @@ impl RangeSelect {
     }
 
     /// The range over the ruler (type docs).
-    fn paint(&self, ui: &egui::Ui, at: &RangeRuler, range: Option<TimeRange>, cx: &UiCtx) {
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        at: &RangeRuler,
+        range: Option<TimeRange>,
+        meter: &Meter,
+        cx: &UiCtx,
+    ) {
         let Some(r) = range else { return };
         let (c, m) = (&cx.theme.colors, cx.m);
         let t = m.t();
@@ -694,7 +768,7 @@ impl RangeSelect {
         painter.rect_filled(rect, 0.0, fill.to_color32().gamma_multiply(under));
         let over = painter.with_clip_rect(painter.clip_rect().intersect(rect));
         let (x0, beat_w) = (at.axis.origin, at.axis.beat_w);
-        ruler_marks(&over, at.strip, at.strip, x0, beat_w, at.sig, cx);
+        ruler_marks(&over, at.strip, at.strip, x0, beat_w, meter, cx);
         for edge in [r.start, r.end] {
             let w = if moving == Some(edge) { 12.0 } else { 4.0 } * t;
             let bar = Rect::from_x_y_ranges(x(edge) - w / 2.0..=x(edge) + w / 2.0, ys.clone());
@@ -1747,6 +1821,11 @@ mod tests {
         /// The bar labels a ruler across 40 U paints at U = 32 whose marks start at `left` U, tick 0 at `x0` U and a
         /// beat `beat_u` U wide.
         fn labels(left: f32, x0: f32, beat_u: f32) -> Vec<String> {
+            labels_in(left, x0, beat_u, SIG.into())
+        }
+
+        /// [`labels`] in `meter`.
+        fn labels_in(left: f32, x0: f32, beat_u: f32, meter: crate::song::Meter) -> Vec<String> {
             let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
             let theme = theme_by_id(0);
             let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(m.u(40.0), m.u(1.65)));
@@ -1761,7 +1840,15 @@ mod tests {
                     m: &m,
                 };
                 let marks = rect.with_min_x(m.u(left));
-                ruler(&painter, rect, marks, m.u(x0), m.u(beat_u), SIG, &cx);
+                ruler(
+                    &painter,
+                    rect,
+                    marks,
+                    m.u(x0),
+                    m.u(beat_u),
+                    meter.clone(),
+                    &cx,
+                );
             });
             (output.shapes.into_iter())
                 .filter_map(|s| match s.shape {
@@ -1769,6 +1856,20 @@ mod tests {
                     _ => None,
                 })
                 .collect()
+        }
+
+        #[test]
+        fn time_signature_changes_count_bars_on_and_name_the_new_meter() {
+            // 0.0.38: 4/4, 3/4 from bar 2, 5/4 from bar 4: bars at beats 0, 4, 7 and 10.
+            let mut meter = crate::song::Meter::uniform(SIG);
+            meter.set(1, Some(3));
+            meter.set(3, Some(5));
+            assert_eq!(
+                labels_in(0.0, 0.0, 3.0, meter.clone()),
+                ["1", "2 3/4", "3", "4 5/4"]
+            );
+            // Scrolled past a change: its run still counts on from it.
+            assert_eq!(labels_in(0.0, -21.0, 3.0, meter), ["3", "4 5/4", "5", "6"]);
         }
 
         #[test]

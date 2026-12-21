@@ -116,6 +116,10 @@
 //!   fixed, so the clock varies it). While it is open the roll draws its preview in place of the notes, on the grid
 //!   and in the graph lane, and hides the floating row; its `Apply` writes the preview, re-sorted, deselects and
 //!   re-syncs.
+//! - `Flam...` (0.0.38) opens the Flam panel ([`flam`]): a softer hit (up to four) of the same key just before each
+//!   note, its gap in ms and how loud it is set there; previewed and applied as the Humanize panel's.
+//! - `Script...` (0.0.38, the desktop: [`crate::script::AVAILABLE`]) opens the Script panel ([`script`]): a Python
+//!   script over the notes, its result previewed as the Humanize panel's once it has run, and applied the same way.
 //! - Contributor feature (PR #87): the transport bar's GENERATE opens the Generate panel ([`generate`],
 //!   [`compose`]): a chord progression and a melody for the clip, in the project's key and scale or the panel's own.
 //!   While it is open the roll draws its preview in place of the notes, as the Humanize panel's; `Apply` writes it
@@ -137,9 +141,11 @@
 //! view keeps it a quarter in, and with it off the view turns a page whenever it leaves the view.
 
 mod compose;
+mod flam;
 pub(crate) mod generate;
 mod humanize;
 pub(crate) mod notes;
+pub(crate) mod script;
 
 use std::hash::{BuildHasher, RandomState};
 
@@ -380,6 +386,10 @@ pub struct PianoRoll {
     /// The `Generate` panel as it was last left: GENERATE opens it so again (its rows, its seed), not afresh. An app
     /// setting (`pianoRollGenerate`), kept over restarts (`views::piano_roll`); `Reset` brings the defaults back.
     pub(crate) generate_memory: Option<generate::Panel>,
+    /// The Script panel while [`Menu::Script`] shows: its code and its run.
+    script: Option<Box<script::Panel>>,
+    /// The Script panel's code as it was last left (the settings' `pianoRollScript`): `Script...` opens with it.
+    pub(crate) script_memory: String,
     /// The ghost notes the last frame drew, for the clips menu (#154, a Honeydew change).
     drawn_ghosts: Vec<Ghost>,
 }
@@ -455,6 +465,10 @@ enum Menu {
     },
     /// The Humanize panel ([`humanize`]).
     Humanize(humanize::Panel),
+    /// The Flam panel ([`flam`], 0.0.38).
+    Flam(flam::Panel),
+    /// The Script panel ([`script`], 0.0.38), kept in [`PianoRoll::script`].
+    Script,
     /// The clips menu of the ghost notes' clips, from a tap on the channel's name, centred there.
     Clips(Pos2),
     /// The Generate panel ([`generate`], PR #87): chords and a melody for the clip.
@@ -479,6 +493,10 @@ enum MoreOp {
     SnapToScale,
     GuessScale,
     Humanize,
+    /// Opens the Flam panel (0.0.38).
+    Flam,
+    /// Opens the Script panel (0.0.38).
+    Script,
     DoubleUp,
     DoubleDown,
     ToggleSlide,
@@ -532,6 +550,8 @@ impl PianoRoll {
             recording: false,
             playing: false,
             generate_memory: None,
+            script: None,
+            script_memory: String::new(),
             drawn_ghosts: Vec::new(),
         }
     }
@@ -552,6 +572,7 @@ impl PianoRoll {
         if (self.lane, self.clip_id) != (lane, Some(clip_id)) {
             let pending = self.end_touch();
             let keys_down = std::mem::take(&mut self.keys_down);
+            let script_memory = std::mem::take(&mut self.script_memory);
             *self = Self {
                 pending,
                 snap: self.snap,
@@ -560,6 +581,7 @@ impl PianoRoll {
                 graph: self.graph,
                 remembered: self.remembered,
                 generate_memory: self.generate_memory,
+                script_memory,
                 gate: self.gate,
                 keys_down,
                 keys_pass: self.keys_pass,
@@ -771,11 +793,17 @@ impl PianoRoll {
         // ponytail: recomputed every frame the panel shows; keep it by (panel, events) if a huge clip makes that show.
         let preview = match self.menu {
             Some(Menu::Humanize(panel)) => Some(panel.preview(events, &self.selected)),
+            Some(Menu::Flam(panel)) => Some(panel.preview(events, &self.selected, song.tempo_bpm)),
+            Some(Menu::Script) => (self.script.as_ref())
+                .and_then(|p| p.preview(events))
+                .map(<[Event]>::to_vec),
             Some(Menu::Generate(panel)) => {
                 Some(panel.preview(events, project_scale(song), f64::from(bpb)))
             }
             _ => None,
         };
+        // A script's result holds other notes in another order: no selection shows on it.
+        let script_shown = preview.is_some() && matches!(self.menu, Some(Menu::Script));
         let events = preview.as_deref().unwrap_or(events);
         let loop_ticks = shown.map_or(BEAT * f64::from(bpb), |c| c.loop_len_beats * BEAT);
         let color = channel_color(
@@ -794,10 +822,15 @@ impl PianoRoll {
         let end = g.x(loop_ticks).max(grid.left());
         let past = (end < grid.right()).then(|| grid.with_min_x(end));
         let ghosts = self.ghosts(song, opts, view, px);
+        let shown_sel = if script_shown {
+            &[][..]
+        } else {
+            &self.selected[..]
+        };
         paint_notes(
             &grid_painter,
             &g,
-            (events, &self.selected),
+            (events, shown_sel),
             &ghosts,
             past,
             (color, project_scale(song)),
@@ -806,7 +839,9 @@ impl PianoRoll {
         );
         // The playhead line's slot: over the notes, under their handles, the marquee and the floating row.
         let line_slot = grid_painter.add(egui::Shape::Noop);
-        self.paint_selection(&grid_painter, &g, events, cx);
+        if !script_shown {
+            self.paint_selection(&grid_painter, &g, events, cx);
+        }
         #[cfg(any(target_arch = "wasm32", test))]
         crate::app::live::piano_roll(
             ui,
@@ -940,7 +975,10 @@ impl PianoRoll {
         let below = (rect, ruler.bottom());
         let ink = color.to_color32();
         (self.graph).tab_below(ui, cx, id.with("graph tab"), below, tab_x, ink);
-        if !matches!(self.menu, Some(Menu::Humanize(_) | Menu::Generate(_))) {
+        if !matches!(
+            self.menu,
+            Some(Menu::Humanize(_) | Menu::Flam(_) | Menu::Script | Menu::Generate(_))
+        ) {
             self.floating_buttons(ui, grid, &g, song, cx, &mut actions);
         }
         self.paste_button(ui, id, grid, &g, song, cx, &mut actions);
@@ -2235,6 +2273,10 @@ impl PianoRoll {
     ) {
         let ctx = ui.ctx();
         let bounds = ctx.content_rect();
+        // The Script panel goes with its menu, and its run with it.
+        if !matches!(self.menu, Some(Menu::Script)) {
+            self.script = None;
+        }
         match self.menu {
             Some(Menu::Snap) => {
                 // Beside the time modes, the value snap of the graph lane's item (#32): its percents, then Vel's MIDI
@@ -2333,6 +2375,52 @@ impl PianoRoll {
                 // The preview was drawn before the panel changed: draw it again.
                 if close.is_some() || panel != was {
                     ctx.request_repaint();
+                }
+            }
+            Some(Menu::Flam(mut panel)) => {
+                let hue = song.channels.get(self.channel).map_or(0.0, |c| c.hue);
+                let ink = channel_color(hue, cx.theme).to_color32();
+                let was = panel;
+                let close = flam::show(ctx, cx, id.with("flam"), over, ink, &mut panel);
+                self.menu = close.is_none().then_some(Menu::Flam(panel));
+                if close == Some(flam::Close::Apply) {
+                    self.flam(panel, song, actions);
+                }
+                if close.is_some() || panel != was {
+                    ctx.request_repaint();
+                }
+            }
+            Some(Menu::Script) => {
+                let Some(mut panel) = self.script.take() else {
+                    self.menu = None;
+                    return;
+                };
+                let seed = RandomState::new().hash_one(ctx.input(|i| i.time).to_bits());
+                let bpb = song.time_sig.bar_beats();
+                let (events, length) = self.clip(song).map_or((&[][..], f64::from(bpb)), |c| {
+                    (&c.events[..], c.loop_len_beats)
+                });
+                let input = script::Clip {
+                    events,
+                    selected: &self.selected,
+                    bpm: song.tempo_bpm,
+                    beats_per_bar: bpb,
+                    steps_per_beat: song.time_sig.steps_per_beat(),
+                    length,
+                    seed,
+                };
+                let close = script::show(ctx, cx, id.with("script"), over, &mut panel, &input);
+                // Kept however it closes: the next `Script...` opens with it.
+                self.script_memory.clone_from(&panel.code);
+                match close {
+                    None => self.script = Some(panel),
+                    Some(close) => {
+                        self.menu = None;
+                        if let script::Close::Apply(events) = close {
+                            self.apply_script(events, song, actions);
+                        }
+                        ctx.request_repaint();
+                    }
                 }
             }
             Some(Menu::Generate(mut panel)) => {
@@ -2436,6 +2524,16 @@ impl PianoRoll {
                 self.menu = Some(Menu::Humanize(panel));
                 return;
             }
+            MoreOp::Flam => {
+                self.menu = Some(Menu::Flam(flam::Panel::new(self.selected.contains(&true))));
+                return;
+            }
+            MoreOp::Script => {
+                let selection = self.selected.contains(&true);
+                self.script = Some(Box::new(script::Panel::new(&self.script_memory, selection)));
+                self.menu = Some(Menu::Script);
+                return;
+            }
             _ => {}
         }
         let Some(clip) = self.clip_mut(song) else {
@@ -2468,7 +2566,12 @@ impl PianoRoll {
                 }
             }
             // The dialogs opened above.
-            MoreOp::GuessScale | MoreOp::TransposeBy | MoreOp::Humanize | MoreOp::SliceBy => {}
+            MoreOp::GuessScale
+            | MoreOp::TransposeBy
+            | MoreOp::Humanize
+            | MoreOp::Flam
+            | MoreOp::Script
+            | MoreOp::SliceBy => {}
         }
         let changed = clip.events != before;
         if changed {
@@ -2499,6 +2602,44 @@ impl PianoRoll {
         let before = clip.events.clone();
         clip.events = panel.preview(&clip.events, &self.selected);
         self.selected.fill(false);
+        sort(&mut clip.events, &mut self.selected);
+        if clip.events != before {
+            clip.fit_loop(bpb);
+        }
+        actions.push(PianoRollAction::Resync);
+    }
+
+    /// The Flam panel's `Apply`: its preview into the clip, re-sorted, the selection hidden, one final edit that
+    /// re-syncs.
+    fn flam(&mut self, panel: flam::Panel, song: &mut Song, actions: &mut Vec<PianoRollAction>) {
+        let (bpb, bpm) = (song.time_sig.bar_beats(), song.tempo_bpm);
+        let Some(clip) = self.clip_mut(song) else {
+            return;
+        };
+        let before = clip.events.clone();
+        clip.events = panel.preview(&clip.events, &self.selected, bpm);
+        self.selected.fill(false);
+        sort(&mut clip.events, &mut self.selected);
+        if clip.events != before {
+            clip.fit_loop(bpb);
+        }
+        actions.push(PianoRollAction::Resync);
+    }
+
+    /// The Script panel's `Apply`: the clip's `events` as its last run left them, re-sorted, the selection hidden, one
+    /// final edit that re-syncs.
+    fn apply_script(
+        &mut self,
+        events: Vec<Event>,
+        song: &mut Song,
+        actions: &mut Vec<PianoRollAction>,
+    ) {
+        let bpb = song.time_sig.bar_beats();
+        let Some(clip) = self.clip_mut(song) else {
+            return;
+        };
+        let before = std::mem::replace(&mut clip.events, events);
+        self.selected.clear();
         sort(&mut clip.events, &mut self.selected);
         if clip.events != before {
             clip.fit_loop(bpb);
@@ -2761,6 +2902,7 @@ fn more_items() -> Vec<PopupItem<MoreOp>> {
         (SnapToScale, "Snap to Scale", true),
         (GuessScale, "Guess Scale...", true),
         (Humanize, "Humanize", true),
+        (Flam, "Flam...", true),
         (DoubleUp, "Double Up", true),
         (DoubleDown, "Double Down", true),
         (ToggleSlide, "Toggle Slide", true),
@@ -2779,6 +2921,9 @@ fn more_items() -> Vec<PopupItem<MoreOp>> {
         (Transpose(12), "Transpose +12", true),
         (Transpose(-12), "Transpose -12", true),
     ];
+    // `Script...` (0.0.38) under the first column, where Python is built in.
+    let script = [(Script, "Script...", true)];
+    let col0 = [&col0[..], &script[..usize::from(crate::script::AVAILABLE)]].concat();
     [&col0[..], &col1[..]]
         .into_iter()
         .enumerate()

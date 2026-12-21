@@ -167,6 +167,14 @@ fn engine_render_and_commands_do_not_allocate() {
     let denoise = ch.rack.add(honeydew_audio::denoise::DENOISE);
     // A Half Time (#91): its ring is sized at build, for the song tempo.
     ch.rack.add(honeydew_audio::half_time::HALF_TIME);
+    // A Beat Gate (0.0.38): its ring is sized at build too, its Pattern switches in the counted render; and a
+    // Frequency Shifter.
+    // An FX Chain (0.0.38) holding the two: they go bypassed and back in the counted render.
+    let chain = ch.rack.add(honeydew_audio::fx_chain::FX_CHAIN);
+    let beat_gate = ch.rack.add(honeydew_audio::beat_gate::BEAT_GATE);
+    let shifter = ch.rack.add(honeydew_audio::freq_shifter::FREQ_SHIFTER);
+    // A Convolution Reverb (0.0.38): a new Space builds its response again in the counted render, in pieces.
+    let reverb = ch.rack.add(honeydew_audio::convolution::CONVOLUTION);
     let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
     engine.note_on(2, 45, 1.0);
     let mut output = vec![0.0_f32; 4096 * 2];
@@ -199,6 +207,15 @@ fn engine_render_and_commands_do_not_allocate() {
                 32 => engine.set_param(1, 0, 71, ((i / 50) % 2) as f32),
                 33 => engine.set_param(1, 0, 14, 0.8),
                 35 => engine.seek(((i * 37) % 1024) as u64),
+                37 => {
+                    let pattern = honeydew_audio::beat_gate::PATTERN as i32;
+                    engine.set_param(1, beat_gate, pattern, (i % 11) as f32 / 10.0);
+                    let shift = honeydew_audio::freq_shifter::SHIFT as i32;
+                    engine.set_param(1, shifter, shift, (i % 9) as f32 / 8.0);
+                    let space = honeydew_audio::convolution::SPACE as i32;
+                    engine.set_param(1, reverb, space, (i % 6) as f32 / 5.0);
+                    engine.set_param(1, chain, 0, ((i / 50) % 2) as f32);
+                }
                 40 => engine.stop(),
                 45 => engine.play(),
                 _ => {}
@@ -522,6 +539,142 @@ fn supersaw_render_and_commands_do_not_allocate() {
     });
     assert_eq!(events, 0, "allocator calls on the audio thread");
     assert!(energy > 0.0, "the counted render was silent");
+}
+
+/// Wavetable (0.0.38): both oscillators with 8-voice unison, the sub, noise, a resonant filter swept by both
+/// envelopes and a synced LFO; clip and live notes, table, mode and filter changes, the mod wheel, seek and Play/Stop.
+#[test]
+fn wavetable_render_and_commands_do_not_allocate() {
+    use honeydew_audio::wavetable as w;
+    let mut song = Song {
+        tempo_bpm: 120.0,
+        ..Song::default()
+    };
+    song.add_channel(ChannelKind::Instrument);
+    let channel = &mut song.channels[1];
+    let id = channel.rack.add(w::WAVETABLE);
+    let params = &mut channel.rack.get_mut(id).unwrap().params;
+    for (index, value) in [
+        (w::A_UNISON, 1.0),
+        (w::A_UNISON + w::OSC_B, 1.0),
+        (w::A_LEVEL + w::OSC_B, 0.7),
+        (w::SUB, 0.5),
+        (w::NOISE, 0.3),
+        (w::RESONANCE, 0.8),
+        (w::FILTER_ENV, 0.9),
+        (w::ENV_POS, 0.8),
+        (w::LFO_SYNC, 1.0),
+        (w::LFO_POS, 0.7),
+        (w::LFO_CUTOFF, 0.7),
+    ] {
+        params[index] = value;
+    }
+    let clip = channel.lanes[0].add_clip(0, 8.0);
+    for (i, key) in [48, 55, 60, 64].into_iter().enumerate() {
+        clip.events.push(Event::Note {
+            pos: i as u32 * 96,
+            len_beats: 2.0,
+            key,
+            velocity: 200,
+            pan: 127,
+            slide: false,
+        });
+    }
+    let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+    let mut output = vec![0.0_f32; 4096 * 2];
+    engine.play();
+    for frames in BLOCKS {
+        engine.render(&mut output[..frames * 2], 2);
+    }
+    engine.seek(0);
+
+    let mut energy = 0.0_f32;
+    let events = events_during(|| {
+        let mut rendered = 0;
+        let mut i = 0;
+        while rendered < 10 * RATE as usize {
+            let frames = BLOCKS[i % BLOCKS.len()];
+            engine.render(&mut output[..frames * 2], 2);
+            energy += output[..frames * 2].iter().map(|s| s * s).sum::<f32>();
+            rendered += frames;
+            match i % 60 {
+                5 => engine.set_param(1, id, w::A_TABLE as i32, (i % 8) as f32 / 7.0),
+                10 => engine.set_param(1, id, w::MODE as i32, (i % 3) as f32 / 2.0),
+                15 => engine.set_param(1, id, w::FILTER as i32, (i % 4) as f32 / 3.0),
+                20 => engine.note_on(1, 50 + (i % 20) as u8, 0.8),
+                25 => engine.note_off(1, 50 + ((i - 5) % 20) as u8),
+                30 => engine.set_param(1, id, w::A_POS as i32, (i % 5) as f32 / 4.0),
+                35 => engine.seek(((i * 37) % 1024) as u64),
+                40 => engine.stop(),
+                45 => engine.play(),
+                50 => engine.set_param(1, 0, 4, 0.8),
+                _ => {}
+            }
+            i += 1;
+        }
+    });
+    assert_eq!(events, 0, "allocator calls on the audio thread");
+    assert!(energy > 0.0, "the counted render was silent");
+}
+
+/// MIDI Out (0.0.38) with a device open: clip and live notes, the clock with Play, Stop and seeks, the channel and
+/// clock switches, the pedal and a CC, all queued for the sender without a lock or an allocation.
+#[test]
+fn midi_out_notes_and_clock_do_not_allocate() {
+    use honeydew_audio::midi_out as m;
+    let mut song = Song {
+        tempo_bpm: 120.0,
+        ..Song::default()
+    };
+    song.add_channel(ChannelKind::Instrument);
+    let channel = &mut song.channels[1];
+    let id = channel.rack.add(m::MIDI_OUT);
+    channel.rack.get_mut(id).unwrap().params[m::CLOCK] = 1.0;
+    let clip = channel.lanes[0].add_clip(0, 8.0);
+    for (i, key) in [48, 55, 60, 64].into_iter().enumerate() {
+        clip.events.push(Event::Note {
+            pos: i as u32 * 96,
+            len_beats: 0.5,
+            key,
+            velocity: 200,
+            pan: 127,
+            slide: false,
+        });
+    }
+    // The queue fills and then drops: nothing here takes the messages out.
+    m::set_open(true);
+    let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+    let mut output = vec![0.0_f32; 4096 * 2];
+    engine.play();
+    for frames in BLOCKS {
+        engine.render(&mut output[..frames * 2], 2);
+    }
+    engine.seek(0);
+
+    let events = events_during(|| {
+        let mut rendered = 0;
+        let mut i = 0;
+        while rendered < 10 * RATE as usize {
+            let frames = BLOCKS[i % BLOCKS.len()];
+            engine.render(&mut output[..frames * 2], 2);
+            rendered += frames;
+            match i % 60 {
+                5 => engine.set_param(1, id, m::CHANNEL as i32, (i % 16) as f32 / 15.0),
+                10 => engine.set_param(1, id, m::CLOCK as i32, (i % 2) as f32),
+                20 => engine.note_on(1, 50 + (i % 20) as u8, 0.8),
+                25 => engine.note_off(1, 50 + ((i - 5) % 20) as u8),
+                30 => engine.set_param(1, 0, 71, (i % 2) as f32),
+                35 => engine.seek(((i * 37) % 1024) as u64),
+                40 => engine.stop(),
+                45 => engine.play(),
+                50 => engine.set_param(1, 0, 8, (i % 7) as f32 / 6.0),
+                _ => {}
+            }
+            i += 1;
+        }
+    });
+    m::set_open(false);
+    assert_eq!(events, 0, "allocator calls on the audio thread");
 }
 
 #[test]

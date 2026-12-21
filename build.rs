@@ -33,6 +33,18 @@ fn main() {
     if Path::new("assets/fonts/OpenSans_SemiCondensed-SemiBold.ttf").exists() {
         println!("cargo::rustc-cfg=has_app_font");
     }
+    // `stem_model`: the stem separation model is built in (src/app/stems.rs), when it is there and not on the web.
+    println!("cargo::rustc-check-cfg=cfg(stem_model)");
+    println!("cargo::rerun-if-changed=assets/models");
+    if arch != "wasm32" && Path::new("assets/models/stems-scnet.hdst").exists() {
+        println!("cargo::rustc-cfg=stem_model");
+    }
+    // `python`: the piano roll's Python scripts (src/script), RustPython's VM: the desktop, as its dependency's target in
+    // Cargo.toml.
+    println!("cargo::rustc-check-cfg=cfg(python)");
+    if ["linux", "freebsd", "macos", "windows"].contains(&os.as_str()) {
+        println!("cargo::rustc-cfg=python");
+    }
     lemon_presets();
     video(&os);
 }

@@ -4716,3 +4716,39 @@ fn a_modulator_adds_targets_and_clears_each_alone() {
     assert_eq!(of(&modulations, 6), [a], "another Modulator's stays");
     assert!(!clear_all(&mut modulations, 5));
 }
+
+/// An FX Chain holds the audio effects under it, as many as it holds, past an instrument or a note effect between
+/// them, and only in its own rack: a drum pad's modules are not the channel's.
+#[test]
+fn an_fx_chain_marks_the_effects_it_holds() {
+    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    let mut rack = Rack::default();
+    let chain = rack.add(FX_CHAIN);
+    rack.get_mut(chain).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    let first = rack.add(9);
+    let synth = rack.add(0);
+    let second = rack.add(11);
+    let third = rack.add(13);
+    let pad = rack.add(7);
+    rack.get_mut(pad).unwrap().pad = Some(4);
+    assert_eq!(chained(&rack), [first, second]);
+    assert!(!chained(&rack).contains(&synth) && !chained(&rack).contains(&third));
+    rack.get_mut(chain).unwrap().params[EFFECTS] = 1.0;
+    assert_eq!(chained(&rack), [first, second, third]);
+}
+
+/// A chain in a chain is one of its effects, and holds no more than its own chain has left, as the engine runs it.
+#[test]
+fn a_chain_in_a_chain_holds_only_what_is_left_of_the_outer_one() {
+    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    let mut rack = Rack::default();
+    let outer = rack.add(FX_CHAIN);
+    rack.get_mut(outer).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    let inner = rack.add(FX_CHAIN);
+    rack.get_mut(inner).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    let first = rack.add(9);
+    let after = rack.add(11);
+    // The outer holds the inner and the first effect; the inner, cut there, the first alone.
+    assert_eq!(chained(&rack), [inner, first]);
+    assert!(!chained(&rack).contains(&after));
+}

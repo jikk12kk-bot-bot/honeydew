@@ -180,6 +180,12 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::half_time::HALF_TIME => 6.0,
         honeydew_audio::spectral_ceiling::SPECTRAL_CEILING => 11.0,
         honeydew_audio::spectral_ducker::SPECTRAL_DUCKER => 9.5,
+        honeydew_audio::freq_shifter::FREQ_SHIFTER => 6.0,
+        honeydew_audio::beat_gate::BEAT_GATE => 11.0,
+        honeydew_audio::convolution::CONVOLUTION => 9.0,
+        honeydew_audio::wavetable::WAVETABLE => 9.0,
+        honeydew_audio::midi_out::MIDI_OUT => 5.0,
+        honeydew_audio::fx_chain::FX_CHAIN => 5.0,
         _ => return None,
     })
 }
@@ -204,7 +210,8 @@ pub(crate) fn key_range(module: &ModuleInstance) -> Option<(i8, i8)> {
     const SLICER: u16 = 33;
     match module.type_id {
         crate::song::plugin::PLUGIN_INSTRUMENT | SLICER => Some((0, 127)),
-        t => instrument(t).map(|_| (module.file.key_low, module.file.key_high)),
+        t if is_instrument_type(t) => Some((module.file.key_low, module.file.key_high)),
+        _ => None,
     }
 }
 
@@ -713,7 +720,7 @@ pub fn load_rack_into(
     let last = ch.rack.last_instance_id;
     let loaded = load_rack(ch, modules, at);
     let taken =
-        (ch.rack.modules.iter()).find(|m| m.instance_id > last && instrument(m.type_id).is_some());
+        (ch.rack.modules.iter()).find(|m| m.instance_id > last && is_instrument_type(m.type_id));
     if let Some(module) = taken {
         let preset = match module.file.preset_name.as_str() {
             "Default" => String::new(),
@@ -863,10 +870,67 @@ fn attaches(module: &ModuleInstance, notes: bool) -> bool {
     known && (notes || !is_instrument_type(t))
 }
 
-/// Whether module type `type_id` is an instrument: one of the synths, or a plugin instrument (Lemon Studio's built-in
-/// samplers and synths among them).
+/// Whether module type `type_id` is an instrument: one of the synths, Honeydew's own, or a plugin instrument
+/// (Lemon Studio's built-in samplers and synths among them).
 pub(crate) fn is_instrument_type(type_id: u16) -> bool {
-    instrument(type_id).is_some() || type_id == crate::song::plugin::PLUGIN_INSTRUMENT
+    instrument(type_id).is_some()
+        || type_id == crate::song::plugin::PLUGIN_INSTRUMENT
+        || own_instrument(type_id)
+}
+
+/// Whether module type `type_id` runs as an audio effect: what an FX Chain counts ([`chained`]).
+fn audio_effect(type_id: u16) -> bool {
+    type_id == crate::song::plugin::PLUGIN_EFFECT
+        || module_spec(type_id).is_some_and(|s| s.role == Role::Effect)
+}
+
+/// The modules an FX Chain holds ([`honeydew_audio::fx_chain`]), as the engine runs them: in each rack (the channel's
+/// own, each drum pad's), the audio effects after a chain, as many as it holds; a chain in a chain is one of them, and
+/// holds no more than is left of its own chain (the engine cuts it there).
+pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
+    let mut held = Vec::new();
+    let mut pads: Vec<Option<u32>> = Vec::new();
+    for module in &rack.modules {
+        if !pads.contains(&module.pad) {
+            pads.push(module.pad);
+        }
+    }
+    for pad in pads {
+        let effects: Vec<_> = rack
+            .chain(pad)
+            .filter(|m| audio_effect(m.type_id))
+            .collect();
+        hold(&effects, 0..effects.len(), &mut held);
+    }
+    held
+}
+
+/// The effects `effects[run]` chains hold, into `held`, as the engine runs them (`playback::PlaybackChannel::run`).
+fn hold(effects: &[&ModuleInstance], run: std::ops::Range<usize>, held: &mut Vec<i32>) {
+    let mut at = run.start;
+    while at < run.end {
+        let chain = effects[at];
+        if chain.type_id != honeydew_audio::fx_chain::FX_CHAIN {
+            at += 1;
+            continue;
+        }
+        let span = honeydew_audio::fx_chain::count(
+            (chain.params.get(honeydew_audio::fx_chain::EFFECTS).copied()).unwrap_or(0.0),
+        );
+        let inner = at + 1..(at + 1 + span).min(run.end);
+        for module in &effects[inner.clone()] {
+            if !held.contains(&module.instance_id) {
+                held.push(module.instance_id);
+            }
+        }
+        hold(effects, inner.clone(), held);
+        at = inner.end;
+    }
+}
+
+/// Whether module type `type_id` is one of Honeydew's own instruments (the Wavetable, MIDI Out).
+pub(crate) fn own_instrument(type_id: u16) -> bool {
+    (crate::params::OWN_MODULES.iter()).any(|m| m.id == type_id && m.role == Role::Instrument)
 }
 
 /// `modules` of the channel with id `channel_id` as they are now: a plugin module's state is its running plugin's
@@ -1515,6 +1579,8 @@ struct CardEdits {
     sample: bool,
     /// A Slicer's `AUTO` was pressed ([`slicer::auto_pressed`]).
     auto: bool,
+    /// A Convolution Reverb's `SPACE` dropped its file ([`panels::convolution::clear_file`]).
+    cleared: bool,
     /// The touch of a bound control.
     touch: Option<Touch>,
     /// The settings the engine gets, by key, in key order.
@@ -1936,6 +2002,7 @@ impl RackPanel {
         let top = header_bottom + (card_gap(u) / 2.0).floor();
         ui.set_clip_rect(outer.intersect(rect.with_min_y(top / ppp)));
         let (mut confirmed, mut held_rect) = (None, None);
+        let chained = chained(&channel.rack);
         // The held card draws last, over a neighbour sliding past it.
         let mut cards: Vec<_> = channel.rack.modules.iter_mut().zip(&f.cards).collect();
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
@@ -1956,6 +2023,15 @@ impl RackPanel {
                 ink,
                 if input { 1 } else { 2 },
             );
+            // A module an FX Chain holds has a bar in the channel colour down its left edge.
+            if chained.contains(&id) {
+                let corner = m.u(CARD_CORNER);
+                let bar = Rect::from_min_max(
+                    card.left_top() + vec2(0.0, corner),
+                    card.left_bottom() + vec2(m.u(0.15), -corner),
+                );
+                ui.painter().rect_filled(bar, 0.0, ink);
+            }
             // The name label's gestures: a double tap is the menu's `Minimize` / `Maximize`, a long press holds the
             // card, and its release lets go.
             let header = edits.header;
@@ -2910,6 +2986,7 @@ impl RackPanel {
         if edits.auto {
             actions.auto_clip = Some(id);
         }
+        actions.replace_song |= edits.cleared;
         actions
             .setting_changes
             .extend(live.into_iter().map(|(key, value)| SettingChange {
@@ -3288,6 +3365,10 @@ impl RackPanel {
         if module.type_id == slicer::TYPE_ID {
             slicer::wire(module, state);
         }
+        let convolution = module.type_id == honeydew_audio::convolution::CONVOLUTION;
+        if convolution {
+            panels::convolution::wire(module, state);
+        }
         let before = (state.settings.clone(), state.tab);
         // The module's meter for the panel's draws, silence when the audio has none for it; none without
         // a running stream, so the draws rest and stop polling.
@@ -3350,6 +3431,17 @@ impl RackPanel {
             let asked = slicer::asks_for_loop(ui, id, module, state, content, u, &shown.settings);
             edits.sample = asked;
             edits.auto = slicer::auto_pressed(state, &shown.settings);
+        }
+        // A Convolution Reverb's `LOAD IR` asks for its file; its `SPACE` drops it, a final edit.
+        if convolution {
+            edits.sample |= panels::convolution::asks_for_file(state, &shown.settings);
+            if panels::convolution::clears_file(state, &shown.settings)
+                && panels::convolution::clear_file(module)
+            {
+                card.cstm.clone_from(&module.file.custom_data);
+                panels::convolution::wire(module, state);
+                edits.cleared = true;
+            }
         }
         if soundfont {
             let fonts = &self.soundfonts;

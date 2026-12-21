@@ -482,6 +482,12 @@ pub struct ClipFileState {
     /// `HDSh` (Honeydew's own): on an automation clip, the shape of each segment that is not the straight line, by the
     /// tick of its point (sorted, one per tick: the last point at a tick starts the segment that has a length).
     pub shapes: Vec<(u32, honeydew_audio::automation::Shape)>,
+    /// `HDLk` (Honeydew's own, 0.0.38): the clip's link ([`super::links`]): clips with the same non-zero id play the
+    /// same content. 0: none.
+    pub link: u32,
+    /// `HDSo` (Honeydew's own, 0.0.38): the free playlist's track the clip shows on, by channel id and lane index,
+    /// while it stays (and plays) on its own track. None, or a track that is gone: its own.
+    pub shown_on: Option<(i32, u16)>,
 }
 
 impl Default for ClipFileState {
@@ -494,6 +500,8 @@ impl Default for ClipFileState {
             header_extra: Vec::new(),
             raw_events: Raw::default(),
             shapes: Vec::new(),
+            link: 0,
+            shown_on: None,
         }
     }
 }
@@ -548,6 +556,9 @@ pub struct SlotFileState {
     pub raw_strc: Raw<Vec<u8>>,
     pub raw_str1: Raw<Vec<u8>>,
     pub raw_stretch_state: Raw<(u8, f64, f64)>,
+    /// Honeydew's own `HDWp` (0.0.38): the warp markers, (source, output) fractions of the sample and of its stretched
+    /// length ([`honeydew_audio::warp`]). FL Studio Mobile plays the sample unwarped.
+    pub warp: Vec<(f32, f32)>,
     /// `PTH1` (v1 `PATH`): the sample, an app- or user-root shorthand; `None` = no sample.
     pub path: Option<ContentPath>,
     /// `PRST` #1: the source path. (`ModuleFileState::preset_path` is the module's `DESC` path; this is PRST's.)
@@ -586,6 +597,7 @@ impl Default for SlotFileState {
             raw_strc: Raw::default(),
             raw_str1: Raw::default(),
             raw_stretch_state: Raw::default(),
+            warp: Vec::new(),
             path: None,
             preset_path: String::new(),
             provenance: String::new(),

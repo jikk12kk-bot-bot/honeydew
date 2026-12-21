@@ -2700,7 +2700,8 @@ mod component {
     #[test]
     fn every_note_menu_item_is_enabled() {
         let items = crate::ui::piano_roll::more_items();
-        assert_eq!(items.len(), 19);
+        // `Script...` where Python is built in (0.0.38).
+        assert_eq!(items.len(), 20 + usize::from(crate::script::AVAILABLE));
         assert!(items.iter().all(|i| !i.disabled));
     }
 
@@ -2767,6 +2768,64 @@ mod component {
         assert_eq!(after, shape(&notes), "lengths and keys stay");
         assert_ne!(rig.events(), &notes[..]);
         assert!(rig.events().is_sorted_by_key(|e| e.pos()), "re-sorted");
+    }
+
+    /// 0.0.38: `Flam...` previews in its panel, and `Apply` adds a softer hit just before each selected note.
+    #[test]
+    fn flam_previews_in_its_panel_and_apply_adds_a_softer_hit_before_each_note() {
+        let notes = vec![n(256, 64.0, 60), n(512, 64.0, 64)];
+        let mut rig = Rig::new(notes.clone());
+        more(&mut rig, "Flam...");
+        assert!(rig.text("Apply").is_some(), "the panel shows");
+        assert_eq!(rig.events(), &notes[..], "the song waits for Apply");
+        rig.tap(rig.text("Apply").unwrap());
+        rig.frame(vec![]);
+        assert_eq!(rig.all, [PianoRollAction::Resync]);
+        assert_eq!(rig.text("Apply"), None, "the panel closed");
+        let after = spans(rig.events());
+        assert_eq!(after.len(), 4);
+        assert!(rig.events().is_sorted_by_key(|e| e.pos()), "re-sorted");
+        // Each original keeps its place, with a hit of its key just before it.
+        for (pos, _, key) in spans(&notes) {
+            assert!(after.contains(&(pos, 64.0, key)));
+            assert!(
+                after
+                    .iter()
+                    .any(|&(p, _, k)| k == key && p < pos && pos - p < 32),
+                "no hit before {pos}: {after:?}"
+            );
+        }
+    }
+
+    /// 0.0.38: `Script...` runs its Python on `Run`, the song waits for `Apply`, which writes the result.
+    #[cfg(python)]
+    #[test]
+    fn script_runs_on_run_and_apply_writes_its_result() {
+        use std::time::{Duration, Instant};
+        let notes = vec![n(0, 64.0, 60), n(128, 64.0, 64)];
+        let mut rig = Rig::new(notes.clone());
+        more(&mut rig, "Script...");
+        assert!(rig.text("Run").is_some(), "the panel shows");
+        // `Apply` waits for a run.
+        rig.tap(rig.text("Apply").unwrap());
+        rig.frame(vec![]);
+        assert!(rig.text("Run").is_some(), "the panel stays");
+        rig.tap(rig.text("Run").unwrap());
+        let until = Instant::now() + Duration::from_secs(30);
+        while !rig.texts.iter().any(|(t, _)| t.contains("notes in")) {
+            assert!(Instant::now() < until, "no result: {:?}", rig.texts);
+            std::thread::sleep(Duration::from_millis(10));
+            rig.frame(vec![]);
+        }
+        rig.frame(vec![]);
+        assert_eq!(rig.events(), &notes[..], "the song waits for Apply");
+        rig.tap(rig.text("Apply").unwrap());
+        rig.frame(vec![]);
+        assert_eq!(rig.all, [PianoRollAction::Resync]);
+        assert_eq!(rig.text("Run"), None, "the panel closed");
+        // The default script: an octave up.
+        assert_eq!(keys(&rig), [72, 76]);
+        assert!(rig.roll.script_memory.contains("n.key += 12"));
     }
 
     #[test]

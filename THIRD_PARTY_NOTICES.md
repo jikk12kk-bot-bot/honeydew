@@ -456,6 +456,23 @@ SOFTWARE.
   Signalsmith Audio Ltd.), unmodified.
 - License: MIT, both; the text is the clap-sys section's below, with these copyright lines.
 
+## SCNet (Separate stems' model, desktop and Android)
+
+- Source: <https://github.com/starrytong/SCNet> (Tong et al., "SCNet: Sparse Compression Network for Music Source
+  Separation", 2024, <https://arxiv.org/abs/2401.13276>), commit `5d95bf96b1`: its network reimplemented in Rust (`crates/audio/src/stems.rs`), and the weights of its MUSDB18-HQ
+  checkpoint converted to 16-bit (`tools/stems/convert.py`) and built into the app
+  (`assets/models/stems-scnet.hdst`).
+- License: MIT, Copyright (c) 2024 starrytong; the text is the clap-sys section's below, with this copyright line.
+
+## RustPython 0.4.0 (the piano roll's Python scripts, desktop)
+
+- Source: the `rustpython-vm` 0.4.0 crate and the RustPython crates it uses from crates.io
+  (<https://github.com/RustPython/RustPython>), unmodified.
+- License: MIT, Copyright (c) 2020 RustPython Team; the text is the clap-sys section's below, with this copyright line.
+- The VM builds in a few Python modules from CPython (`_frozen_importlib`, `_frozen_importlib_external`, `codecs`,
+  `copyreg`, `encodings.utf_8`), Copyright (c) 2001-2024 Python Software Foundation, under the Python Software
+  Foundation License Version 2 (<https://docs.python.org/3/license.html>).
+
 ## vst3-sys (VST3 interfaces, through Lemon Studio's VST3 host)
 
 - Source: <https://github.com/robbert-vdh/vst3-sys>, commit `b3ff4d775940f5b476b9d1cca02a90e07e1922a2`, unmodified.

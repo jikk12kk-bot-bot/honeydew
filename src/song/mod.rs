@@ -8,6 +8,8 @@ mod drum_kit;
 mod file;
 pub mod folders;
 mod lane;
+pub mod links;
+pub mod meter;
 pub mod plugin;
 pub mod points;
 mod rack;
@@ -25,6 +27,7 @@ pub use file::{
 };
 pub use lane::MAX_PLAYS_A_PIXEL;
 pub use lane::{AutomationTarget, Clip, DrumGrid, Event, Lane, LaneKind};
+pub use meter::{Meter, MeterChange};
 pub use rack::{CommonParams, ModuleInstance, Rack};
 pub use section::Section;
 pub use tempo::{
@@ -221,6 +224,8 @@ pub struct Song {
     pub tempo_bpm: f64,
     /// `TDIV`: the subdivision and the beats per bar.
     pub time_sig: TimeSig,
+    /// Time-signature changes (0.0.38, Honeydew's own: `HDMt`s in the file), in bar order ([`meter::normalize`]).
+    pub meter_changes: Vec<MeterChange>,
     /// In playlist order (a file's `CHHD` playlist rows). The master channel is always `channels[0]`. A file keeps
     /// them in kind order (master, sends, the rest) and the reader restores this order from the rows.
     pub channels: Vec<Channel>,
@@ -231,6 +236,9 @@ pub struct Song {
     /// `HEAD` @272 / @280: the song's play loop (the rulers' time range), as song ticks
     /// `(start, end)`, start < end. `None`: no loop (the file's start = end). The file holds beats.
     pub play_loop: Option<(u32, u32)>,
+    /// The punch range (0.0.38, Honeydew's own: an `HDPu` in the file), as song ticks `(start, end)`, start < end:
+    /// while it is set, recording keeps only what is played inside it ([`Self::punched`]). `None`: everything.
+    pub punch: Option<(u32, u32)>,
     /// What only the project file needs (`HEAD` view state, `META`, `KEYB`, unknown chunks).
     pub file: SongFileState,
     /// The master's place in the playlist ([`Self::playlist`]): right below the channel with this id; first when `None`
@@ -253,10 +261,12 @@ impl Default for Song {
             title: String::new(),
             tempo_bpm: 120.0,
             time_sig: TimeSig::default(),
+            meter_changes: Vec::new(),
             channels: vec![Channel::master()],
             key_root: 0,
             key_scale: 0,
             play_loop: None,
+            punch: None,
             file: SongFileState::default(),
             master_below: None,
             sections: Vec::new(),
@@ -388,6 +398,22 @@ impl Song {
         copy.id = id;
         if copy.bus_id >= 1 {
             copy.bus_id = self.next_bus();
+        }
+        // Its linked clips are linked among themselves, not to the source's ([`links`]).
+        let mut fresh = links::new_link(self);
+        let mut renamed: Vec<(u32, u32)> = Vec::new();
+        for clip in copy.lanes.iter_mut().flat_map(|l| &mut l.clips) {
+            if clip.file.link == 0 {
+                continue;
+            }
+            clip.file.link = match renamed.iter().find(|r| r.0 == clip.file.link) {
+                Some(&(_, new)) => new,
+                None => {
+                    renamed.push((clip.file.link, fresh));
+                    fresh = fresh.saturating_add(1);
+                    fresh - 1
+                }
+            };
         }
         // Right below its source, above a master shown there.
         if self.master_below == Some(self.channels[index].id) {
@@ -586,6 +612,12 @@ impl Song {
             Some(flag) => *flag = 1,
             None => self.file.head_extra.push(1),
         }
+    }
+
+    /// Whether recording keeps what is played at song tick `tick`: inside the punch range, or anywhere without one.
+    pub fn punched(&self, tick: u64) -> bool {
+        self.punch
+            .is_none_or(|(start, end)| (u64::from(start)..u64::from(end)).contains(&tick))
     }
 
     /// Takes from `current` what is not an edit, onto a song that undo or redo restored (or that a history compares):

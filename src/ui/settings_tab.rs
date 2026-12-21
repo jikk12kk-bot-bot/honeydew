@@ -29,6 +29,9 @@
 //! ([`SettingsTab::set_midi_ports`]), the pick is stored as the menu label in `Settings::midi_device`, and opening the
 //! dropdown asks the app, once, to list the ports again ([`SettingsTab::take_midi_rescan`]). The button shows the stored
 //! name even when its device is not connected, shrunk into the button as a device name can be any length.
+//! `Output device:` (0.0.38) is the same over the MIDI outputs ([`SettingsTab::set_midi_out_ports`], the output
+//! [`crate::midi::output::menu`]), stored by name in `Settings::midi_output`; opening it asks for the same rescan.
+//! `Sync to MIDI clock` (0.0.38) follows the input's clock. Neither shows on the web; phones show them disabled.
 //!
 //! `Theme:` lists the built-in themes, then the user's ([`SettingsTab::user_themes`], which the main menu keeps current);
 //! one of the user's, or the theme creator's work, is stored whole (`Settings::custom_theme`) and shows its own name.
@@ -73,6 +76,7 @@ use eframe::egui::{
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, UI_SCALE_RANGE};
 use crate::midi::device::menu as midi_menu;
+use crate::midi::output::{NO_OUTPUT, menu as midi_out_menu};
 use crate::settings::{BUFFER_SIZES, INPUT_GAIN_DB, SOUND_MODES, Settings};
 use crate::theme::{DISABLED_ALPHA, Theme, builtin_themes};
 use crate::ui::popup::{self, PopupItem};
@@ -189,6 +193,8 @@ enum Kind {
     Dropdown(Choice),
     /// `Input device:`: a dropdown over the MIDI ports, showing the stored name (shrunk to fit).
     MidiDropdown,
+    /// `Output device:` (0.0.38): a dropdown over the MIDI outputs, showing the stored name (shrunk to fit).
+    MidiOutDropdown,
     /// `Audio input:`: a dropdown over the audio inputs, showing the stored name (shrunk to fit) or `Default`.
     AudioInput,
     /// `Input gain`: the label line with the gain in dB, and a full-width slider over [`INPUT_GAIN_DB`].
@@ -220,6 +226,8 @@ enum Kind {
     UserFolder,
     /// `Sound credits`: a full-width light button that opens the credits screen ([`SettingsTab::take_credits`]).
     Credits,
+    /// `Show tour`: a full-width light button that opens the first-run tour ([`SettingsTab::take_tour`]).
+    Tour,
     /// `Install sound library…`: a full-width light button the app answers ([`SettingsTab::take_install_sounds`]).
     InstallSounds,
     /// The plugin folders the user added (the label) and `Add folder` ([`SettingsTab::take_plugin_action`]).
@@ -334,6 +342,8 @@ fn hidden(r: &Row) -> bool {
         || !desktop && matches!(r.kind, Kind::InstallSounds)
         // Android has FL Studio Mobile's sound modes (Oboe); the web and iOS have one mode.
         || !desktop && !android && matches!(r.kind, Kind::Dropdown(Choice::SoundMode))
+        // The web has no MIDI output, nor a clock to time MIDI clock by.
+        || web && matches!(r.label, "Output device:" | "Sync to MIDI clock")
         // The app serves MCP itself everywhere but the web.
         || web
             && matches!(
@@ -360,7 +370,7 @@ fn hidden(r: &Row) -> bool {
 const MCP_WIFI_WARNING: &str =
     "Plain HTTP: use trusted Wi-Fi only, anyone on it can read the token";
 
-const ROWS: [Row; 74] = {
+const ROWS: [Row; 79] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -370,6 +380,22 @@ const ROWS: [Row; 74] = {
                 FixedDropdown("Not available")
             } else {
                 MidiDropdown
+            },
+        ),
+        row(
+            "Output device:",
+            if cfg!(mobile) {
+                FixedDropdown("Not available")
+            } else {
+                MidiOutDropdown
+            },
+        ),
+        row(
+            "Sync to MIDI clock",
+            if cfg!(mobile) {
+                FixedToggle(false)
+            } else {
+                Toggle(|s| &mut s.midi_clock_sync)
             },
         ),
         row("MIDI driver:", FixedDropdown("Standard")),
@@ -403,6 +429,8 @@ const ROWS: [Row; 74] = {
         // The modules' displays' cost on the audio thread (Honeydew's own).
         row("Analyzer refresh limit", AnalyzerRefresh),
         row("Spectral resolution:", Dropdown(Choice::SpectralResolution)),
+        // Lighter settings at once for slow phones (0.0.38).
+        row("Low-end phone mode", Toggle(|s| &mut s.low_end)),
         row("Recording:", Header),
         row("Audio input:", AudioInput),
         row("Input gain", InputGain),
@@ -443,6 +471,8 @@ const ROWS: [Row; 74] = {
             "Keyboard in front of pickers",
             Toggle(|s| &mut s.picker_keys),
         ),
+        // FL Studio's desktop playlist (0.0.38).
+        row("Free playlist", Toggle(|s| &mut s.free_playlist)),
         row(
             "Pick modules from a dropdown",
             Toggle(|s| &mut s.module_dropdown),
@@ -498,6 +528,8 @@ const ROWS: [Row; 74] = {
         row("Sync only when connected to WiFi", FixedToggle(true)),
         // The bundled sounds' sources.
         row("Sound credits", Credits),
+        // The first-run tour again (0.0.38).
+        row("Show tour", Tour),
         row("Install sound library…", InstallSounds),
         // The user folder and the content folder ([`CONTENT_ROWS`]).
         row("User folder:", Header),
@@ -513,6 +545,8 @@ enum Menu {
     Choice(Choice),
     /// The `Input device:` items: the MIDI device [`menu`], each carrying its index.
     Midi,
+    /// The `Output device:` items: the MIDI output menu, each carrying its index.
+    MidiOut,
     /// The `Audio input:` items: `Default` (0), then each input, carrying its index + 1.
     AudioInput,
     /// The Yes / No confirm of `Restore default settings`.
@@ -557,7 +591,9 @@ pub struct SettingsTab {
     pub calibrate: bool,
     /// The MIDI input ports the `Input device:` menu lists ([`Self::set_midi_ports`]).
     midi_ports: Vec<String>,
-    /// The `Input device:` dropdown opened since [`Self::take_midi_rescan`].
+    /// The MIDI outputs the `Output device:` menu lists ([`Self::set_midi_out_ports`]).
+    midi_out_ports: Vec<String>,
+    /// The `Input device:` or `Output device:` dropdown opened since [`Self::take_midi_rescan`].
     midi_rescan: bool,
     /// The audio inputs the open `Audio input:` menu lists, once the app has listed them ([`Self::set_audio_inputs`]).
     audio_inputs: Option<Vec<String>>,
@@ -572,6 +608,8 @@ pub struct SettingsTab {
     instructions_note: Option<String>,
     /// `Sound credits` was tapped, until [`Self::take_credits`].
     credits: bool,
+    /// `Show tour` was tapped, until [`Self::take_tour`].
+    tour: bool,
     /// `Install sound library…` was tapped, until [`Self::take_install_sounds`].
     install_sounds: bool,
     /// A plugin row's tap, until [`Self::take_plugin_action`].
@@ -625,7 +663,13 @@ impl SettingsTab {
         ports.clone_into(&mut self.midi_ports);
     }
 
-    /// Whether the `Input device:` dropdown opened since the last call, once per open: the app lists the ports again
+    /// Lends the tab the MIDI outputs (`MidiOutLink::ports`) for the `Output device:` menu, as
+    /// [`Self::set_midi_ports`].
+    pub fn set_midi_out_ports(&mut self, ports: &[String]) {
+        ports.clone_into(&mut self.midi_out_ports);
+    }
+
+    /// Whether the `Input device:` (or `Output device:`) dropdown opened since the last call, once per open: the app lists the ports again
     /// then (`MidiLink::rescan`), for the open dropdown to show devices plugged in since. The tap that opens it is
     /// also the user gesture the web needs to ask for MIDI access.
     pub fn take_midi_rescan(&mut self) -> bool {
@@ -656,6 +700,11 @@ impl SettingsTab {
     /// Whether `Sound credits` was tapped since the last call, once a tap: the main menu opens the credits screen.
     pub fn take_credits(&mut self) -> bool {
         std::mem::take(&mut self.credits)
+    }
+
+    /// Whether `Show tour` was tapped since the last call, once a tap: the main menu opens the tour.
+    pub fn take_tour(&mut self) -> bool {
+        std::mem::take(&mut self.tour)
     }
 
     /// Whether `Install sound library…` was tapped since the last call, once a tap: the main menu asks where from.
@@ -952,6 +1001,8 @@ impl SettingsTab {
                 ui.painter().set(bar, Shape::rect_filled(rect, 0.0, fill));
                 let changed = response.changed();
                 match (changed, field) {
+                    // Its own settings go with it.
+                    (true, Some(_)) if row.label == "Low-end phone mode" => s.set_low_end(v >= 0.5),
                     (true, Some(field)) => *field(s) = v >= 0.5,
                     (true, None) if matches!(row.kind, Kind::Latency) => {
                         s.latency_compensation = v >= 0.5;
@@ -963,6 +1014,22 @@ impl SettingsTab {
                         ui,
                         rect,
                         "NATIVE sound mode only (Android): the smallest buffer the phone plays, for the lowest latency. It may overload the CPU and crackle; the buffer grows by itself when it does.",
+                        None,
+                    );
+                }
+                if row.label == "Free playlist" {
+                    crate::ui::tooltip::tip(
+                        ui,
+                        rect,
+                        "Drag or paste a clip onto any track and it keeps its own sound, as in FL Studio on the desktop. Off: a clip moved to another track plays that track's instrument.",
+                        None,
+                    );
+                }
+                if row.label == "Low-end phone mode" {
+                    crate::ui::tooltip::tip(
+                        ui,
+                        rect,
+                        "For slower phones: turns animations off, refreshes the Analyzers less often, and plays from the saved copy where it can. Turning it off gives your settings back.",
                         None,
                     );
                 }
@@ -1026,16 +1093,22 @@ impl SettingsTab {
                     crate::ui::tooltip::tip(ui, button_rect, tip, None);
                 }
             }
-            Kind::MidiDropdown | Kind::AudioInput => {
+            Kind::MidiDropdown | Kind::MidiOutDropdown | Kind::AudioInput => {
                 label(ui, before(button_rect), FontSize::Pt10);
                 let name = match row.kind {
                     Kind::MidiDropdown => &s.midi_device,
+                    Kind::MidiOutDropdown if s.midi_output.is_empty() => NO_OUTPUT,
+                    Kind::MidiOutDropdown => &s.midi_output,
                     _ if s.audio_input.is_empty() => DEFAULT_INPUT,
                     _ => &s.audio_input,
                 };
                 if shrunk_button(ui, cx, id, button_rect, name).clicked() {
-                    let midi = matches!(row.kind, Kind::MidiDropdown);
-                    let menu = if midi { Menu::Midi } else { Menu::AudioInput };
+                    let midi = matches!(row.kind, Kind::MidiDropdown | Kind::MidiOutDropdown);
+                    let menu = match row.kind {
+                        Kind::MidiDropdown => Menu::Midi,
+                        Kind::MidiOutDropdown => Menu::MidiOut,
+                        _ => Menu::AudioInput,
+                    };
                     self.menu = Some((menu, button_rect.center()));
                     self.midi_rescan |= midi;
                     self.audio_inputs = None;
@@ -1387,6 +1460,7 @@ impl SettingsTab {
             | Kind::Restore
             | Kind::RestoreDemos
             | Kind::Credits
+            | Kind::Tour
             | Kind::InstallSounds => {
                 let rect = Rect::from_center_size(r.center(), vec2(r.width(), m.u(BUTTON_H)));
                 let enabled = !row.kind.disabled();
@@ -1394,6 +1468,7 @@ impl SettingsTab {
                     match row.kind {
                         Kind::Restore => self.menu = Some((Menu::Restore, rect.center())),
                         Kind::Credits => self.credits = true,
+                        Kind::Tour => self.tour = true,
                         Kind::InstallSounds => self.install_sounds = true,
                         _ => self.restore_demos = true,
                     }
@@ -1540,7 +1615,10 @@ impl SettingsTab {
             (Menu::AudioInput, None) => return ctx.request_repaint(),
             (_, inputs) => inputs.as_deref().unwrap_or_default(),
         };
-        let mut items = popup_items(menu, s, &self.midi_ports, inputs);
+        let mut items = match menu {
+            Menu::MidiOut => midi_out_items(s, &self.midi_out_ports),
+            _ => popup_items(menu, s, &self.midi_ports, inputs),
+        };
         // The user's themes after the built-ins, the one in use marked.
         if menu == Menu::Choice(Choice::Theme) {
             for (i, theme) in self.user_themes.iter().enumerate() {
@@ -1552,7 +1630,7 @@ impl SettingsTab {
                 });
             }
         }
-        if matches!(menu, Menu::Midi | Menu::AudioInput) {
+        if matches!(menu, Menu::Midi | Menu::MidiOut | Menu::AudioInput) {
             // A device name of any length: one too wide for the screen keeps its head and tail (the pick goes by
             // index, so it stores the whole name). The room leaves the item's side padding (1 U).
             let (font, room) = (
@@ -1580,6 +1658,15 @@ impl SettingsTab {
             (Menu::Midi, Some(index)) => {
                 if let Some(pick) = midi_menu(&self.midi_ports).get(index) {
                     s.midi_device = pick.label().to_owned();
+                }
+            }
+            (Menu::MidiOut, Some(index)) => {
+                if let Some(pick) = midi_out_menu(&self.midi_out_ports).get(index) {
+                    s.midi_output = if pick == NO_OUTPUT {
+                        String::new()
+                    } else {
+                        pick.clone()
+                    };
                 }
             }
             (Menu::AudioInput, Some(index)) => {
@@ -1795,6 +1882,22 @@ fn level_control(id: Id, rect: Rect, color: Color32) -> Control<'static> {
     }
 }
 
+/// The `Output device:` popup's items: the output menu in order, each carrying its index, the stored device marked
+/// (`<no midi output>` for none).
+fn midi_out_items(s: &Settings, ports: &[String]) -> Vec<PopupItem<usize>> {
+    let stored: &str = if s.midi_output.is_empty() {
+        NO_OUTPUT
+    } else {
+        &s.midi_output
+    };
+    (midi_out_menu(ports).into_iter().enumerate())
+        .map(|(i, name)| PopupItem {
+            current: name == stored,
+            ..PopupItem::new(i, 0, i, name)
+        })
+        .collect()
+}
+
 /// The popup's items. A dropdown's: one column in menu order, the current one marked, each carrying its stored value
 /// (the `Input device:` menu's, over `midi_ports`, its index; `Audio input:`'s, over `inputs`, its index + 1). A stored
 /// device that is not connected marks none.
@@ -1815,6 +1918,8 @@ fn popup_items(
         Menu::Midi => (midi_menu(midi_ports).iter().enumerate())
             .map(|(i, c)| (i, c.label().to_owned(), c.label() == s.midi_device))
             .collect(),
+        // Over the outputs: [`midi_out_items`].
+        Menu::MidiOut => return midi_out_items(s, &[]),
         Menu::AudioInput => (std::iter::once(DEFAULT_INPUT)
             .chain(inputs.iter().map(String::as_str)))
         .enumerate()
@@ -2099,7 +2204,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(4000.0)
+            Self::with_height(5000.0)
         }
 
         fn with_height(height: f32) -> Self {
@@ -2273,6 +2378,7 @@ mod tests {
                         r.kind,
                         Kind::Dropdown(_)
                             | Kind::MidiDropdown
+                            | Kind::MidiOutDropdown
                             | Kind::AudioInput
                             | Kind::FixedDropdown(_)
                             | Kind::SignIn
@@ -2710,6 +2816,16 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn low_end_mode_takes_its_settings_with_it_and_gives_them_back() {
+        let mut rig = Rig::new();
+        rig.click_row("Low-end phone mode");
+        assert!(rig.settings.low_end && !rig.settings.animations && rig.settings.play_from_saved);
+        assert!(rig.take_changed());
+        rig.click_row("Low-end phone mode");
+        assert_eq!(rig.settings, Settings::default());
     }
 
     /// Honeydew change (#129, #130): ON compensates (the earlier toggle compensated while OFF); it is ON by default.

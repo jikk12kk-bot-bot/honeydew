@@ -42,6 +42,8 @@ use crate::sample_cache::{self, SampleKey};
 use crate::song::{LaneKind, PPQ, SamplerSlot, Song};
 use crate::ui::UiCtx;
 use crate::ui::audio_editor::{self, Action, At, stretch_of};
+use crate::ui::audio_to_midi;
+use crate::ui::piano_roll::notes::project_scale;
 use crate::ui::preview::ClipKey;
 use crate::ui::region::{RegionOp, TimeRange};
 use crate::ui::sample_row::clip_mut;
@@ -69,6 +71,8 @@ pub(super) struct Pending {
     source: Option<SampleKey>,
     rate: u32,
     channels: Vec<Vec<f32>>,
+    /// The op changes the sample's length: its warp markers no longer pin what they pinned, and go.
+    resized: bool,
     /// The file it is written to.
     target: PathBuf,
     stage: Stage,
@@ -100,18 +104,27 @@ enum Stage {
 /// at `tempo`: each channel's frames after the operation, or `None` when they are as they were (or `op` has none).
 /// Beats map to frames as the waveform draws them: trunc(trunc(beat·60·rate/tempo)·speed) ([`frame_at`]) over the
 /// SYNC stretch ratio ([`stretch_of`]). A reversed sample is reversed around the op, as it is drawn mirrored.
+/// `scale` is the song's (root, mask) ([`project_scale`]), for `Tune to scale`.
 pub fn edit_frames(
     sample: &SampleData,
     slot: &SamplerSlot,
     tempo: f64,
+    scale: (u8, u16),
     op: RegionOp,
     range: TimeRange,
     playhead: u32,
 ) -> Option<Vec<Vec<f32>>> {
     let (speed, stretch) = (speed_ratio(slot.params[2]), stretch_of(slot));
+    // Through the warp markers too, as they are drawn (`audio_editor::warped`).
+    let knots = honeydew_audio::warp::knots(&slot.file.warp);
+    let n = sample.frames().max(1) as f64;
     let frame = |tick: u32| {
         let beat = f64::from(tick) / f64::from(PPQ);
-        (frame_at(beat, sample.sample_rate, tempo, speed) as f64 / stretch) as usize
+        let at = frame_at(beat, sample.sample_rate, tempo, speed) as f64 / stretch;
+        match slot.file.warp.is_empty() {
+            true => at as usize,
+            false => (honeydew_audio::warp::source_at(&knots, at / n) * n).max(0.0) as usize,
+        }
     };
     let (s, e, p) = (frame(range.start), frame(range.end), frame(playhead));
     let source: Vec<&[f32]> = (std::iter::once(&sample.left).chain(&sample.right))
@@ -135,6 +148,13 @@ pub fn edit_frames(
         RegionOp::Normalize => ops::normalize(&mut ch, s..e),
         RegionOp::FadeIn => ops::fade_in(&mut ch, s..e),
         RegionOp::FadeOut => ops::fade_out(&mut ch, s..e),
+        RegionOp::Pitch(by) => ops::pitch_shift(&mut ch, s..e, f64::from(by), sample.sample_rate),
+        RegionOp::TuneToScale => {
+            let (root, mask) = scale;
+            if !audio_to_midi::tune(&mut ch, s..e, sample.sample_rate, root, mask) {
+                return None;
+            }
+        }
         _ => return None,
     }
     reverse(&mut ch);
@@ -212,9 +232,9 @@ impl HoneydewApp {
         let slot = slot_at(&self.song, at);
         // The source the editor draws, not the engine's stretch or pitch render: the file gets no `STR1` baked in.
         let sample = (slot.and_then(SampleKey::of_slot)).and_then(|k| self.audio.samples.get(&k));
-        let tempo = self.song.tempo_bpm;
+        let (tempo, scale) = (self.song.tempo_bpm, project_scale(&self.song));
         let edited = (slot.zip(sample.as_deref()))
-            .and_then(|(slot, s)| edit_frames(s, slot, tempo, op, range, playhead));
+            .and_then(|(slot, s)| edit_frames(s, slot, tempo, scale, op, range, playhead));
         let (Some(channels), Some(slot), Some(sample)) = (edited, slot, sample) else {
             if audio_editor::apply(&mut self.song, at, &action) {
                 self.song_edited(SongEdit::Final, tick);
@@ -227,10 +247,12 @@ impl HoneydewApp {
             self.sample_failed();
             return None;
         };
+        let resized = channels.first().map(Vec::len) != Some(sample.frames());
         let pending = Pending {
             at,
             source: SampleKey::of_slot(slot),
             rate: sample.sample_rate,
+            resized,
             channels,
             target,
             action,
@@ -318,6 +340,16 @@ impl HoneydewApp {
         // shows): the rebuild loads nothing without an output. Then every clip on it (the edited one, and others a
         // `Replace` changed under them) gets @28 and the loop of its new length, in this same undo step.
         let key = SampleKey::File(file);
+        if p.resized {
+            let slots = (self.song.channels.iter_mut())
+                .flat_map(|c| &mut c.lanes)
+                .filter(|l| l.kind == LaneKind::Audio)
+                .flat_map(|l| &mut l.clips)
+                .filter_map(|c| c.file.sample.as_deref_mut());
+            for slot in slots.filter(|s| SampleKey::of_slot(s) == Some(key.clone())) {
+                slot.file.warp.clear();
+            }
+        }
         let samples = &mut self.audio.samples;
         samples.forget(&key);
         samples.load_live(&self.song, &self.song, &sample_cache::reader(&self.files));
@@ -399,7 +431,7 @@ mod tests {
         op: RegionOp,
         r: TimeRange,
     ) -> Option<Vec<Vec<f32>>> {
-        edit_frames(s, slot, TEMPO, op, r, 0)
+        edit_frames(s, slot, TEMPO, (0, 0), op, r, 0)
     }
 
     /// `ramp(n)` with frames `zeroed` cleared.
@@ -472,8 +504,11 @@ mod tests {
         assert_eq!(len(RegionOp::Trim), Some(8));
         assert_eq!(len(RegionOp::Duplicate), Some(24));
         assert_eq!(len(RegionOp::FadeOut), Some(16));
+        // A pitch move keeps the length; a silent range has no note to tune.
+        assert_eq!(len(RegionOp::Pitch(12)), Some(16));
+        assert_eq!(edit(&s, &slot, RegionOp::TuneToScale, r), None);
         // Copy and move to the playhead at the range's end (beat 1, frame 8): a copy, and no change.
-        let to = |op| edit_frames(&s, &slot, TEMPO, op, r, 128).map(|ch| ch[0].len());
+        let to = |op| edit_frames(&s, &slot, TEMPO, (0, 0), op, r, 128).map(|ch| ch[0].len());
         assert_eq!(to(RegionOp::CopyToPlayhead), Some(24));
         assert_eq!(to(RegionOp::MoveToPlayhead), None, "moved onto itself");
         // Normalize lifts the range's peak to 1.0.

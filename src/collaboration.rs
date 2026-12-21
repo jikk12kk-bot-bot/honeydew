@@ -41,7 +41,7 @@ fn lane_views(lane: &mut Lane, from: &Lane) {
             .map_or(&default, |c| &c.file);
         let to = &mut clip.file;
         local_fields!(ClipFileState, to, old; zoom;
-            source_len_beats, sample, unknown_chunks, header_extra, raw_events, shapes);
+            source_len_beats, sample, unknown_chunks, header_extra, raw_events, shapes, link, shown_on);
     }
 }
 
@@ -74,8 +74,8 @@ fn views(song: &mut Song, local: Option<&Song>) {
     let default = Song::default();
     let from = local.unwrap_or(&default);
     local_fields!(Song, song, from; play_loop;
-        title, tempo_bpm, time_sig, channels, key_root, key_scale, file, master_below, sections,
-        sample_rate);
+        title, tempo_bpm, time_sig, meter_changes, channels, key_root, key_scale, file, master_below, sections,
+        sample_rate, punch);
     let to = &mut song.file;
     let from = &from.file;
     local_fields!(SongFileState, to, from;
@@ -186,7 +186,8 @@ pub fn merge(base: &Song, current: &Song, edited: &Song) -> Result<Song, Conflic
     let (b, c, e) = (shared(base), shared(current), shared(edited));
     let mut out = c.clone();
     fields!(Song, b, c, e, out, "song";
-        title, tempo_bpm, time_sig, key_root, key_scale, play_loop, master_below, sections, sample_rate;
+        title, tempo_bpm, time_sig, meter_changes, key_root, key_scale, play_loop, master_below, sections, sample_rate,
+        punch;
         channels, file);
     out.file = merge_file(&b.file, &c.file, &e.file)?;
     let bar = out.time_sig.bar_beats();

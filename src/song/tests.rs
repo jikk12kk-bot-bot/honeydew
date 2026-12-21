@@ -2231,6 +2231,40 @@ fn sections_are_saved_apart_and_a_song_with_none_writes_as_before() {
 }
 
 #[test]
+fn time_signature_changes_are_saved_apart_and_a_song_with_none_writes_as_before() {
+    // 0.0.38: an `HDMt` per change, which FL Studio Mobile skips as an unknown chunk.
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let before = crate::flm::write(&song).unwrap();
+    assert!(!before.windows(4).any(|w| w == b"HDMt"));
+    let mut meter = song.meter();
+    meter.set(4, Some(3));
+    meter.set(8, Some(7));
+    song.set_meter(meter);
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(bytes.windows(4).filter(|w| *w == b"HDMt").count(), 2);
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(read.meter_changes, song.meter_changes);
+    assert_eq!(read.meter().bar_start(9), 4 * 4 + 4 * 3 + 7);
+    song.meter_changes.clear();
+    assert_eq!(crate::flm::write(&song).unwrap(), before);
+}
+
+#[test]
+fn the_punch_range_is_saved_apart_and_a_song_with_none_writes_as_before() {
+    // 0.0.38: an `HDPu`, which FL Studio Mobile skips as an unknown chunk.
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let before = crate::flm::write(&song).unwrap();
+    assert!(!before.windows(4).any(|w| w == b"HDPu"));
+    song.punch = Some((256, 768));
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(crate::flm::read(&bytes).unwrap().punch, Some((256, 768)));
+    song.punch = None;
+    assert_eq!(crate::flm::write(&song).unwrap(), before);
+}
+
+#[test]
 fn the_tag_fields_are_saved_apart_and_a_song_with_none_writes_as_before() {
     // #139: an `HDTg` of PROJECT's album, genre, year and comment, which FL Studio Mobile skips as an unknown chunk.
     let mut song = Song::default();

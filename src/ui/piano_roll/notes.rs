@@ -860,6 +860,63 @@ pub fn humanize_with(
         .collect()
 }
 
+/// The `Flam` panel's settings ([`super::flam`], 0.0.38).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flam {
+    /// Softer hits before each note, 1 (a flam) to 4 (a drag or ruff).
+    pub hits: u32,
+    /// From each hit to the next, ms.
+    pub gap_ms: f64,
+    /// The nearest hit's velocity as a share of the note's; each earlier one that share of the next.
+    pub velocity: f64,
+    /// `Apply to`: every note of the clip, not only the selected ones.
+    pub all: bool,
+}
+
+/// `Flam`: `events` and, after them (so the order and the selection still fit the originals), for each target note
+/// (a selected one, or every one with [`Flam::all`]) [`Flam::hits`] notes of the same key before it: hit `h` (1 the
+/// nearest) starts `h` gaps earlier, as long as the gap and the note (at least a tick), at the note's velocity times
+/// `velocity^h` (at least 1), with its pan and no slide. A hit that would start before 0 is left out. `bpm` turns the
+/// gap's ms into ticks (at least one).
+pub fn flam(events: &[Event], sel: &[bool], s: &Flam, bpm: f64) -> Vec<Event> {
+    let gap = (s.gap_ms / 1000.0 * bpm / 60.0 * BEAT).max(1.0);
+    let target = |i: usize, e: &Event| note(e).is_some() && (s.all || sel.get(i) == Some(&true));
+    let mut out = events.to_vec();
+    for (i, e) in events.iter().enumerate() {
+        let Event::Note {
+            pos,
+            len_beats,
+            key,
+            velocity,
+            pan,
+            ..
+        } = *e
+        else {
+            continue;
+        };
+        if !target(i, e) {
+            continue;
+        }
+        let len = gap.min(len_beats * BEAT).max(1.0);
+        for h in 1..=s.hits.clamp(1, 4) {
+            let start = f64::from(pos) - f64::from(h) * gap;
+            if start < 0.0 {
+                break;
+            }
+            let v = f64::from(velocity) * s.velocity.clamp(0.0, 1.0).powi(h as i32);
+            out.push(Event::Note {
+                pos: start.round() as u32,
+                len_beats: len / BEAT,
+                key,
+                velocity: v.round().clamp(1.0, 255.0) as u8,
+                pan,
+                slide: false,
+            });
+        }
+    }
+    out
+}
+
 /// Standard normal draws: Marsaglia's polar method (one value of each pair) over xorshift64*.
 pub fn normal(seed: u64) -> impl FnMut() -> f64 {
     let mut state = seed | 1;

@@ -408,6 +408,7 @@ impl SongAudioEngine {
         let quiet = self.rendered >= self.saved.live_until
             && self.monitor.is_none()
             && !self.armed
+            && !self.sends_midi
             && self.ping.is_none();
         let ok = on()
             && !paused()

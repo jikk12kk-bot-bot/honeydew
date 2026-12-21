@@ -1,3 +1,56 @@
+# Honeydew 0.0.38: Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, audio warping and pitch editing, stem separation, Performance mode, Flam, Python scripts and time-signature changes
+
+## New instrument
+- **Wavetable** (SYNTH): a synth with two wavetable oscillators. Pick a table (Basic, Pulse, Harmonics, Sync, Formant, Fold, Comb, Digital) and sweep Position to morph through its shapes. Each oscillator has octave, semitone and fine tuning and up to 8 detuned unison voices, spread across the stereo field. Add a sub oscillator and noise, shape it with a low, band or high pass filter, and move the position, filter and pitch with a mod envelope and an LFO that can follow the song's tempo. Plays as Poly, Mono or Legato, with glide, pitch bend and the mod wheel.
+
+## MIDI out and MIDI clock (desktop)
+- **MIDI Out** (SYNTH): put it on a channel and the channel plays a hardware synth or another app instead of a sound. Its notes, after the channel's note effects, go to the MIDI output device on the MIDI channel you pick (1 to 16), with pitch bend, the sustain pedal and the channel's MIDI CCs. They go out in time with the song, delay compensation included.
+- **Send Clock** on MIDI Out: drum machines and arpeggiators follow the song's tempo and start, stop and jump with it.
+- **Settings: Output device** picks where MIDI Out sends. **Sync to MIDI clock** lets another device or app lead: its clock sets the tempo, and its start, stop and song position move the transport.
+
+## New effects
+- **Beat Gate** (MISC): chops and stutters in time with the song. Draw a 16-step volume pattern (gates and chops) and a 16-step time pattern (repeat a step or part of it, half speed, reverse, tape stop), over 1/2 to 4 bars. Pick a preset, and switch patterns per bar with automation. Smooth softens the edges, Mix blends it with the dry sound.
+- **Frequency Shifter** (MISC): shifts every frequency up or down by the same number of Hz (up to 5000 Hz), for metallic, detuned or barber-pole sounds. Feedback (each pass shifts again, for a rising or falling spiral), Stereo (widens by offsetting the right side's shift) and Mix.
+- **Convolution Reverb** (ECHO): a reverb built from a recorded-style room response. Pick the space (Room, Chamber, Hall, Plate, Cathedral, Spring) and set Decay, Pre-delay, Low Cut, High Cut, Width and Mix. It adds under 3 ms of delay. **LOAD IR** plays your own impulse response instead: any audio file from My Files (up to 4 seconds of it), at the same loudness as the built-in spaces. Decay shortens it, and **SPACE** goes back to the built-in spaces.
+- **FX Chain** (MISC): holds the 1 to 8 effects under it in the rack, marked by a bar down their left edge, and runs them as one. Its Enable bypasses them all, and its Mix, Post Gain and Wet Pan blend the whole group with the dry sound, for parallel compression or a reverb-and-delay send in one rack. Save the rack as a preset to reuse the chain.
+
+## Piano roll
+- **Flam** in the note menu: adds 1 to 4 softer hits just before each selected note. Set the gap in milliseconds and how loud the first hit is.
+- **Python scripts** (desktop): **Script...** in the note menu opens a code panel. Write a few lines of Python that change the selected notes (or all of them), or make new ones, then **Run** to see the result in the roll and **Apply** to keep it as one undo step. Each note has a key, start, length, velocity, pan and slide; the script also gets the tempo and time signature, `print`, `math`, `random` and scale helpers. Four examples to start from: Strum, Arpeggio, Melody and Reverse. A script that runs longer than 5 seconds is stopped, and **Stop** ends one sooner. Your code is kept for next time.
+
+## Delay compensation
+Modules that look ahead (Spectral Ceiling and Ducker, the limiters, Denoise, Pitcher) delay their sound, and the rest of the song already waited for them. Now everything else waits too, so what you see and hear lines up:
+- **The playhead follows the sound.** On Play it waits at the start until the first sound comes, and after a loop wrap or a jump it moves when you hear the jump.
+- **Meters, the Analyzer and every module's display move with the sound**, not ahead of it. The Analyzer also allows for its own window, so its spectrum shows the moment you are hearing.
+- **The metronome and the count-in click in time with the delayed song.**
+- **Recorded audio lands where you played it**, as recorded notes already did.
+- **Plugin effects that report a delay are compensated too.**
+
+## Playlist
+- **Time-signature changes.** In the ruler's range menu, the new Time signature column sets the beats per bar from the bar nearest the range's start (for example 3/4 from bar 9). Remove change takes it out again. The playlist's grid, ruler and bar numbers, the metronome's accent and MIDI export follow the changes. FL Studio Mobile opens the song in the song's own time signature.
+- **Insert space and Delete space move everything.** Sections and time-signature changes now move with the clips, automation and tempo.
+- **Free playlist** (Settings, under Application): drag or paste a clip onto any track, of any kind, and it keeps its own sound, as in FL Studio on the desktop. Arrange your drums, bass and melody on whichever tracks you like. FL Studio Mobile and older songs open as before: there each clip shows on its own track.
+- **Audio to MIDI** in an audio clip's More menu: the clip's melody becomes notes on a new MiniSynth track, placed so every note plays where its sound did. Works best on one voice or instrument at a time, such as singing, a bass line or a lead.
+- **Separate stems** in an audio clip's More menu (desktop and Android): splits the clip's sound into vocals, drums, bass and the rest. Each part is saved in My Recordings and plays from its own new Audio track right below, placed and trimmed like the clip, and the clip itself is muted, so the song sounds the same until you change a part. Undo brings everything back. The separation model (SCNet, MIT License) comes with the app, about 20 MB, so it works offline. A song of a few minutes takes a minute or two to separate on a computer, longer on a phone; the X stops it. Songs up to 6 minutes long.
+- **Linked clips.** In a clip's More menu, **Duplicate linked** puts a linked copy right after it. Copy and paste a linked clip anywhere, on any track of the same kind, and the copies stay linked: change the notes, hits, automation or sample of one and all of them change. Each copy keeps its own place, length and mute, so you can reuse a pattern across the whole song. Linked clips show a dot in the corner. **Make unique** unlinks a clip again. FL Studio Mobile opens the song with each clip as its own copy.
+
+## Performance mode
+- **Performance mode** (CTRL menu): play your song's clips live. Each track gets a row of pads, one for each different clip on it. Tap a pad and that clip starts looping on its track at the next bar line, in place of what the track was playing; the square at the start of a row stops its track at the next bar, and **Stop all** stops everything. A pad waiting for its bar pulses, and the one playing lights up in its channel's colour. When the song is stopped, tapping a pad starts it. The transport bar and the keyboard stay below the pads, so you can play and record along. Your arrangement is never changed; **Close** goes back to it.
+
+## Audio editor
+- **Audio warping.** The audio clip editor has a new **WARP** lane. Tap the waveform to pin the sound under your finger with a marker, then drag the marker: the audio before and after it plays faster or slower to fit, without changing pitch, so you can line a drum hit or a sung word up with the beat. Each part can go up to 4 times faster or slower. Double-tap a marker to remove it. The markers stay when you stretch the whole sample with its length handle; editing that changes the sample's length (insert, delete, trim, duplicate) clears them. FL Studio Mobile plays the sample unwarped.
+- **Pitch editing.** Select part of an audio clip and use the region menu's new pitch items: **Pitch +1** and **Pitch -1** move it a semitone, **Octave up** and **Octave down** a whole octave, without changing its length or timing. **Tune to scale** listens for each sung or played note in the selection and moves the ones off the song's scale (set in the keyboard settings) to the nearest note that is on it. The edges blend in, so there is no click. Like the other region edits, the result is saved as a new sample.
+
+## Recording
+- **Punch in/out.** Select a range on the playlist ruler and pick **Punch in/out**: the range shows in red on the ruler, and recording keeps only what you play inside it. Start playback before the range to hear the run-up, and audio, notes and recorded control moves start at punch in and stop at punch out (the audio file keeps the whole take). **Remove punch** in the same menu takes it out.
+- **Comping takes.** Recording audio over a loop puts each pass on a track of its own. Pick the best one with **Use this take** in an audio clip's More menu: that clip plays and the other takes under it are muted. Slice the takes first to build one performance from the best parts of each.
+
+## Getting started
+- **A short tour** on the first start shows what is where: the playlist, the transport, racks, the keyboard and the menu. See it again any time from Settings, **Show tour**.
+
+## Settings
+- **Low-end phone mode** (under Audio): one switch for slower phones. It turns animations off, refreshes the Analyzers and other displays at most 20 times a second, and plays the song from its saved copy where it can. Turn it off and your earlier settings come back.
+
 # Honeydew 0.0.37: a Spectral Ceiling that holds the line, finer spectral resolution, a smoother Analyzer and one-press Delete Track
 
 ## Spectral Ceiling

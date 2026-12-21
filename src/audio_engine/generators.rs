@@ -54,6 +54,16 @@ fn instrument(
             )))
         }
         23 => Some(Box::new(SuperSaw::new(sample_rate))),
+        // An export's sends nothing to the MIDI device.
+        honeydew_audio::midi_out::MIDI_OUT if crate::plugins::is_rendering() => {
+            Some(Box::new(honeydew_audio::midi_out::MidiOut::offline()))
+        }
+        honeydew_audio::midi_out::MIDI_OUT => {
+            Some(Box::new(honeydew_audio::midi_out::MidiOut::new()))
+        }
+        honeydew_audio::wavetable::WAVETABLE => Some(Box::new(
+            honeydew_audio::wavetable::Wavetable::new(sample_rate),
+        )),
         33 => Some(Box::new(super::slicer::instrument(
             channel,
             module,

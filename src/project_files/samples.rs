@@ -151,6 +151,18 @@ impl ProjectFiles {
     /// `Freeze Channel`'s render (0.0.31), the WAV `bytes`, kept in the user's [`RECORDINGS_FOLDER`] as `<name>
     /// (Frozen).wav` or a free `(n)` of it, nothing overwritten. Returns where it is kept.
     pub fn keep_frozen(&mut self, name: &str, bytes: Vec<u8>) -> Option<PathBuf> {
+        self.keep_rendered(name, "Frozen", bytes)
+    }
+
+    /// A stem of `name` (0.0.38, `Separate stems`), the WAV `bytes`, kept as [`Self::keep_frozen`] keeps a freeze:
+    /// `<name> (<stem>).wav` in the user's [`RECORDINGS_FOLDER`]. Returns where it is kept.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn keep_stem(&mut self, name: &str, stem: &str, bytes: Vec<u8>) -> Option<PathBuf> {
+        self.keep_rendered(name, stem, bytes)
+    }
+
+    /// `<name> (<what>).wav` in the user's [`RECORDINGS_FOLDER`], or a free `(n)` of it.
+    fn keep_rendered(&mut self, name: &str, what: &str, bytes: Vec<u8>) -> Option<PathBuf> {
         let dir = match self.recordings_dir() {
             Some(Ok(dir)) => dir,
             _ => self
@@ -159,7 +171,7 @@ impl ProjectFiles {
                 .join(RECORDINGS_FOLDER),
         };
         let base = name.trim().replace(['/', '\\', ':'], "-");
-        let file = format!("{base} (Frozen).wav");
+        let file = format!("{base} ({what}).wav");
         self.keep_audio(&dir, Path::new(&file), bytes)
     }
 

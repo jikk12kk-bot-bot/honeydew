@@ -268,6 +268,7 @@ pub fn show(
     state.menu.tab = *tab;
     // `Input device:` lists the app's MIDI ports and asks it for a rescan each time it opens.
     settings.set_midi_ports(app.midi_devices);
+    settings.set_midi_out_ports(app.midi_outputs);
     settings.content = app.files.content_dir();
     settings.plugins = cfg!(plugin_host);
     settings.orientation = cfg!(target_os = "android");
@@ -286,6 +287,9 @@ pub fn show(
     app.midi_rescan |= settings.take_midi_rescan();
     if settings.take_credits() {
         nav = Some(Nav::Open(Overlay::Credits));
+    }
+    if settings.take_tour() {
+        nav = Some(Nav::Open(Overlay::Tour));
     }
     if settings.take_install_sounds() {
         nav = Some(sounds_question(None));
@@ -598,6 +602,7 @@ mod tests {
                     playhead: None,
                     seek: None,
                     midi_devices: &[],
+                    midi_outputs: &[],
                     midi_rescan: false,
                 };
                 let mut perf = Performance::default();
@@ -661,6 +666,7 @@ mod tests {
                     playhead: None,
                     seek: None,
                     midi_devices: &ports,
+                    midi_outputs: &[],
                     midi_rescan: false,
                 };
                 let mut perf = Performance::default();

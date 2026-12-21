@@ -4,13 +4,17 @@
 //! Pure data and formatting; no UI. Parameter values are normalised `f32` in [0, 1] and the indices are
 //! The stored param numbers (param 0 is always `Enable`), shared with the audio side.
 
+mod beat_gate;
 mod channel;
+mod convolution;
 mod de_esser;
 mod denoise;
 mod display;
 mod dynamic_eq;
 mod effects;
 mod effects_24_51;
+mod freq_shifter;
+mod fx_chain;
 mod half_time;
 #[cfg(test)]
 mod inst_rows;
@@ -18,6 +22,7 @@ mod inst_rows;
 mod inst_tests;
 mod instruments;
 mod lemon;
+mod midi_out;
 mod modulator;
 #[cfg(test)]
 mod spec_rows;
@@ -27,8 +32,13 @@ mod spectral_ducker;
 mod step_tests;
 #[cfg(test)]
 mod tests;
+mod wavetable;
 
+/// Beat Gate, Honeydew's own effect (`honeydew_audio::beat_gate`).
+pub use beat_gate::MODULE as BEAT_GATE;
 pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS};
+/// The Convolution Reverb, Honeydew's own effect (`honeydew_audio::convolution`).
+pub use convolution::MODULE as CONVOLUTION;
 /// The De-esser and Denoise, Honeydew's own effects (`honeydew_audio::de_esser`, `honeydew_audio::denoise`).
 pub use de_esser::MODULE as DE_ESSER;
 pub use denoise::MODULE as DENOISE;
@@ -39,17 +49,43 @@ pub use dynamic_eq::MODULE as DYNAMIC_EQ;
 pub(crate) use effects_24_51::ARP_RHYTHM_PATTERNS;
 pub use effects_24_51::snap_echo_delay;
 pub(crate) use effects_24_51::{arp_pattern, arp_steps};
+/// The Frequency Shifter, Honeydew's own effect (`honeydew_audio::freq_shifter`).
+pub use freq_shifter::MODULE as FREQ_SHIFTER;
+/// The FX Chain, Honeydew's own container (`honeydew_audio::fx_chain`).
+pub use fx_chain::MODULE as FX_CHAIN;
 /// Half Time, Honeydew's own effect (`honeydew_audio::half_time`).
 pub use half_time::MODULE as HALF_TIME;
 pub(crate) use instruments::GMSYNTH_WAVESHAPES;
 /// Lemon Studio's reverb and limiter, Honeydew's own effects (`honeydew_audio::lemon`).
 pub use lemon::MODULES as LEMON_MODULES;
+/// MIDI Out, Honeydew's own instrument (`honeydew_audio::midi_out`).
+pub use midi_out::MODULE as MIDI_OUT;
 /// The Modulator, Honeydew's own effect (`honeydew_audio::modulator`).
 pub use modulator::MODULE as MODULATOR;
 /// Spectral Ceiling, Honeydew's own effect (`honeydew_audio::spectral_ceiling`).
 pub use spectral_ceiling::MODULE as SPECTRAL_CEILING;
 /// Spectral Ducker, Honeydew's own effect (`honeydew_audio::spectral_ducker`).
 pub use spectral_ducker::MODULE as SPECTRAL_DUCKER;
+/// Wavetable, Honeydew's own instrument (`honeydew_audio::wavetable`).
+pub use wavetable::MODULE as WAVETABLE;
+
+/// Honeydew's own single effects and instruments (Lemon Studio's are [`LEMON_MODULES`]), in the order they came: the one list the
+/// registry, the panels' and the browser's tests read, so a new one is added here once.
+pub static OWN_MODULES: [&ModuleSpec; 13] = [
+    &DYNAMIC_EQ,
+    &MODULATOR,
+    &DE_ESSER,
+    &DENOISE,
+    &HALF_TIME,
+    &SPECTRAL_CEILING,
+    &SPECTRAL_DUCKER,
+    &FREQ_SHIFTER,
+    &BEAT_GATE,
+    &CONVOLUTION,
+    &WAVETABLE,
+    &MIDI_OUT,
+    &FX_CHAIN,
+];
 
 /// What a module does with the signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,16 +353,14 @@ pub fn instruments() -> impl Iterator<Item = &'static ModuleSpec> {
     instruments::MODULES.iter()
 }
 
-/// The module with type id `id` (effect, note effect, instrument, a plugin module, one of Lemon Studio's effects, the
-/// Dynamic EQ, the Modulator, the De-esser, Denoise, Half Time, Spectral Ceiling or Spectral Ducker), or `None` for ids
-/// that are not registered.
+/// The module with type id `id` (effect, note effect, instrument, a plugin module, one of Lemon Studio's effects or one
+/// of Honeydew's own, [`OWN_MODULES`]), or `None` for ids that are not registered.
 pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
     modules()
         .chain(instruments())
         .chain(&PLUGINS)
         .chain(&LEMON_MODULES)
-        .chain([&DYNAMIC_EQ, &MODULATOR, &DE_ESSER, &DENOISE, &HALF_TIME])
-        .chain([&SPECTRAL_CEILING, &SPECTRAL_DUCKER])
+        .chain(OWN_MODULES)
         .find(|m| m.id == id)
 }
 

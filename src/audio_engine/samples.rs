@@ -22,6 +22,7 @@ pub(crate) fn walk(song: &Song, refs: &mut Refs) {
         // Each lane kind appends its source here: audio clips, DW zones …
         slicer_loops(channel, refs);
         custom_shapes(channel, refs);
+        impulse_responses(channel, refs);
     }
 }
 
@@ -200,12 +201,32 @@ fn custom_shapes(channel: &Channel, refs: &mut Refs) {
         .for_each(|key| refs.add_shape(key));
 }
 
+/// Each Convolution Reverb's own response, its rack's and its drum pads' racks' alike: its `CSTM` `PATH`.
+fn impulse_responses(channel: &Channel, refs: &mut Refs) {
+    (channel.rack.modules.iter())
+        .filter_map(impulse_path)
+        .for_each(|path| refs.add(SampleKey::of_path(&path)));
+}
+
+/// The audio file a Convolution Reverb plays as its response (0.0.38): its `CSTM` `PATH`. `None` for another module,
+/// or one playing its Space.
+pub(crate) fn impulse_path(module: &ModuleInstance) -> Option<ContentPath> {
+    (module.type_id == honeydew_audio::convolution::CONVOLUTION)
+        .then(|| path_chunk(module))
+        .flatten()
+}
+
 /// A 3x Osc's custom waveform: the path its `CSTM` `PATH` chunk holds. `None` for another module,
 /// or a 3x Osc without one.
 pub(crate) fn shape_path(module: &ModuleInstance) -> Option<ContentPath> {
     if module.type_id != three_osc::TYPE_ID {
         return None;
     }
+    path_chunk(module)
+}
+
+/// The path `module`'s `CSTM` `PATH` chunk holds, `None` without one or with an empty one.
+fn path_chunk(module: &ModuleInstance) -> Option<ContentPath> {
     let blob = module.file.custom_data.as_deref()?;
     let mut chunks = ChunkIter::new(blob, "CSTM").map_while(Result::ok);
     let path = chunks

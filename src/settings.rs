@@ -209,6 +209,28 @@ pub struct Settings {
     /// Android. Our own key: the older `multithreaded` moves here once, off on Android ([`migrate_keys`]).
     #[serde(rename = "multiCore")]
     pub multi_core: bool,
+    /// `Output device:` (our own key, 0.0.38): the MIDI output the MIDI Out modules send to, by device name
+    /// (`crate::midi::output::menu`); empty or `<no midi output>`: none. A name stays when its device is not
+    /// connected: it opens when the device returns and the menu is opened.
+    #[serde(rename = "midiOutput")]
+    pub midi_output: String,
+    /// `Sync to MIDI clock` (our own key, 0.0.38): the MIDI input's clock sets the tempo, and its Start, Stop,
+    /// Continue and song position move the transport.
+    #[serde(rename = "midiClockSync")]
+    pub midi_clock_sync: bool,
+    /// `Low-end phone mode` (our own key, 0.0.38): the lighter settings ([`Settings::set_low_end`]). Off by default.
+    #[serde(rename = "lowEndMode")]
+    pub low_end: bool,
+    /// `Free playlist` (our own key, 0.0.38): a clip dragged or pasted onto another track shows there and keeps playing
+    /// its own instrument ([`crate::ui::clips`]); off, it moves to that track's instrument. Off by default.
+    #[serde(rename = "freePlaylist")]
+    pub free_playlist: bool,
+    /// The first-run tour showed (our own key, 0.0.38): a fresh install shows it once.
+    #[serde(rename = "tourSeen")]
+    pub tour_seen: bool,
+    /// What `Low-end phone mode` changed, given back when it goes off.
+    #[serde(rename = "lowEndRestore", skip_serializing_if = "Option::is_none")]
+    pub low_end_restore: Option<LowEndRestore>,
     #[serde(rename = "mcpEnabled")]
     pub mcp_enabled: bool,
     #[serde(rename = "mcpPort")]
@@ -411,6 +433,9 @@ pub struct Settings {
     /// ([`crate::ui::piano_roll::generate::Panel::to_prefs`]), empty until it first opens.
     #[serde(rename = "pianoRollGenerate")]
     pub generate_panel: Vec<u32>,
+    /// The piano roll's Script panel's code as it was last left (our own key, 0.0.38); empty until it first opens.
+    #[serde(rename = "pianoRollScript")]
+    pub piano_roll_script: String,
     /// The editors' grid size (our own key; #53): `Auto` by default, the snap menus' `Grid` columns pick it.
     #[serde(rename = "gridSize")]
     pub grid_size: GridSize,
@@ -564,6 +589,12 @@ impl Default for Settings {
         Self {
             midi_device: ANY.to_owned(),
             multi_core: false,
+            midi_output: String::new(),
+            midi_clock_sync: false,
+            low_end: false,
+            low_end_restore: None,
+            free_playlist: false,
+            tour_seen: false,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
             mcp_wifi: false,
@@ -623,6 +654,7 @@ impl Default for Settings {
             interrupted_loading: false,
             grid_size: GridSize::Auto,
             generate_panel: Vec::new(),
+            piano_roll_script: String::new(),
             version_size_limit: 256,
             audio_input: String::new(),
             check_updates: true,
@@ -654,7 +686,60 @@ impl Default for Settings {
     }
 }
 
+/// The settings `Low-end phone mode` lightens, as they were before it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LowEndRestore {
+    pub animations: bool,
+    pub inertia: bool,
+    pub analyzer_refresh_hz: u16,
+    pub play_from_saved: bool,
+}
+
+/// `Low-end phone mode`'s Analyzer refresh limit, at most.
+pub const LOW_END_REFRESH_HZ: u16 = 20;
+
+/// The Analyzer refresh limit `Low-end phone mode` sets over `hz` (0: none).
+fn low_end_refresh(hz: u16) -> u16 {
+    match hz {
+        0 => LOW_END_REFRESH_HZ,
+        hz => hz.min(LOW_END_REFRESH_HZ),
+    }
+}
+
 impl Settings {
+    /// `Low-end phone mode` on: no animations or coasting scrolls, the Analyzers refreshed at most
+    /// [`LOW_END_REFRESH_HZ`] times a second, and the song played from its saved copy where
+    /// it can; what was set before is kept. Off: those settings as they were (a setting changed meanwhile keeps the
+    /// change where it is not the mode's value).
+    pub fn set_low_end(&mut self, on: bool) {
+        if on == self.low_end {
+            return;
+        }
+        self.low_end = on;
+        if on {
+            self.low_end_restore = Some(LowEndRestore {
+                animations: self.animations,
+                inertia: self.inertia,
+                analyzer_refresh_hz: self.analyzer_refresh_hz,
+                play_from_saved: self.play_from_saved,
+            });
+            (self.animations, self.inertia) = (false, false);
+            self.analyzer_refresh_hz = low_end_refresh(self.analyzer_refresh_hz);
+            self.play_from_saved = true;
+        } else if let Some(r) = self.low_end_restore.take() {
+            if !self.animations && !self.inertia {
+                (self.animations, self.inertia) = (r.animations, r.inertia);
+            }
+            if self.analyzer_refresh_hz == low_end_refresh(r.analyzer_refresh_hz) {
+                self.analyzer_refresh_hz = r.analyzer_refresh_hz;
+            }
+            if self.play_from_saved {
+                self.play_from_saved = r.play_from_saved;
+            }
+        }
+    }
+
     /// Android: the sound mode `Audio driver:` and `Audio buffer size` match ([`SOUND_PRESETS`]), else `CUSTOM`.
     #[cfg(target_os = "android")]
     pub fn sound_preset(&self) -> u8 {
@@ -1194,6 +1279,7 @@ mod tests {
             interrupted_loading: true,
             grid_size: GridSize::Note(16, true),
             generate_panel: vec![2, 7, 0, 0, 1, 1, 0, 0, 0, 0],
+            piano_roll_script: "notes = []\n".into(),
             version_size_limit: 4096,
             audio_input: "USB".into(),
             check_updates: !d.check_updates,
@@ -1214,6 +1300,17 @@ mod tests {
             library_folders: vec!["/storage/emulated/0/Music".into()],
             analyzer_refresh_hz: 0,
             spectral_resolution: 5,
+            midi_output: "Synth".into(),
+            midi_clock_sync: !d.midi_clock_sync,
+            low_end: !d.low_end,
+            free_playlist: !d.free_playlist,
+            tour_seen: !d.tour_seen,
+            low_end_restore: Some(LowEndRestore {
+                animations: true,
+                inertia: false,
+                analyzer_refresh_hz: 45,
+                play_from_saved: true,
+            }),
             analyzer_skip_hidden: !d.analyzer_skip_hidden,
             analyzer_light_pitch: !d.analyzer_light_pitch,
             folder_shortcuts: vec!["Songs|My Samples/Drums".into()],
@@ -1276,6 +1373,30 @@ mod tests {
         );
         // The first import asks first.
         assert!(!d.import_notice_accepted);
+    }
+
+    #[test]
+    fn low_end_mode_lightens_and_gives_back_what_it_changed() {
+        let d = Settings::default();
+        let mut s = d.clone();
+        s.set_low_end(true);
+        assert!(s.low_end && !s.animations && !s.inertia && s.play_from_saved);
+        assert_eq!(s.analyzer_refresh_hz, LOW_END_REFRESH_HZ);
+        s.set_low_end(false);
+        assert_eq!(s, d);
+        // A setting changed meanwhile keeps the change.
+        s.set_low_end(true);
+        s.animations = true;
+        s.set_low_end(false);
+        assert!(s.animations && !s.inertia);
+        assert_eq!(s.analyzer_refresh_hz, d.analyzer_refresh_hz);
+        s.inertia = true;
+        // No limit before: none again.
+        s.analyzer_refresh_hz = 0;
+        s.set_low_end(true);
+        assert_eq!(s.analyzer_refresh_hz, LOW_END_REFRESH_HZ);
+        s.set_low_end(false);
+        assert_eq!(s.analyzer_refresh_hz, 0);
     }
 
     #[test]

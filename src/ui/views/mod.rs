@@ -53,7 +53,10 @@ pub mod fine_tune;
 // The `Sound credits` screen.
 pub mod credits;
 // The What's New dialog.
+pub mod tour;
 pub mod whats_new;
+// Performance mode (0.0.38).
+pub mod perform;
 // `Add MIDI CC track…`'s picker.
 pub mod cc_picker;
 // A DW Sampler's `New from samples…`.
@@ -170,6 +173,11 @@ pub enum Overlay {
     Credits,
     /// The What's New dialog (by itself once per notes version).
     WhatsNew,
+    /// The first-run tour (by itself once on a fresh install, and from SETTINGS' `Show tour`).
+    Tour,
+    /// Performance mode (0.0.38, the CTRL menu's `Performance mode`): the clips as pads to launch, over the content
+    /// area ([`perform`]).
+    Perform,
     /// `Add MIDI CC track…`'s picker of the MIDI CCs, for a lane on this channel.
     CcPicker(usize),
     /// The instrument builder of the DW Sampler with instance id `module` on `channel` (its `New from samples…`), over
@@ -455,6 +463,8 @@ pub struct AppCtx<'a> {
     /// The MIDI input ports at the app's last scan (`MidiLink::ports`), for SETTINGS' `Input device:` menu. The app
     /// reads the choice from `settings.midi_device` (`MidiChoice::from_label`).
     pub midi_devices: &'a [String],
+    /// The MIDI outputs at the last scan (`MidiOutLink::ports`), for SETTINGS' `Output device:`.
+    pub midi_outputs: &'a [String],
     /// The `Input device:` dropdown opened this frame: the app lists the ports again once (`MidiLink::rescan`). The
     /// tap is a user gesture, which the web needs to open MIDI for the first time.
     pub midi_rescan: bool,
@@ -582,6 +592,9 @@ pub struct Slots {
     pub credits: credits::State,
     /// The What's New dialog's scroll.
     pub whats_new: whats_new::State,
+    pub tour: tour::State,
+    /// Performance mode's launched clips and scroll ([`perform`]).
+    pub perform: perform::State,
     /// The MIDI CC picker's panel and pick.
     pub cc_picker: cc_picker::State,
     /// The instrument builder's separator, roles and panel.
@@ -907,6 +920,8 @@ impl Slots {
             Overlay::Credits => top.then(|| credits::show(&mut self.credits, ui, app))?,
             // Modal like the Save dialog: hidden while a message shows over it.
             Overlay::WhatsNew => top.then(|| whats_new::show(&mut self.whats_new, ui, app))?,
+            Overlay::Tour => top.then(|| tour::show(&mut self.tour, ui, app))?,
+            Overlay::Perform => perform::show(&mut self.perform, ui, app, top),
             Overlay::CcPicker(channel) => cc_picker::show(&mut self.cc_picker, ui, app, *channel),
             Overlay::InstrumentBuilder {
                 channel,
@@ -1244,6 +1259,8 @@ fn covered_by(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui, windows: b
     overlays.iter().any(|o| match o {
         Overlay::Rack(_) => regions.rack.contains(at),
         Overlay::KeyboardSettings => false,
+        // Performance mode's pads cover the content area; the transport and the keys stay the app's.
+        Overlay::Perform => regions.area.contains(at),
         // The Displayer's panel floats over the views' right side with no backdrop.
         Overlay::Displayer => displayer::panel_rect(ui.ctx()).is_some_and(|r| r.contains(at)),
         _ => true,
@@ -1673,6 +1690,7 @@ mod tests {
             playhead: None,
             seek: None,
             midi_devices: &[],
+            midi_outputs: &[],
             midi_rescan: false,
         };
         app.rack_state_edited();

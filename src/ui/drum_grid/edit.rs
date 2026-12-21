@@ -5,7 +5,7 @@
 use eframe::egui::{Pos2, Rect, pos2};
 
 use super::Remembered;
-use crate::song::{Clip, Event, PPQ, TimeSig};
+use crate::song::{Clip, Event, Meter, PPQ, TimeSig};
 use crate::ui::clips::TimeAxis;
 use crate::ui::graph_lane::Prop;
 use crate::ui::piano_roll::notes::{DrawnSpan, GridSize, box_end, snap_round, sort};
@@ -108,6 +108,40 @@ pub fn grid_lines(
         }
     };
     ticks.into_iter().map(|t| (t, width(t))).collect()
+}
+
+/// [`grid_lines`] in `meter` (the playlist's, with the song's time-signature changes, 0.0.38): each run of bars in one
+/// meter on its own, from its first bar line, which is a bar's 4 px line; one run without changes.
+pub fn grid_lines_in(
+    t0: f64,
+    t1: f64,
+    beat_w: f32,
+    u: f32,
+    meter: &Meter,
+    gap: f32,
+    size: GridSize,
+) -> Vec<(f64, f32)> {
+    if meter.is_uniform() {
+        return grid_lines(t0, t1, beat_w, u, meter.sig, gap, size);
+    }
+    let mut out = Vec::new();
+    for seg in meter.segments() {
+        let (start, end) = (seg.tick(), seg.end_tick());
+        if start > t1 {
+            break;
+        }
+        if end <= t0 {
+            continue;
+        }
+        let (from, to) = ((t0 - start).max(0.0), t1.min(end) - start);
+        let lines = grid_lines(from, to, beat_w, u, seg.sig, gap, size);
+        out.extend(
+            (lines.into_iter())
+                .filter(|&(t, _)| start + t < end)
+                .map(|(t, w)| (start + t, w)),
+        );
+    }
+    out
 }
 
 /// The distance in ticks between the grid lines [`grid_lines`] draws at `beat_w` points a beat for grid size `size`:

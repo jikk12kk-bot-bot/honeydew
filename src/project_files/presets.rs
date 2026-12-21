@@ -27,7 +27,7 @@ use crate::content;
 use crate::song::chords::ChordSet;
 use crate::song::{DrumKit, ModuleInstance, Song};
 use crate::ui::main_menu::{SongEntry, SongLibrary};
-use crate::ui::rack::{instrument, name_song_channel};
+use crate::ui::rack::{is_instrument_type, name_song_channel};
 use crate::ui::views::Answer;
 
 /// The user folders presets go to.
@@ -430,7 +430,7 @@ impl ProjectFiles {
         {
             module.name_preset(&path, self.user.as_deref().unwrap_or(Path::new("")));
             // An instrument's preset is its channel's too, as on a load.
-            if instrument(module.type_id).is_some() {
+            if is_instrument_type(module.type_id) {
                 let preset = module.file.preset_name.clone();
                 name_song_channel(song, index, preset);
             }

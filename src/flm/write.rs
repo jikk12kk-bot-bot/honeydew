@@ -71,6 +71,20 @@ pub fn write(song: &Song) -> Result<Vec<u8>, FlmError> {
             writer.vstr32(section.name.as_bytes())
         })?;
     }
+    // Honeydew's time-signature changes (0.0.38, `crate::song::meter`): an `HDMt` each, `u32` bar and `u8` beats a bar.
+    for change in &song.meter_changes {
+        writer.chunk(*b"HDMt", |writer| {
+            writer.u32(change.bar)?;
+            writer.u8(change.beats_per_bar)
+        })?;
+    }
+    // Honeydew's punch range (0.0.38, `Song::punch`): an `HDPu`, `u32` start and end ticks.
+    if let Some((start, end)) = song.punch {
+        writer.chunk(*b"HDPu", |writer| {
+            writer.u32(start)?;
+            writer.u32(end)
+        })?;
+    }
     // No `HDSR` (PR #87's project sample rate): the rate is Settings' `Sample rate:` now, which songs do not keep.
     // PROJECT's tag fields (#139): an `HDTg`, `vstr32` album, genre, year and comment, only when one is set.
     let meta = &song.file.meta;
@@ -655,6 +669,17 @@ fn write_clip(
             Ok(())
         })?;
     }
+    // Honeydew's link (`song::links`): FL Studio Mobile skips it, and plays the clip's own copy of the content.
+    // The free playlist's track (`ui::clips::shown`): FL Studio Mobile skips it and shows the clip on its own track.
+    if let Some((channel, lane)) = clip.file.shown_on {
+        writer.chunk(*b"HDSo", |writer| {
+            writer.u32(channel as u32)?;
+            writer.u16(lane)
+        })?;
+    }
+    if clip.file.link != 0 {
+        writer.chunk(*b"HDLk", |writer| writer.u32(clip.file.link))?;
+    }
     write_raw(writer, &clip.file.unknown_chunks)
 }
 
@@ -863,6 +888,16 @@ fn write_slot(
                 writer.i32(send.target_channel_id)?;
                 writer.f32(send.enabled)?;
                 writer.f32(send.level)?;
+            }
+            Ok(())
+        })?;
+    }
+    // Its warp markers: `f32` source and output fractions, each.
+    if !file.warp.is_empty() {
+        writer.chunk(*b"HDWp", |writer| {
+            for &(source, output) in &file.warp {
+                writer.f32(source)?;
+                writer.f32(output)?;
             }
             Ok(())
         })?;

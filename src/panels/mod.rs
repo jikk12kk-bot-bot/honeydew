@@ -65,6 +65,7 @@ macro_rules! modules {
 pub mod build;
 pub(crate) mod cstm;
 mod fx;
+pub(crate) use fx::convolution;
 pub(crate) use fx::couple_param;
 pub(crate) use fx::couple_scale;
 pub use fx::post_feed;
@@ -475,6 +476,18 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 honeydew_audio::spectral_ducker::SPECTRAL_DUCKER,
                 fx::spectral_ducker::panel(),
             ),
+            (
+                honeydew_audio::freq_shifter::FREQ_SHIFTER,
+                fx::freq_shifter::panel(),
+            ),
+            (honeydew_audio::beat_gate::BEAT_GATE, fx::beat_gate::panel()),
+            (
+                honeydew_audio::convolution::CONVOLUTION,
+                fx::convolution::panel(),
+            ),
+            (honeydew_audio::wavetable::WAVETABLE, fx::wavetable::panel()),
+            (honeydew_audio::midi_out::MIDI_OUT, fx::midi_out::panel()),
+            (honeydew_audio::fx_chain::FX_CHAIN, fx::fx_chain::panel()),
         ];
         fx.chain(inst).chain(lemon).collect()
     });
@@ -703,9 +716,12 @@ pub fn show(
         let kind = pspec.map(|s| s.kind);
         let menu = kind.map_or(&[][..], ParamKind::items);
         let items = if bound { menu } else { leaf.items };
-        // A knob the wiring names (a SoundFont Player's SFZ control) shows that name.
+        // A knob the wiring names (a SoundFont Player's SFZ control) shows that name, as does a text toggle (a
+        // Convolution Reverb's `LOAD IR`, its file's).
         let label = match state.texts.get(&leaf.id) {
-            Some(name) if leaf.widget == Widget::Knob => Cow::Owned(name.clone()),
+            Some(name) if matches!(leaf.widget, Widget::Knob | Widget::TextToggle) => {
+                Cow::Owned(name.clone())
+            }
             _ => leaf.label_for(&module.params),
         };
         let enabled = leaf.enabled.holds(module, state);
