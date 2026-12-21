@@ -186,7 +186,9 @@ impl Job {
             Err(TryRecvError::Empty) => {
                 if self.stopping.is_none() && self.started.elapsed() > TIME_LIMIT {
                     let secs = TIME_LIMIT.as_secs();
-                    self.stop_for(format!("Stopped: the script ran longer than {secs} seconds."));
+                    self.stop_for(format!(
+                        "Stopped: the script ran longer than {secs} seconds."
+                    ));
                 }
                 let (why, since) = self.stopping.clone()?;
                 if since.elapsed() > GRACE {
@@ -250,7 +252,10 @@ mod tests {
         assert_eq!(out.log, "had 1 120.0\n");
         assert_eq!(out.notes.len(), 2);
         assert_eq!((out.notes[0].key, out.notes[0].length), (57, 2.0));
-        assert_eq!((out.notes[1].key, out.notes[1].start, out.notes[1].length), (62, 1.5, 1.0));
+        assert_eq!(
+            (out.notes[1].key, out.notes[1].start, out.notes[1].length),
+            (62, 1.5, 1.0)
+        );
     }
 
     #[test]

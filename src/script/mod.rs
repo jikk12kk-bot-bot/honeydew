@@ -186,7 +186,11 @@ fn parse(out: &str) -> Result<Vec<Note>, String> {
         };
         let num = |s: &str| s.parse::<f64>().ok().filter(|x| x.is_finite());
         notes.push(Note {
-            key: key.parse::<u8>().ok().filter(|&k| k <= 127).ok_or_else(bad)?,
+            key: key
+                .parse::<u8>()
+                .ok()
+                .filter(|&k| k <= 127)
+                .ok_or_else(bad)?,
             start: num(start).ok_or_else(bad)?,
             length: num(length).ok_or_else(bad)?,
             velocity: num(velocity).ok_or_else(bad)?,
