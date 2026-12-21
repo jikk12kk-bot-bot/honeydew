@@ -273,11 +273,6 @@ impl Rack {
         id
     }
 
-    pub fn remove(&mut self, instance_id: i32) -> Option<ModuleInstance> {
-        let index = self.index_of(instance_id)?;
-        Some(self.modules.remove(index))
-    }
-
     /// Swaps the module with its predecessor in its own rack (the channel's, or its pad's: [`ModuleInstance::pad`]);
     /// false when it is first there or absent.
     pub fn move_up(&mut self, instance_id: i32) -> bool {
@@ -287,7 +282,10 @@ impl Rack {
         let pad = self.modules[i].pad;
         match self.modules[..i].iter().rposition(|m| m.pad == pad) {
             Some(j) => {
+                let held = self.chains_held();
                 self.modules.swap(j, i);
+                // The chains keep their effects (`song::fx_chains`; a card's own steps are `Rack::step`).
+                self.rehold(&held);
                 true
             }
             None => false,
@@ -302,7 +300,9 @@ impl Rack {
         let pad = self.modules[i].pad;
         match self.modules[i + 1..].iter().position(|m| m.pad == pad) {
             Some(j) => {
+                let held = self.chains_held();
                 self.modules.swap(i, i + 1 + j);
+                self.rehold(&held);
                 true
             }
             None => false,

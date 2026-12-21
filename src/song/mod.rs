@@ -6,6 +6,7 @@ mod channel;
 pub mod chords;
 mod drum_kit;
 mod file;
+pub mod fx_chains;
 pub mod folders;
 mod lane;
 pub mod links;

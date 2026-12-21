@@ -60,18 +60,18 @@ pub(super) struct Importing {
 pub(super) type After = Box<dyn FnOnce(&mut Song)>;
 
 impl Importing {
-    /// `Freeze Channel`'s file `path` (0.0.31): a new Audio channel at index `at`, its clip at the song start, for
-    /// the channel of id `frozen`.
+    /// `Freeze Channel`'s file `path` (0.0.31): a new Audio channel at index `at`, its clip at song tick `start`
+    /// (where the frozen channel's first clip starts, 0.0.39), for the channel of id `frozen`; `tick` the playhead.
     pub(super) fn frozen(
         app: &HoneydewApp,
         path: PathBuf,
         at: usize,
         frozen: i32,
-        tick: u64,
+        (start, tick): (u32, u64),
     ) -> Self {
         Self {
             done: drop_decode(&app.song, vec![path], &app.files),
-            place: Some(Place::Insert { at, tick: 0 }),
+            place: Some(Place::Insert { at, tick: start }),
             tick,
             frame: u64::MAX,
             shown: true,

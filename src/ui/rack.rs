@@ -533,6 +533,8 @@ pub enum CardAction {
     ClearMenu,
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
+    /// An FX Chain's `Add effect` (0.0.39): the Modules browser adds its pick into the chain, after its last effect.
+    AddToChain,
     /// `Float`: the module in a floating window of its own, over any view (0.0.25).
     Float,
 }
@@ -596,8 +598,10 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
             rack.modules[index].minimized ^= true;
             Outcome::Minimized
         }
-        CardAction::MoveUp => chain(rack.move_up(instance_id)),
-        CardAction::MoveDown => chain(rack.move_down(instance_id)),
+        // Into and out of FX Chains at their edges, a chain with its effects (`song::fx_chains`).
+        CardAction::MoveUp => chain(rack.step(instance_id, true)),
+        CardAction::MoveDown => chain(rack.step(instance_id, false)),
+        CardAction::AddToChain => Outcome::Browse(InsertAt::Into(instance_id)),
         CardAction::Delete => chain(rack.remove(instance_id).is_some()),
         CardAction::InsertAbove => Outcome::Browse(InsertAt::Above(instance_id)),
         CardAction::InsertBelow => Outcome::Browse(InsertAt::Below(instance_id)),
@@ -688,7 +692,12 @@ pub(crate) fn load_rack(
     rack.modules.retain(|m| is_instrument(m) && !takes);
     let note =
         |m: &ModuleInstance| module_spec(m.type_id).is_some_and(|s| s.role == Role::NoteEffect);
-    for module in modules.iter().filter(|m| attaches(m, room)) {
+    let mut ids = Vec::with_capacity(modules.len());
+    for module in modules {
+        if !attaches(module, room) {
+            ids.push(None);
+            continue;
+        }
         let here = if is_instrument(module) {
             // Under the instruments there, else under the note effects, above any effect.
             let last = rack.modules.iter().rfind(|m| is_instrument(m));
@@ -701,8 +710,10 @@ pub(crate) fn load_rack(
         } else {
             InsertAt::End
         };
-        paste_module(rack, module, here);
+        ids.push(Some(paste_module(rack, module, here)));
     }
+    // Its FX Chains hold what they held in the preset (0.0.39).
+    rack.hold_batch(modules, &ids);
     (Outcome::ChainChanged, skipped)
 }
 
@@ -827,18 +838,29 @@ fn named(ch: &Channel, auto: &str) -> bool {
 pub fn paste(channel: &mut Channel, clipboard: &[ModuleInstance], at: InsertAt) -> Outcome {
     let notes = takes_instruments(channel);
     let rack = &mut channel.rack;
+    // From `+`, at the bottom, in no FX Chain: the chains as they are hold the same effects after it.
+    let appended = (at == InsertAt::End).then(|| rack.chains_held());
     let mut at = match (at, rack.modules.last()) {
-        (InsertAt::End, Some(last)) => InsertAt::Below(last.instance_id),
+        (InsertAt::End, Some(last)) => InsertAt::After(last.instance_id),
         _ => at,
     };
     let mut outcome = Outcome::Nothing;
+    // Each module's new id, for the FX Chains among them to hold what they held (0.0.39).
+    let mut ids = Vec::with_capacity(clipboard.len());
     for module in clipboard {
         if !attaches(module, notes) {
+            ids.push(None);
             continue;
         }
-        at = InsertAt::Below(paste_module(rack, module, at));
+        let id = paste_module(rack, module, at);
+        ids.push(Some(id));
+        at = InsertAt::After(id);
         outcome = Outcome::ChainChanged;
     }
+    if let Some(held) = appended {
+        rack.rehold(&held);
+    }
+    rack.hold_batch(clipboard, &ids);
     outcome
 }
 
@@ -878,54 +900,18 @@ pub(crate) fn is_instrument_type(type_id: u16) -> bool {
         || own_instrument(type_id)
 }
 
-/// Whether module type `type_id` runs as an audio effect: what an FX Chain counts ([`chained`]).
-fn audio_effect(type_id: u16) -> bool {
-    type_id == crate::song::plugin::PLUGIN_EFFECT
-        || module_spec(type_id).is_some_and(|s| s.role == Role::Effect)
-}
-
-/// The modules an FX Chain holds ([`honeydew_audio::fx_chain`]), as the engine runs them: in each rack (the channel's
-/// own, each drum pad's), the audio effects after a chain, as many as it holds; a chain in a chain is one of them, and
-/// holds no more than is left of its own chain (the engine cuts it there).
+/// The modules an FX Chain holds ([`honeydew_audio::fx_chain`]), as the engine runs them, in each rack (the channel's
+/// own, each drum pad's): a chain in a chain among them ([`Rack::chains_held`]).
 pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
     let mut held = Vec::new();
-    let mut pads: Vec<Option<u32>> = Vec::new();
-    for module in &rack.modules {
-        if !pads.contains(&module.pad) {
-            pads.push(module.pad);
-        }
-    }
-    for pad in pads {
-        let effects: Vec<_> = rack
-            .chain(pad)
-            .filter(|m| audio_effect(m.type_id))
-            .collect();
-        hold(&effects, 0..effects.len(), &mut held);
-    }
-    held
-}
-
-/// The effects `effects[run]` chains hold, into `held`, as the engine runs them (`playback::PlaybackChannel::run`).
-fn hold(effects: &[&ModuleInstance], run: std::ops::Range<usize>, held: &mut Vec<i32>) {
-    let mut at = run.start;
-    while at < run.end {
-        let chain = effects[at];
-        if chain.type_id != honeydew_audio::fx_chain::FX_CHAIN {
-            at += 1;
-            continue;
-        }
-        let span = honeydew_audio::fx_chain::count(
-            (chain.params.get(honeydew_audio::fx_chain::EFFECTS).copied()).unwrap_or(0.0),
-        );
-        let inner = at + 1..(at + 1 + span).min(run.end);
-        for module in &effects[inner.clone()] {
-            if !held.contains(&module.instance_id) {
-                held.push(module.instance_id);
+    for (_, members) in rack.chains_held() {
+        for id in members {
+            if !held.contains(&id) {
+                held.push(id);
             }
         }
-        hold(effects, inner.clone(), held);
-        at = inner.end;
     }
+    held
 }
 
 /// Whether module type `type_id` is one of Honeydew's own instruments (the Wavetable, MIDI Out).
@@ -964,6 +950,10 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
             (!full).then_some((SetFullRange, 0, 5, "Set Full Range")),
         ),
         None if keyed => (Some((Sidechain, 0, 4, "Sidechain")), None),
+        // An FX Chain's effects go in from here, or by a drag onto it (0.0.39).
+        None if type_id == honeydew_audio::fx_chain::FX_CHAIN => {
+            (Some((AddToChain, 0, 4, "Add effect")), None)
+        }
         None => (None, None),
     };
     [
@@ -2273,8 +2263,10 @@ impl RackPanel {
         let from = rack.index_of(id);
         let outcome = apply(rack, id, action);
         let swap = matches!(action, CardAction::MoveUp | CardAction::MoveDown);
+        // A step into or out of an FX Chain leaves the card where it is.
         if let (true, Outcome::ChainChanged, Some(from), Some(to)) =
             (swap, outcome, from, rack.index_of(id))
+            && from != to
         {
             let shown = |m: &ModuleInstance| match self.drag {
                 Some(_) => CARD_HEADER,

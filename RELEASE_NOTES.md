@@ -1,3 +1,20 @@
+# Honeydew 0.0.39: FX Chain you drag effects into, stems from just the clip, tighter Freeze, Use this take
+
+## FX Chain
+- **Drag effects into the chain.** The 1 to 8 effects count is gone: a chain now holds exactly the effects you put in it, up to 32. Hold an effect's card and drag it onto the chain's card to put it in at the top. Drag it up from just under the chain's last effect and it steps in at the bottom; drag the last one down and it steps out (the card stays where it is, and its bar in the chain's colour comes or goes). Drag the top effect up past the chain's card to take it out over the chain. Move up and Move down in the card menu do the same, one step at a time.
+- **Add effect** in the chain's card menu opens the Modules browser and adds your pick into the chain, after its last effect. **Insert below** on the chain's card, or Insert above or below an effect inside it, also puts the new effect in the chain.
+- **The chain moves with its effects.** Drag the chain's card and everything in it comes along. Delete an effect and the others stay in. Delete the chain and its effects stay in the rack, no longer chained.
+- A new chain starts empty, and its card tells you how many effects it holds. Chains inside chains work as before. Copy and paste, and rack presets, keep what each chain holds. Songs from 0.0.38 keep their chains as they were.
+
+## Stems
+- **Separate stems works on the part of the sample the clip plays**, plus a second either side, not the whole file. A 5-second clip of a 1-minute song separates about twelve times faster, and long files no longer hit the 6-minute limit when the clip is short. The stems' clips start where the clip starts and sound as it did. A clip that loops its audio, plays it reversed or warped, or is cut by the sample's Length still separates the whole sample.
+
+## Freeze Channel
+- **Freeze renders only where the channel plays**: from its first clip to the end of its last clip, plus the tail that rings past it (cut once it goes quiet, 10 seconds at most). The frozen clip starts where the channel's first clip started, not at the song start, so there is no long silent lead-in or a song-long trail. Muted clips don't count.
+
+## Comping
+- **Use this take** is greyed out when it would change nothing. It is for takes recorded on top of each other (loop recording puts each pass on a track of its own): it unmutes the clip you picked and mutes every clip of the same channel on another track that overlaps it, so only that take plays there. Slice the takes first to pick a part of each.
+
 # Honeydew 0.0.38: Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, audio warping and pitch editing, stem separation, Performance mode, Flam, Python scripts and time-signature changes
 
 ## New instrument

@@ -46,6 +46,7 @@ use crate::icons::{IconId, draw_icon};
 use crate::keymap;
 use crate::metrics::{FontSize, Metrics};
 use crate::params::{self, Role};
+use crate::song::fx_chains::Joins;
 use crate::song::{ModuleInstance, Rack, SynthKind};
 use crate::theme::DISABLED_ALPHA;
 use crate::ui::buttons::{close_x, outline_circle_button};
@@ -467,22 +468,37 @@ pub enum InsertAt {
     /// `Replace` the module with this instance id: it goes, and the pick takes its place. [`InsertAt::End`] if it is
     /// gone.
     Replace(i32),
+    /// An FX Chain's `Add effect` (0.0.39): into the chain with this instance id, after the last effect it holds.
+    /// [`InsertAt::End`] if it is gone.
+    Into(i32),
+    /// Below the module with this instance id as a paste's next module goes: it joins only the FX Chains holding that
+    /// module, not that module when it is a chain (its own effects come with the paste). [`InsertAt::End`] if gone.
+    After(i32),
+}
+
+impl InsertAt {
+    /// The rack index a module goes at in `rack` (`None`: where `Add Module` puts it), and the FX Chains it joins
+    /// (`song::fx_chains`): those holding the module it goes next to, and under a chain's card or into it, that chain.
+    fn place(self, rack: &Rack) -> (Option<usize>, Joins) {
+        match self {
+            InsertAt::End => (None, Joins::Nothing),
+            InsertAt::Above(id) => (rack.index_of(id), Joins::Holding(id)),
+            InsertAt::Below(id) => (rack.index_of(id).map(|i| i + 1), Joins::HoldingOrIn(id)),
+            InsertAt::After(id) => (rack.index_of(id).map(|i| i + 1), Joins::Holding(id)),
+            InsertAt::Replace(id) => (rack.index_of(id), Joins::Holding(id)),
+            InsertAt::Into(id) => (rack.chain_end(id).map(|i| i + 1), Joins::HoldingOrIn(id)),
+        }
+    }
 }
 
 /// Adds module `type_id` at `at`, with its registry defaults and a fresh instance id, which it returns.
 pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
-    let next_to = match at {
-        InsertAt::End => None,
-        InsertAt::Above(id) => rack.index_of(id),
-        InsertAt::Below(id) => rack.index_of(id).map(|i| i + 1),
-        InsertAt::Replace(id) => {
-            let index = rack.index_of(id);
-            if let Some(i) = index {
-                rack.modules.remove(i);
-            }
-            index
-        }
-    };
+    // The FX Chains as they are, before a `Replace` takes its module out.
+    let held = rack.chains_held();
+    let (next_to, joins) = at.place(rack);
+    if let (InsertAt::Replace(_), Some(i)) = (at, next_to) {
+        rack.modules.remove(i);
+    }
     let note = |id| params::module_spec(id).is_some_and(|s| s.role == Role::NoteEffect);
     let index = next_to.unwrap_or_else(|| {
         if note(type_id) {
@@ -492,6 +508,7 @@ pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
         }
     });
     let id = rack.insert(index, type_id);
+    rack.join_chains(held, id, joins);
     // A new Humanizer draws from a seed of its own (0.0.25).
     if type_id == 49
         && let Some(module) = rack.get_mut(id)
@@ -523,14 +540,15 @@ pub fn add_plugin(
     uid: &str,
     at: InsertAt,
 ) -> Result<i32, String> {
-    let end = rack.modules.len();
-    let (index, replaced) = match at {
-        InsertAt::End => (end, None),
-        InsertAt::Above(id) => (rack.index_of(id).unwrap_or(end), None),
-        InsertAt::Below(id) => (rack.index_of(id).map_or(end, |i| i + 1), None),
-        InsertAt::Replace(id) => (rack.index_of(id).unwrap_or(end), Some(id)),
+    let held = rack.chains_held();
+    let (index, joins) = at.place(rack);
+    let index = index.unwrap_or(rack.modules.len());
+    let replaced = match at {
+        InsertAt::Replace(id) => Some(id),
+        _ => None,
     };
     let added = crate::plugins::add(rack, channel_id, uid, index)?;
+    rack.join_chains(held, added, joins);
     if let Some(id) = replaced {
         rack.remove(id);
     }
@@ -549,6 +567,8 @@ pub fn paste_module(rack: &mut Rack, module: &ModuleInstance, at: InsertAt) -> i
         pad: pasted.pad,
         ..module.clone()
     };
+    // An FX Chain holds nothing here until its paste says what (`Rack::hold_batch`).
+    rack.empty_chain(instance_id);
     instance_id
 }
 

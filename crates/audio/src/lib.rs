@@ -766,11 +766,11 @@ impl AudioEffect {
         self.params.get(index).copied()
     }
 
-    /// An FX Chain's effects: the next this many effects of its rack ([`fx_chain::count`]); `None` for any other
+    /// An FX Chain's effects: the next this many effects of its rack ([`fx_chain::holds`]); `None` for any other
     /// module.
     pub fn chain_span(&self) -> Option<usize> {
         matches!(self.processor, Processor::FxChain(_))
-            .then(|| fx_chain::count(self.params.get(fx_chain::EFFECTS).copied().unwrap_or(0.0)))
+            .then(|| fx_chain::holds(self.params.get(fx_chain::HOLDS).copied().unwrap_or(0.0)))
     }
 
     /// An FX Chain takes a block's input before its effects run (`latency`: theirs added, frames). Whether they run:

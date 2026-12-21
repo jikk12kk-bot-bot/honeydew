@@ -950,6 +950,10 @@ impl Reader {
                         if type_id == honeydew_audio::half_time::HALF_TIME {
                             honeydew_audio::half_time::upgrade(&mut module.params, saved);
                         }
+                        // An FX Chain holds a count of its own (0.0.39), which a 0.0.38 save had as `Effects`.
+                        if type_id == honeydew_audio::fx_chain::FX_CHAIN {
+                            honeydew_audio::fx_chain::upgrade(&mut module.params, saved);
+                        }
                         // Spectral Ceiling's and Ducker's Attack goes below 0 ms (0.0.31): a param of its own; and
                         // 0.1–1 ms where 0 ms was (0.0.37, with Resolution).
                         use honeydew_audio::{

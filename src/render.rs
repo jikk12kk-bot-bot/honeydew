@@ -481,16 +481,34 @@ pub fn render_range(
 }
 
 /// `Freeze Channel` (0.0.31): channel `channel` alone as it sounds (soloed, its sends' effect channels too, as a stem),
-/// without the master's effects, which still play on what it is frozen into, from the song start to its end and the
-/// tail that rings past it (at most [`FREEZE_TAIL_SECS`], cut after its last audible frame). Rendered a few blocks a
-/// frame ([`Self::step`]), so the window keeps drawing.
+/// without the master's effects, which still play on what it is frozen into, from its first clip's start to its last
+/// clip's end ([`channel_span`]; 0.0.39, the song start to its end before) and the tail that rings past it (at most
+/// [`FREEZE_TAIL_SECS`], cut after its last audible frame). Rendered a few blocks a frame ([`Self::step`]), so the
+/// window keeps drawing.
 pub struct Freeze {
     pass: Pass,
     out: [Vec<f32>; 2],
+    /// The song tick the render starts at, where its clip goes.
+    pub start: u32,
 }
 
-/// The most of a frozen channel's tail past the song end, in seconds.
+/// The most of a frozen channel's tail past its last clip, in seconds.
 pub const FREEZE_TAIL_SECS: usize = 10;
+
+/// The song ticks channel `channel`'s clips that sound play over: the first one's start to the last one's end, muted
+/// clips and automation left out. `None` without any.
+pub fn channel_span(song: &Song, channel: usize) -> Option<(f64, f64)> {
+    let lanes = song.channels.get(channel)?.lanes.iter();
+    let clips = lanes
+        .filter(|l| l.kind != crate::song::LaneKind::Automation)
+        .flat_map(|l| &l.clips)
+        .filter(|c| !c.muted);
+    let span = clips.fold(None, |span: Option<(f64, f64)>, c| {
+        let (start, end) = (f64::from(c.start_tick), f64::from(c.start_tick) + c.visible_ticks());
+        Some(span.map_or((start, end), |(a, b)| (a.min(start), b.max(end))))
+    });
+    span.filter(|(a, b)| b > a)
+}
 
 impl Freeze {
     pub fn new(
@@ -506,7 +524,8 @@ impl Freeze {
         for (index, ch) in song.channels.iter_mut().enumerate() {
             ch.params.0[3] = if index == channel { 1.0 } else { 0.0 };
         }
-        let (start, end) = ticks(&song, RenderRange::Full);
+        let (start, end) =
+            channel_span(&song, channel).unwrap_or_else(|| ticks(&song, RenderRange::Full));
         let mut engine = engine(&song, samples, rate, start)?;
         let range = engine.frames_to_tick(end as u64).ceil() + engine.latency_frames() as f64;
         if range.is_nan() || range > f64::from(MAX_SECS) * f64::from(rate) {
@@ -517,6 +536,7 @@ impl Freeze {
         Ok(Self {
             pass: Pass::new(engine, range, tail, range + tail, true),
             out: [Vec::with_capacity(range), Vec::with_capacity(range)],
+            start: start.clamp(0.0, f64::from(u32::MAX)) as u32,
         })
     }
 

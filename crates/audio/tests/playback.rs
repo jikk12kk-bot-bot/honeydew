@@ -367,11 +367,11 @@ fn adopt_effects_takes_the_running_effect_a_tape_stop_at_a_slower_tempo_too() {
 /// An FX Chain (0.0.38) holding one Leveller turned down, then one more Leveller turned down that it does not hold,
 /// over a block of ones.
 fn chained(enable: f32, mix: f32) -> f32 {
-    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    use honeydew_audio::fx_chain::{FX_CHAIN, HOLDS, holds_value};
     let mut host = AudioPlayback::new(1, AutomationPlayback::default());
     let mut chain = AudioEffect::new(FX_CHAIN, 128.0).unwrap();
     chain.set_parameter(0, enable).unwrap();
-    chain.set_parameter(EFFECTS, 0.0).unwrap();
+    chain.set_parameter(HOLDS, holds_value(1)).unwrap();
     host.add_effect(0, 1, chain).unwrap();
     for id in [2, 3] {
         let mut leveller = AudioEffect::new(20, 128.0).unwrap();

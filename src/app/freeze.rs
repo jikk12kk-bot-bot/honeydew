@@ -4,7 +4,8 @@
 //! the file is placed as a dropped one is (`app/file_drop.rs`): one undo step brings the channel back as it was.
 //!
 //! What is frozen: the channel soloed, as a stem renders it (with its sends' effect channels), its fader and pan in it,
-//! without the master's effects (they play on the new channel), from the song start to its end and the tail past it.
+//! without the master's effects (they play on the new channel), from its first clip to its last clip's end and the
+//! tail past it (0.0.39: the song start to its end before), its clip placed where its first clip starts.
 //! The new channel is named `<name> (Frozen)`, at unity level and centre pan, so it sounds as the channel did.
 
 use eframe::egui;
@@ -91,6 +92,7 @@ impl HoneydewApp {
             rate,
             tick,
         } = self.freezing.take().expect("freezing");
+        let render_start = render.start;
         let audio = match render.finish() {
             Ok(audio) => audio,
             Err(error) => {
@@ -103,7 +105,8 @@ impl HoneydewApp {
         match (kept, at) {
             (Some(path), Some(at)) => {
                 // The busy screen stays up until the file has decoded and is placed.
-                self.importing = Some(Importing::frozen(self, path, at + 1, id, tick));
+                let start = render_start;
+                self.importing = Some(Importing::frozen(self, path, at + 1, id, (start, tick)));
             }
             _ => self.close_freezing(),
         }

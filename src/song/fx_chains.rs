@@ -1,0 +1,448 @@
+//! FX Chains in a rack (0.0.39): which effects each chain holds, and the rack's edits that keep them held.
+//!
+//! A chain ([`honeydew_audio::fx_chain`]) holds the audio effects after it in its rack (the channel's, or a drum pad's),
+//! as many as its `HOLDS` count says; a chain in it is one of them, its own effects counted too, and holds no more than
+//! is left of the outer one (the engine cuts it there). The count follows the effects, not their places:
+//! - a card stepped up or down (`Move up`, `Move down`, a held card's drag) steps into or out of a chain at its edges
+//!   first: from just under a chain's last effect (or an empty chain) a step up goes in, and the last effect's step down
+//!   goes out; a step down onto a chain's card goes in at its top, and the top effect's step up goes out over it. A
+//!   chain's card carries what it holds with it ([`Rack::step`]);
+//! - a module inserted next to an effect a chain holds joins that chain, and so does one under a chain's card or added
+//!   into it ([`Rack::insert_held`]);
+//! - a removed effect leaves the chains it was in ([`Rack::remove`]), and a removed chain leaves its effects where they
+//!   are, out of it.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use honeydew_audio::fx_chain::{self, FX_CHAIN, HOLDS};
+
+use super::{ModuleInstance, Rack};
+use crate::params::{self, Role};
+
+/// Whether module type `type_id` runs as an audio effect: what an FX Chain holds and counts.
+pub fn audio_effect(type_id: u16) -> bool {
+    type_id == super::plugin::PLUGIN_EFFECT
+        || params::module_spec(type_id).is_some_and(|s| s.role == Role::Effect)
+}
+
+/// Each chain's instance id and the ids of the effects it holds, in rack order, those of a chain in it too.
+pub type Held = Vec<(i32, Vec<i32>)>;
+
+/// What a module inserted joins ([`Rack::insert_held`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joins {
+    /// No chain (`Add Module` at the end).
+    Nothing,
+    /// The chains that hold the module with this id (`Insert above`, `Replace`, a paste after the first module).
+    Holding(i32),
+    /// Those, and the module with this id when it is a chain (`Insert below` a chain's card, adding into it).
+    HoldingOrIn(i32),
+}
+
+/// The effects chain module `m` says it holds ([`fx_chain::holds`]).
+fn holds(m: &ModuleInstance) -> usize {
+    fx_chain::holds(m.params.get(HOLDS).copied().unwrap_or(0.0))
+}
+
+fn set_holds(m: &mut ModuleInstance, n: usize) {
+    if m.params.len() <= HOLDS {
+        m.params.resize(HOLDS + 1, 0.0);
+    }
+    m.params[HOLDS] = fx_chain::holds_value(n);
+}
+
+/// The chains of `fx` (a rack's audio effects) in `run` and what each holds, into `out`, as the engine runs them.
+fn walk(fx: &[&ModuleInstance], run: Range<usize>, out: &mut Held) {
+    let mut at = run.start;
+    while at < run.end {
+        let m = fx[at];
+        if m.type_id != FX_CHAIN {
+            at += 1;
+            continue;
+        }
+        let inner = at + 1..(at + 1 + holds(m)).min(run.end);
+        let members = fx[inner.clone()].iter().map(|m| m.instance_id).collect();
+        out.push((m.instance_id, members));
+        walk(fx, inner.clone(), out);
+        at = inner.end;
+    }
+}
+
+/// The held structure of `modules` among themselves, in their order (a clipboard's, a rack preset's): each chain's
+/// index and its effects' indices.
+pub fn batch_held(modules: &[ModuleInstance]) -> Vec<(usize, Vec<usize>)> {
+    let fx: Vec<(usize, &ModuleInstance)> = (modules.iter().enumerate())
+        .filter(|(_, m)| audio_effect(m.type_id))
+        .collect();
+    let refs: Vec<&ModuleInstance> = fx.iter().map(|(_, m)| *m).collect();
+    let mut held = Held::new();
+    walk(&refs, 0..refs.len(), &mut held);
+    let index = |id: i32| fx.iter().find(|(_, m)| m.instance_id == id).map(|(i, _)| *i);
+    held.into_iter()
+        .filter_map(|(c, members)| Some((index(c)?, members.into_iter().filter_map(|i| index(i)).collect())))
+        .collect()
+}
+
+impl Rack {
+    /// The audio effects of rack `pad`, in order.
+    fn effects(&self, pad: Option<u32>) -> Vec<&ModuleInstance> {
+        self.chain(pad).filter(|m| audio_effect(m.type_id)).collect()
+    }
+
+    /// Every chain of every rack (the channel's, each drum pad's) and what it holds, as the engine runs them.
+    pub fn chains_held(&self) -> Held {
+        let mut pads: Vec<Option<u32>> = Vec::new();
+        for m in &self.modules {
+            if m.type_id == FX_CHAIN && !pads.contains(&m.pad) {
+                pads.push(m.pad);
+            }
+        }
+        let mut held = Held::new();
+        for pad in pads {
+            let fx = self.effects(pad);
+            walk(&fx, 0..fx.len(), &mut held);
+        }
+        held
+    }
+
+    /// Sets each chain of `held` to hold the effects listed for it that are after it, up to the last of them (any effect
+    /// between goes in too: a chain holds a run). A chain or an effect no longer in the rack is skipped; a chain not in
+    /// `held` keeps its count.
+    pub fn rehold(&mut self, held: &Held) {
+        for (chain, members) in held {
+            let Some(pad) = self.get(*chain).map(|m| m.pad) else {
+                continue;
+            };
+            let ids: Vec<i32> = self.effects(pad).iter().map(|m| m.instance_id).collect();
+            let at = |id: &i32| ids.iter().position(|i| i == id);
+            let Some(p) = at(chain) else {
+                continue;
+            };
+            let n = (members.iter().filter_map(at))
+                .filter(|&q| q > p)
+                .map(|q| q - p)
+                .max()
+                .unwrap_or(0);
+            if let Some(m) = self.get_mut(*chain)
+                && holds(m) != n
+            {
+                set_holds(m, n);
+            }
+        }
+    }
+
+    /// The rack index of the last module chain `id` holds, or its own when it holds none (or is no chain): where an
+    /// effect added into it goes after.
+    pub fn chain_end(&self, id: i32) -> Option<usize> {
+        let held = self.chains_held();
+        let last = (held.iter().find(|(c, _)| *c == id)).and_then(|(_, m)| m.last().copied());
+        self.index_of(last.unwrap_or(id))
+    }
+
+    /// Inserts module `type_id` at rack index `index` as [`Self::insert`] does, and an audio effect joins the chains
+    /// `joins` names; every chain keeps the effects it held. Its instance id.
+    pub fn insert_held(&mut self, index: usize, type_id: u16, joins: Joins) -> i32 {
+        let held = self.chains_held();
+        let id = self.insert(index, type_id);
+        self.join_chains(held, id, joins);
+        id
+    }
+
+    /// Module `id`, just put in the rack, joins the chains of `held` (the rack's before) that `joins` names, if it is an
+    /// audio effect, and every chain holds its effects again.
+    pub fn join_chains(&mut self, mut held: Held, id: i32, joins: Joins) {
+        let effect = self.get(id).is_some_and(|m| audio_effect(m.type_id));
+        let (anchor, or_in) = match joins {
+            Joins::Nothing => (None, false),
+            Joins::Holding(a) => (Some(a), false),
+            Joins::HoldingOrIn(a) => (Some(a), true),
+        };
+        if let (true, Some(anchor)) = (effect, anchor) {
+            for (chain, members) in &mut held {
+                if members.contains(&anchor) || (or_in && *chain == anchor) {
+                    members.push(id);
+                }
+            }
+        }
+        self.rehold(&held);
+    }
+
+    /// The modules pasted from `batch` (each one's new id, `None` where it was skipped) hold among themselves what they
+    /// held there ([`batch_held`]); the rack's other chains keep theirs.
+    pub fn hold_batch(&mut self, batch: &[ModuleInstance], ids: &[Option<i32>]) {
+        let mut held = self.chains_held();
+        for (chain, members) in batch_held(batch) {
+            let Some(Some(chain)) = ids.get(chain).copied() else {
+                continue;
+            };
+            let members = members.iter().filter_map(|&i| ids.get(i).copied().flatten()).collect();
+            held.retain(|(c, _)| *c != chain);
+            held.push((chain, members));
+        }
+        self.rehold(&held);
+    }
+
+    /// A chain module just pasted holds nothing until [`Self::hold_batch`] says what it holds: its copied count would
+    /// take whatever effects are under it here.
+    pub fn empty_chain(&mut self, id: i32) {
+        if let Some(m) = self.get_mut(id).filter(|m| m.type_id == FX_CHAIN) {
+            set_holds(m, 0);
+        }
+    }
+
+    /// Removes module `id` (`None` when absent): every chain keeps the other effects it held.
+    pub fn remove(&mut self, instance_id: i32) -> Option<ModuleInstance> {
+        let held = self.chains_held();
+        let index = self.index_of(instance_id)?;
+        let module = self.modules.remove(index);
+        self.rehold(&held);
+        Some(module)
+    }
+
+    /// `Move up` (`up`) or `Move down` of module `id` in its own rack, a chain with the effects it holds: a step into or
+    /// out of a chain at its edges, else a swap with the module past it (module doc). False when it is first (last)
+    /// there, held by no chain it could leave, or absent.
+    pub fn step(&mut self, id: i32, up: bool) -> bool {
+        let Some(pad) = self.get(id).map(|m| m.pad) else {
+            return false;
+        };
+        let mut held = self.chains_held();
+        let mut seq: Vec<i32> = self.chain(pad).map(|m| m.instance_id).collect();
+        let effect = |rack: &Rack, i: i32| rack.get(i).is_some_and(|m| audio_effect(m.type_id));
+        let place = |seq: &[i32], i: i32| seq.iter().position(|&s| s == i);
+        let Some(a) = place(&seq, id) else {
+            return false;
+        };
+        // The block that moves: the module, and what it holds when it is a chain.
+        let own = (held.iter().find(|(c, _)| *c == id)).map_or(&[][..], |(_, m)| &m[..]);
+        let b = (own.last().and_then(|&l| place(&seq, l))).map_or(a, |b| b.max(a));
+        let block: Vec<i32> = (seq[a..=b].iter().copied())
+            .filter(|&i| effect(self, i))
+            .collect();
+        if up {
+            let Some(&above) = a.checked_sub(1).and_then(|i| seq.get(i)) else {
+                return false;
+            };
+            if effect(self, id) && effect(self, above) {
+                // In at the bottom: the outermost chain that ends just above it (or is just above it, empty).
+                let joins = (held.iter())
+                    .filter(|(c, m)| *c != id && !m.contains(&id))
+                    .filter(|(c, m)| m.last() == Some(&above) || (*c == above && m.is_empty()))
+                    .map(|(c, _)| *c)
+                    .min_by_key(|&c| place(&seq, c));
+                if let Some(chain) = joins {
+                    for (c, m) in &mut held {
+                        if *c == chain {
+                            m.extend(&block);
+                        }
+                    }
+                    self.rehold(&held);
+                    return true;
+                }
+            }
+            // Past it, the module above goes under the block (a chain above it, whose top it was, no longer holds it).
+            let moved = seq.remove(a - 1);
+            seq.insert(b, moved);
+        } else {
+            if effect(self, id) {
+                // Out at the bottom: the innermost chain whose last effect is the block's.
+                let last = block.last().copied();
+                let leaves = (held.iter())
+                    .filter(|(c, m)| *c != id && m.contains(&id) && m.last().copied() == last)
+                    .map(|(c, _)| *c)
+                    .max_by_key(|&c| place(&seq, c));
+                if let Some(chain) = leaves {
+                    for (c, m) in &mut held {
+                        if *c == chain {
+                            m.retain(|i| !block.contains(i));
+                        }
+                    }
+                    self.rehold(&held);
+                    return true;
+                }
+            }
+            let Some(&below) = seq.get(b + 1) else {
+                return false;
+            };
+            // Past it, the module below goes over the block: a chain below it with effects now holds the block at its
+            // top (it holds up to its last effect).
+            seq.remove(b + 1);
+            seq.insert(a, below);
+        }
+        self.reorder(pad, &seq);
+        self.rehold(&held);
+        true
+    }
+
+    /// Puts rack `pad`'s modules in the order `seq` (their ids), in the places its modules had among the others'.
+    fn reorder(&mut self, pad: Option<u32>, seq: &[i32]) {
+        let ours: Vec<bool> = self.modules.iter().map(|m| m.pad == pad).collect();
+        let mut taken: Vec<Option<ModuleInstance>> =
+            std::mem::take(&mut self.modules).into_iter().map(Some).collect();
+        let index: HashMap<i32, usize> = (taken.iter().enumerate())
+            .filter_map(|(i, m)| Some((m.as_ref()?.instance_id, i)))
+            .collect();
+        let mut next = seq.iter();
+        let mut out = Vec::with_capacity(taken.len());
+        for (i, mine) in ours.iter().enumerate() {
+            let from = match mine {
+                true => next.next().and_then(|id| index.get(id).copied()).unwrap_or(i),
+                false => i,
+            };
+            out.extend(taken[from].take());
+        }
+        // Anything `seq` left out stays (it never does).
+        out.extend(taken.into_iter().flatten());
+        self.modules = out;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rack of `types` (an FX Chain holding `holds[i]` where given), and their ids.
+    fn rack(types: &[(u16, usize)]) -> (Rack, Vec<i32>) {
+        let mut rack = Rack::default();
+        let ids = types
+            .iter()
+            .map(|&(t, n)| {
+                let id = rack.add(t);
+                if t == FX_CHAIN {
+                    set_holds(rack.get_mut(id).unwrap(), n);
+                }
+                id
+            })
+            .collect();
+        (rack, ids)
+    }
+
+    fn order(rack: &Rack) -> Vec<i32> {
+        rack.modules.iter().map(|m| m.instance_id).collect()
+    }
+
+    fn held_by(rack: &Rack, chain: i32) -> Vec<i32> {
+        (rack.chains_held().into_iter())
+            .find(|(c, _)| *c == chain)
+            .map(|(_, m)| m)
+            .unwrap_or_default()
+    }
+
+    // 9 Chorus, 11 Compressor, 13 Distortion, 0 MiniSynth (an instrument).
+    const FX: [u16; 3] = [9, 11, 13];
+
+    #[test]
+    fn a_card_steps_into_a_chain_at_its_bottom_and_out_again() {
+        let (mut r, ids) = rack(&[(FX_CHAIN, 1), (FX[0], 0), (FX[1], 0)]);
+        let (chain, a, b) = (ids[0], ids[1], ids[2]);
+        assert_eq!(held_by(&r, chain), [a]);
+        // Up from under the last effect: in, in place.
+        assert!(r.step(b, true));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a, b], vec![a, b]));
+        // Up again: past the effect over it, still in.
+        assert!(r.step(b, true));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, b, a], vec![b, a]));
+        // The last one down: out, in place; then nothing under it.
+        assert!(r.step(a, false));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, b, a], vec![b]));
+        assert!(!r.step(a, false));
+        // The top one up: out over the chain's card.
+        assert!(r.step(b, true));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![b, chain, a], vec![]));
+    }
+
+    #[test]
+    fn a_card_stepped_down_onto_a_chain_goes_in_at_its_top_and_an_empty_one_is_joined_from_under() {
+        let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 1), (FX[1], 0)]);
+        let (a, chain, b) = (ids[0], ids[1], ids[2]);
+        assert!(r.step(a, false));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a, b], vec![a, b]));
+        // An empty chain: a step down passes it, a step up from just under it goes in.
+        let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 0)]);
+        let (a, chain) = (ids[0], ids[1]);
+        assert!(r.step(a, false));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a], vec![]));
+        assert!(r.step(a, true));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a], vec![a]));
+    }
+
+    #[test]
+    fn a_chains_card_carries_its_effects() {
+        let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 2), (FX[1], 0), (FX[2], 0), (0, 0)]);
+        let (a, chain, b, c, synth) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+        assert!(r.step(chain, true));
+        assert_eq!(order(&r), [chain, b, c, a, synth]);
+        assert_eq!(held_by(&r, chain), [b, c]);
+        assert!(r.step(chain, false));
+        assert!(r.step(chain, false), "past the instrument, which is no effect");
+        assert_eq!(order(&r), [a, synth, chain, b, c]);
+        assert_eq!(held_by(&r, chain), [b, c]);
+    }
+
+    #[test]
+    fn nested_chains_are_left_innermost_first_and_joined_outermost_first() {
+        let (mut r, ids) = rack(&[(FX_CHAIN, 3), (FX[0], 0), (FX_CHAIN, 1), (FX[1], 0), (FX[2], 0)]);
+        let (outer, a, inner, b, c) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+        assert_eq!((held_by(&r, outer), held_by(&r, inner)), (vec![a, inner, b], vec![b]));
+        assert!(r.step(c, true));
+        assert_eq!((held_by(&r, outer), held_by(&r, inner)), (vec![a, inner, b, c], vec![b]));
+        assert!(r.step(c, true));
+        assert_eq!(held_by(&r, inner), [b, c]);
+        assert!(r.step(c, false));
+        assert_eq!((held_by(&r, outer), held_by(&r, inner)), (vec![a, inner, b, c], vec![b]));
+        assert!(r.step(c, false));
+        assert_eq!(held_by(&r, outer), [a, inner, b]);
+        assert_eq!(order(&r), [outer, a, inner, b, c], "never moved");
+    }
+
+    #[test]
+    fn an_insert_next_to_a_held_effect_joins_and_a_removal_leaves() {
+        let (mut r, ids) = rack(&[(FX_CHAIN, 1), (FX[0], 0), (FX[1], 0)]);
+        let (chain, a, b) = (ids[0], ids[1], ids[2]);
+        // Under the chain's card: in at the top.
+        let top = r.insert_held(1, FX[2], Joins::HoldingOrIn(chain));
+        assert_eq!(held_by(&r, chain), [top, a]);
+        // Into it: after its last effect.
+        let end = r.chain_end(chain).unwrap() + 1;
+        let last = r.insert_held(end, FX[2], Joins::HoldingOrIn(chain));
+        assert_eq!(held_by(&r, chain), [top, a, last]);
+        // Above an effect it does not hold, or at the end: out.
+        let i = r.index_of(b).unwrap();
+        r.insert_held(i, FX[2], Joins::Holding(b));
+        r.insert_held(r.modules.len(), FX[2], Joins::Nothing);
+        assert_eq!(held_by(&r, chain), [top, a, last]);
+        // An instrument next to a held effect holds nothing, and the effects stay held.
+        let i = r.index_of(a).unwrap();
+        r.insert_held(i, 0, Joins::Holding(a));
+        assert_eq!(held_by(&r, chain), [top, a, last]);
+        // Removed: the rest stay held, and nothing slides in.
+        r.remove(a);
+        assert_eq!(held_by(&r, chain), [top, last]);
+        // The chain removed: its effects stay, held by nothing.
+        r.remove(chain);
+        assert!(r.chains_held().is_empty());
+        assert!(r.get(top).is_some() && r.get(last).is_some());
+    }
+
+    #[test]
+    fn a_pasted_batch_holds_among_itself_what_it_held() {
+        let (src, _) = rack(&[(FX_CHAIN, 1), (FX[0], 0), (FX[1], 0)]);
+        assert_eq!(batch_held(&src.modules), [(0, vec![1])]);
+        // Pasted under an effect that is held by nothing, over another.
+        let (mut r, ids) = rack(&[(FX[2], 0), (FX[2], 0)]);
+        let mut at = 1;
+        let mut new = Vec::new();
+        for m in &src.modules {
+            let id = r.insert_held(at, m.type_id, Joins::Holding(ids[0]));
+            if m.type_id == FX_CHAIN {
+                set_holds(r.get_mut(id).unwrap(), 5);
+                r.empty_chain(id);
+            }
+            new.push(Some(id));
+            at += 1;
+        }
+        r.hold_batch(&src.modules, &new);
+        assert_eq!(held_by(&r, new[0].unwrap()), [new[1].unwrap()]);
+    }
+}

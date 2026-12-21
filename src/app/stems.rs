@@ -4,6 +4,11 @@
 //! place, length, loop, offset, speed, stretch and warp) on its stem's file, and the clip itself is muted, so the song
 //! sounds as it did until a stem is changed. One undo step, as a freeze is (`app/freeze.rs`).
 //!
+//! Only the part of the sample the clip plays is separated (0.0.39, [`cut`]), a second either side kept: a 5-second
+//! clip of a 1-minute file separates in a twelfth of the time, and the stems' clips start their files at that part. A
+//! clip that repeats its loop, plays reversed or warped, or is cut short by the slot's Length separates the whole
+//! sample, as before.
+//!
 //! The model comes with the app: SCNet's, converted into `assets/models/stems-scnet.hdst` (about 20 MB) by
 //! `.github/workflows/stems-model.yml` and built in ([`MODEL`]; a build without the file has no `Separate stems`). The
 //! separation runs on a worker behind the busy screen, with its bar and its ✕, which drops it. Not on the web, which
@@ -22,7 +27,7 @@ use honeydew_audio::wav_writer::float32_wav;
 use super::HoneydewApp;
 use super::file_drop::Importing;
 use crate::sample_cache::SampleKey;
-use crate::song::{LaneKind, Song};
+use crate::song::{Clip, LaneKind, PPQ, SamplerSlot, Song};
 use crate::ui::clips::{ClipRef, find};
 use crate::ui::views::{Nav, Overlay};
 
@@ -50,11 +55,87 @@ enum Phase {
 /// The worker's end: the stems' names (the model's) and audio, or why it failed (empty when cancelled).
 type Outcome = Result<(Vec<String>, Vec<SampleData>), String>;
 
+/// The part of a clip's sample that is separated ([`cut`]): its frames `from..to` in the sample as loaded, and the clip
+/// on the part's stems: the offset (beats) its content starts at and the part's source length (beats).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Cut {
+    from: usize,
+    to: usize,
+    offset_beats: f64,
+    source_beats: f64,
+}
+
+/// The audio kept either side of what a clip plays, in seconds: a stem's onset and its decay are not cut off.
+const PAD_SECS: f64 = 1.0;
+
+/// The part of `slot`'s sample that `clip` plays, `None` to separate the whole: the clip repeats its loop, plays the
+/// sample reversed or warped, or is cut by the slot's Length, or the part is most of the sample anyway. `raw` is the
+/// sample as loaded (frames, rate), which is separated; `rendered` it with the slot's stretch and pitch, which the clip
+/// plays at the slot's Speed (its offset is in those beats at `bpm`, after the slot's Sample Start).
+fn cut(clip: &Clip, slot: &SamplerSlot, raw: (usize, u32), rendered: (usize, u32), bpm: f64) -> Option<Cut> {
+    use honeydew_audio::drums::{LENGTH, SAMPLE_START, SPEED, sample_start_seconds};
+    let file = &slot.file;
+    if file.reverse || !file.warp.is_empty() || slot.params[LENGTH] > 0.0 {
+        return None;
+    }
+    let (lp, visible) = (clip.loop_len_beats, clip.visible_ticks() / f64::from(PPQ));
+    if !(lp > 0.0 && visible > 0.0 && bpm > 0.0 && raw.1 > 0 && rendered.1 > 0) {
+        return None;
+    }
+    let offset = clip.offset_beats.rem_euclid(lp);
+    // The content repeats: it plays the loop from its start again.
+    if offset + visible > lp + 1e-9 {
+        return None;
+    }
+    // Seconds of the rendered sample a beat of the clip plays.
+    let spb = 60.0 * honeydew_audio::sample_edit::speed_ratio(slot.params[SPEED]) / bpm;
+    let rendered_secs = rendered.0 as f64 / f64::from(rendered.1);
+    let raw_secs = raw.0 as f64 / f64::from(raw.1);
+    if !(spb.is_finite() && spb > 0.0 && rendered_secs > 0.0 && raw_secs > 0.0) {
+        return None;
+    }
+    let plays = sample_start_seconds(slot.params[SAMPLE_START]) + offset * spb;
+    if !(0.0..rendered_secs).contains(&plays) {
+        return None;
+    }
+    let ends = (plays + visible * spb).min(rendered_secs);
+    let (begin, end) = ((plays - PAD_SECS).max(0.0), (ends + PAD_SECS).min(rendered_secs));
+    if end - begin > 0.9 * rendered_secs {
+        return None;
+    }
+    // Raw frames a rendered second holds.
+    let q = raw_secs / rendered_secs * f64::from(raw.1);
+    let (from, to) = ((begin * q).floor() as usize, ((end * q).ceil() as usize).min(raw.0));
+    if from >= to {
+        return None;
+    }
+    Some(Cut {
+        from,
+        to,
+        offset_beats: (plays - from as f64 / q).max(0.0) / spb,
+        source_beats: (to - from) as f64 / q / spb,
+    })
+}
+
+/// Frames `from..to` of `sample`.
+fn part(sample: &SampleData, from: usize, to: usize) -> SampleData {
+    let to = to.min(sample.left.len());
+    let from = from.min(to);
+    SampleData {
+        sample_rate: sample.sample_rate,
+        left: Arc::from(&sample.left[from..to]),
+        right: (sample.right.as_ref()).map(|r| Arc::from(&r[from.min(r.len())..to.min(r.len())])),
+        meta: Default::default(),
+    }
+}
+
 /// A separation under way.
 pub(super) struct Separating {
     /// The clip's channel's id and the clip, by its place when it was picked.
     channel_id: i32,
     clip: ClipRef,
+    /// The part of the sample separated, `None` for the whole.
+    cut: Option<Cut>,
     /// The sample's name, which the stems' files are named after.
     name: String,
     phase: Arc<Mutex<Phase>>,
@@ -67,6 +148,7 @@ pub(super) struct Separating {
 pub(super) struct StemsFrom {
     channel_id: i32,
     clip: ClipRef,
+    cut: Option<Cut>,
     files: Vec<(String, PathBuf)>,
 }
 
@@ -133,6 +215,7 @@ impl HoneydewApp {
                 let from = StemsFrom {
                     channel_id: job.channel_id,
                     clip: job.clip,
+                    cut: job.cut,
                     files,
                 };
                 // The busy screen stays up until the files have decoded and are placed.
@@ -167,9 +250,20 @@ impl HoneydewApp {
         let (Some(slot), Some(sample)) = (slot, sample) else {
             return self.stems_failed("The sample is not loaded.".into());
         };
-        if sample.frames() > LONGEST_SECS * sample.sample_rate as usize {
+        let rendered = self.audio.samples.slot(slot);
+        let cut = rendered.and_then(|rendered| {
+            cut(
+                clip,
+                slot,
+                (sample.frames(), sample.sample_rate),
+                (rendered.frames(), rendered.sample_rate),
+                self.song.tempo_bpm,
+            )
+        });
+        let frames = cut.map_or(sample.frames(), |c| c.to - c.from);
+        if frames > LONGEST_SECS * sample.sample_rate as usize {
             return self.stems_failed(format!(
-                "The sample is too long: stems are separated from {} minutes at most.",
+                "The clip plays too much of its sample: stems are separated from {} minutes at most.",
                 LONGEST_SECS / 60
             ));
         }
@@ -183,7 +277,8 @@ impl HoneydewApp {
         let (tx, done) = mpsc::channel();
         let (worker_phase, worker_cancel) = (phase.clone(), cancel.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(run(&sample, &worker_phase, &worker_cancel));
+            let part = cut.map(|c| part(&sample, c.from, c.to));
+            let _ = tx.send(run(part.as_ref().unwrap_or(&*sample), &worker_phase, &worker_cancel));
         });
         self.stop_edit_sounds();
         self.navigate(Nav::Open(Overlay::Busy {
@@ -192,6 +287,7 @@ impl HoneydewApp {
         self.separating = Some(Separating {
             channel_id,
             clip: r,
+            cut,
             name,
             phase,
             cancel,
@@ -260,6 +356,7 @@ pub(super) fn stems_placed(song: &mut Song, from: &StemsFrom) {
         return;
     };
     let hue = song.channels[source_at].hue;
+    let bar = song.time_sig.bar_beats();
     let plays = |path: &PathBuf, preset: &str| {
         let ours = path.to_string_lossy().replace('\\', "/");
         !preset.is_empty() && ours == preset
@@ -291,6 +388,14 @@ pub(super) fn stems_placed(song: &mut Song, from: &StemsFrom) {
         clip.muted = false;
         clip.file.link = 0;
         clip.file.shown_on = None;
+        // The stem's file starts at the part separated: the clip's content starts in it where it played, and its
+        // loop holds the part (the content does not repeat, or it would be the whole).
+        if let Some(cut) = from.cut {
+            slot.params[honeydew_audio::drums::SAMPLE_START] = 0.5;
+            clip.offset_beats = cut.offset_beats;
+            clip.file.source_len_beats = cut.source_beats;
+            clip.fit_loop(bar);
+        }
         clip.file.sample = Some(Box::new(slot));
         let channel = &mut song.channels[at];
         channel.name.clone_from(label);
@@ -318,6 +423,53 @@ mod tests {
         let mut names = vec!["drums", "bass", "other", "Vocals", "piano"];
         names.sort_by_key(|n| stem_rank(n));
         assert_eq!(names, ["Vocals", "drums", "bass", "other", "piano"]);
+    }
+
+    #[test]
+    fn only_the_part_a_clip_plays_is_separated_a_second_either_side() {
+        use crate::song::ChannelKind;
+        let mut song = Song::default();
+        let ch = song.insert_channel(1, ChannelKind::AudioClip).unwrap();
+        let clip = song.channels[ch].lanes[0].add_clip(0, 128.0);
+        // 10 s into a 60 s sample at 120 BPM (a beat is half a second), 5 s of it.
+        (clip.offset_beats, clip.visible_len_beats, clip.loop_len_beats) = (20.0, 10.0, 128.0);
+        let clip = clip.clone();
+        let mut slot = SamplerSlot::default();
+        let at = |secs: f64| (secs * 48_000.0) as usize;
+        let c = cut(&clip, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0).unwrap();
+        assert_eq!((c.from, c.to), (at(9.0), at(16.0)));
+        assert!((c.offset_beats - 2.0).abs() < 1e-6, "{c:?}");
+        assert!((c.source_beats - 14.0).abs() < 1e-6, "{c:?}");
+        // A sample loaded at 24 kHz and rendered at 48 kHz: the same seconds, in its own frames.
+        let half = cut(&clip, &slot, (at(30.0), 24_000), (at(60.0), 48_000), 120.0).unwrap();
+        assert_eq!((half.from, half.to), (at(4.5), at(8.0)));
+        // A clip near the sample's start keeps what there is before it.
+        let mut early = clip.clone();
+        early.offset_beats = 1.0;
+        let e = cut(&early, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0).unwrap();
+        assert_eq!(e.from, 0);
+        assert!((e.offset_beats - 1.0).abs() < 1e-6, "{e:?}");
+        // The whole sample: the content repeats, it plays reversed, or it plays most of the sample.
+        let mut repeats = clip.clone();
+        repeats.loop_len_beats = 24.0;
+        assert_eq!(cut(&repeats, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0), None);
+        let mut most = clip.clone();
+        (most.offset_beats, most.visible_len_beats) = (0.0, 116.0);
+        assert_eq!(cut(&most, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0), None);
+        slot.file.reverse = true;
+        assert_eq!(cut(&clip, &slot, (at(60.0), 48_000), (at(60.0), 48_000), 120.0), None);
+    }
+
+    #[test]
+    fn a_part_is_its_frames() {
+        let sample = SampleData {
+            sample_rate: 8,
+            left: Arc::from(&[0.0, 1.0, 2.0, 3.0][..]),
+            right: Some(Arc::from(&[4.0, 5.0, 6.0, 7.0][..])),
+            meta: Default::default(),
+        };
+        let p = part(&sample, 1, 3);
+        assert_eq!((&p.left[..], p.right.as_deref()), (&[1.0, 2.0][..], Some(&[5.0, 6.0][..])));
     }
 
     #[test]
@@ -356,6 +508,7 @@ mod tests {
         let from = StemsFrom {
             channel_id: song.channels[src].id,
             clip: r,
+            cut: None,
             files: vec![(
                 "Vocals".into(),
                 PathBuf::from("/u/My Recordings/Song (Vocals).wav"),
