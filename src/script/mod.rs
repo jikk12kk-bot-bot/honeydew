@@ -133,6 +133,7 @@ impl Failure {
 }
 
 /// A float as Python source.
+#[cfg(python)]
 fn py_float(x: f64) -> String {
     if x.is_finite() {
         format!("{x:?}")
@@ -142,6 +143,7 @@ fn py_float(x: f64) -> String {
 }
 
 /// The globals set before the prelude (which needs `_hd_entropy`).
+#[cfg(python)]
 fn header(input: &Input) -> String {
     format!(
         "_hd_entropy = {}\nbpm = {}\nbeats_per_bar = {}\nsteps_per_beat = {}\nclip_length = {}\nselection = {}\n",
@@ -155,6 +157,7 @@ fn header(input: &Input) -> String {
 }
 
 /// `notes = [...]`, after the prelude (which defines `Note`).
+#[cfg(python)]
 fn notes_source(notes: &[Note]) -> String {
     let mut s = String::from("notes = [\n");
     for n in notes {
@@ -173,6 +176,7 @@ fn notes_source(notes: &[Note]) -> String {
 }
 
 /// The epilogue's `_hd_out`: a note a line, `key start length velocity pan slide`.
+#[cfg(python)]
 fn parse(out: &str) -> Result<Vec<Note>, String> {
     let mut notes = Vec::new();
     for (i, line) in out.lines().filter(|l| !l.trim().is_empty()).enumerate() {
@@ -275,6 +279,7 @@ mod tests {
         assert!(len_beats > 0.0);
     }
 
+    #[cfg(python)]
     #[test]
     fn the_output_reads_back_and_a_bad_line_is_an_error() {
         let notes = parse("60 0.0 1.0 0.8 0.0 0\n72 1e-05 0.5 1.0 -1.0 1\n").unwrap();
@@ -288,6 +293,7 @@ mod tests {
         assert_eq!(parse("").unwrap(), vec![]);
     }
 
+    #[cfg(python)]
     #[test]
     fn the_source_given_to_python_is_plain_literals() {
         let input = Input {
