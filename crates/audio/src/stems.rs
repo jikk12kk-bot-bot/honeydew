@@ -193,7 +193,8 @@ fn exp(x: f32) -> f32 {
     let r = x - n * 0.693_359_4 + n * 2.121_944_4e-4;
     let p = 1.0
         + r * (1.0
-            + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r * (1.0 / 720.0))))));
+            + r * (0.5
+                + r * (1.0 / 6.0 + r * (1.0 / 24.0 + r * (1.0 / 120.0 + r * (1.0 / 720.0))))));
     p * f32::from_bits(((n as i32 + 127) as u32) << 23)
 }
 
@@ -436,7 +437,9 @@ impl Lstm {
                     g.copy_from_slice(&gates_in[row * g4..(row + 1) * g4]);
                 }
                 gemm_serial(&hs, &self.recurrent, &mut gates, h, g4);
-                let state = (gates.chunks_exact_mut(g4)).zip(hs.chunks_exact_mut(h)).zip(cs.chunks_exact_mut(h));
+                let state = (gates.chunks_exact_mut(g4))
+                    .zip(hs.chunks_exact_mut(h))
+                    .zip(cs.chunks_exact_mut(h));
                 for (q, ((g, hs), cs)) in state.enumerate() {
                     // The gates in place, each a run the compiler vectorizes: i, f, (g), o.
                     let (ifg, o_gate) = g.split_at_mut(3 * h);
@@ -446,7 +449,9 @@ impl Lstm {
                     c_gate.iter_mut().for_each(|v| *v = tanh(*v));
                     let (i_gate, f_gate) = i_f.split_at(h);
                     let each = (i_gate.iter().zip(f_gate)).zip(c_gate.iter().zip(o_gate.iter()));
-                    for (((&i, &f), (&c, &og)), (hv, cell)) in each.zip(hs.iter_mut().zip(cs.iter_mut())) {
+                    for (((&i, &f), (&c, &og)), (hv, cell)) in
+                        each.zip(hs.iter_mut().zip(cs.iter_mut()))
+                    {
                         *cell = f * *cell + i * c;
                         *hv = og * tanh(*cell);
                     }
@@ -1478,7 +1483,10 @@ mod tests {
             let want = f64::from(x).exp();
             assert!(((f64::from(exp(x)) - want) / want).abs() < 1e-6, "exp {x}");
             assert!((tanh(x) - x.tanh()).abs() < 1e-6, "tanh {x}");
-            assert!((sigmoid(x) - 1.0 / (1.0 + (-x).exp())).abs() < 1e-6, "sigmoid {x}");
+            assert!(
+                (sigmoid(x) - 1.0 / (1.0 + (-x).exp())).abs() < 1e-6,
+                "sigmoid {x}"
+            );
         }
         assert_eq!(exp(-200.0), exp(-87.0));
         assert!(exp(f32::NAN).is_nan());
