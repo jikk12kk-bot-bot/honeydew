@@ -39,9 +39,11 @@ pub fn graph(blob: Option<&[u8]>) -> Vec<honeydew_audio::fx_chain::FxEdge> {
         return Vec::new();
     };
     let bytes = &blob[at + 4..];
-    let Some((&count, rest)) = bytes.split_first() else {
+    let Some(count_bytes) = bytes.get(..2) else {
         return Vec::new();
     };
+    let count = u16::from_le_bytes(count_bytes.try_into().expect("two bytes"));
+    let rest = &bytes[2..];
     if rest.len() != usize::from(count) * 8 {
         return Vec::new();
     }
@@ -62,9 +64,9 @@ pub fn store_graph(blob: &mut Option<Vec<u8>>, edges: &[honeydew_audio::fx_chain
     if edges.is_empty() {
         return;
     }
-    let edges = &edges[..edges.len().min(255)];
+    let edges = &edges[..edges.len().min(usize::from(u16::MAX))];
     data.extend_from_slice(GRAPH_TAG);
-    data.push(edges.len() as u8);
+    data.extend_from_slice(&(edges.len() as u16).to_le_bytes());
     for edge in edges {
         data.extend_from_slice(&edge.from.to_le_bytes());
         data.extend_from_slice(&edge.to.to_le_bytes());

@@ -1,7 +1,7 @@
 # Honeydew 0.0.39: Patcher-style FX Chains, Wavetable track, stems from just the clip, tighter Freeze, Use this take
 
 ## FX Chain Patcher
-- **Wire your effects.** Each FX Chain card is a small node canvas: Input, the effects it holds, and Output. Tap a source node and then a destination to add a wire; tap that same pair again to remove it. Route effects in series or split and recombine parallel paths. Cycles and stale connections fall back safely to the existing serial rack order.
+- **Wire your effects.** Each FX Chain card is a node canvas: Input, the effects it holds, and Output. Drag from a source node to a destination to add a wire; tap a source and destination as an alternative. Repeat the same pair to remove its wire. Route effects in series or split and recombine parallel paths. Cycles and stale connections fall back safely to the existing serial rack order.
 - **Add and arrange nodes** with the chain's Add effect menu and the rack's normal drag or Move up/Move down actions. The chain still holds up to 32 effects; a newly added effect joins the chain and the canvas returns to a valid serial layout if its membership changes.
 - **Copy and paste keep wiring.** Patcher connections are saved with the chain and remapped when a rack is copied. Older projects with no saved graph continue to run as serial chains.
 

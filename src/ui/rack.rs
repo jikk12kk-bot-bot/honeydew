@@ -3446,11 +3446,13 @@ impl RackPanel {
         ui.painter().text(
             pos2(rect.left() + 4.0, rect.top() + 7.0),
             Align2::LEFT_CENTER,
-            "Tap a source, then a destination to connect · tap the pair again to remove",
+            "Drag between nodes, or tap source then destination · repeat to remove wire", 
             cx.m.font_id(FontSize::Pt10),
             muted,
         );
-        for (id, node_rect) in nodes {
+        let mut requested_wire = None;
+        let card_id = module.instance_id;
+        for (id, node_rect) in nodes.iter().copied() {
             let selected = self.patcher_pick == Some(id);
             ui.painter().rect_filled(
                 node_rect,
@@ -3484,30 +3486,45 @@ impl RackPanel {
                 cx.m.font_id(FontSize::Pt10),
                 text,
             );
-            if ui
-                .interact(
-                    node_rect,
-                    ui.id().with(("fx graph node", module.instance_id, id)),
-                    Sense::click(),
-                )
-                .clicked()
-            {
-                if let Some(from) = self.patcher_pick.take() {
-                    if from != id {
-                        let wire = FxEdge { from, to: id };
-                        if let Some(at) = edges.iter().position(|edge| *edge == wire) {
-                            edges.remove(at);
-                        } else {
-                            edges.push(wire);
-                        }
-                        crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
-                        edits.stored = true;
-                        edits.cleared = true;
+            let response = ui.interact(
+                node_rect,
+                ui.id().with(("fx graph node", card_id, id)),
+                Sense::click_and_drag(),
+            );
+            if response.drag_started() {
+                self.patcher_pick = Some(id);
+            }
+            if response.dragged() {
+                if let (Some(from), Some(pointer)) = (self.patcher_pick, response.interact_pointer_pos()) {
+                    if let Some(start) = center(from) {
+                        ui.painter().line_segment([start, pointer], Stroke::new(2.0, colors.accent.to_color32()));
+                        ui.ctx().request_repaint();
                     }
+                }
+            }
+            if response.drag_stopped() {
+                let from = self.patcher_pick.take();
+                let to = ui.input(|input| input.pointer.interact_pos())
+                    .and_then(|pointer| nodes.iter().find(|(_, node)| node.contains(pointer)).map(|(node, _)| *node));
+                if let (Some(from), Some(to)) = (from, to) { requested_wire = Some((from, to)); }
+            } else if response.clicked() && !response.dragged() {
+                if let Some(from) = self.patcher_pick.take() {
+                    if from != id { requested_wire = Some((from, id)); }
                 } else {
                     self.patcher_pick = Some(id);
                 }
             }
+        }
+        if let Some((from, to)) = requested_wire.filter(|(from, to)| from != to) {
+            let wire = FxEdge { from, to };
+            if let Some(at) = edges.iter().position(|edge| *edge == wire) {
+                edges.remove(at);
+            } else {
+                edges.push(wire);
+            }
+            crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
+            edits.stored = true;
+            edits.cleared = true;
         }
         if members.is_empty() {
             ui.painter().text(
