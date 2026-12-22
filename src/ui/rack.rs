@@ -2098,15 +2098,7 @@ impl RackPanel {
             if held != Some(id) && !ui.clip_rect().intersects(card) {
                 continue;
             }
-            let edits = self.card(
-                ui,
-                cx,
-                card,
-                module,
-                false,
-                ink,
-                if input { 1 } else { 2 },
-            );
+            let edits = self.card(ui, cx, card, module, false, ink, if input { 1 } else { 2 });
             // A module an FX Chain holds has a bar in the channel colour down its left edge.
             if chained.contains(&id) {
                 let corner = m.u(CARD_CORNER);
