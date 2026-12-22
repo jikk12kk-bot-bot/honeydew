@@ -258,6 +258,18 @@ pub struct SongAudioEngine {
 
 /// Each Convolution Reverb of `song` that names an audio file ([`samples::impulse_path`]) plays it as its response, as
 /// `samples` holds it; one whose file is missing (or streamed, or silent) plays its Space.
+fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
+    for (channel, ch) in song.channels.iter().enumerate() {
+        for (id, members) in ch.rack.chains_held() {
+            let Some(module) = ch.rack.get(id) else { continue };
+            let edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
+            if let Some(effect) = audio.effect_mut(channel, id) {
+                effect.set_fx_graph(&members, &edges);
+            }
+        }
+    }
+}
+
 fn impulses(audio: &mut AudioPlayback, song: &Song, samples: &SampleCache) {
     for (c, channel) in song.channels.iter().enumerate() {
         for module in &channel.rack.modules {
@@ -309,6 +321,7 @@ impl SongAudioEngine {
         }
         let mut bridge = SongAudioBridge::new(song, sample_rate).map_err(EngineError::Song)?;
         impulses(&mut bridge.audio, song, samples);
+        fx_graphs(&mut bridge.audio, song);
         for channel in 0..song.channels.len() {
             bridge
                 .audio

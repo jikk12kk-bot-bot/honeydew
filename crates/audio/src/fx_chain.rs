@@ -28,6 +28,56 @@ pub const MOST: usize = 32;
 /// 0.0.38's most.
 const LEGACY_MOST: usize = 8;
 
+/// A node in a Patcher-style FX Chain graph is a held effect, identified by its rack instance id. `0` is the chain
+/// input and `-1` is its output. Edges are kept in the chain module's CSTM by the app; no edges means legacy serial
+/// routing, preserving existing projects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FxEdge {
+    pub from: i32,
+    pub to: i32,
+}
+
+/// A validated execution order for a graph. Invalid, cyclic, or dangling graphs are rejected and callers fall back to
+/// the legacy serial order instead of silencing a project.
+pub fn graph_order(members: &[i32], edges: &[FxEdge]) -> Option<Vec<i32>> {
+    use std::collections::{HashMap, VecDeque};
+
+    if edges.is_empty() { return None; }
+    let mut indegree: HashMap<i32, usize> = members.iter().copied().map(|id| (id, 0)).collect();
+    let mut outgoing: HashMap<i32, Vec<i32>> = HashMap::new();
+    for edge in edges {
+        if !(edge.from == 0 || indegree.contains_key(&edge.from))
+            || !(edge.to == -1 || indegree.contains_key(&edge.to))
+            || edge.from == edge.to || edge.to == 0 || edge.from == -1
+        { return None; }
+        if edge.to != -1 { *indegree.get_mut(&edge.to)? += 1; }
+        outgoing.entry(edge.from).or_default().push(edge.to);
+    }
+    let mut queue = VecDeque::from([0]);
+    let mut seen = std::collections::HashSet::new();
+    let mut order = Vec::new();
+    while let Some(node) = queue.pop_front() {
+        if !seen.insert(node) { continue; }
+        for &to in outgoing.get(&node).into_iter().flatten() {
+            if to == -1 { continue; }
+            let degree = indegree.get_mut(&to)?;
+            *degree -= 1;
+            if *degree == 0 { queue.push_back(to); }
+        }
+        if node != 0 { order.push(node); }
+    }
+    if order.len() != members.len() || !outgoing.values().any(|to| to.contains(&-1)) { return None; }
+    let mut reaches_output = std::collections::HashSet::from([-1]);
+    loop {
+        let before = reaches_output.len();
+        for edge in edges {
+            if reaches_output.contains(&edge.to) { reaches_output.insert(edge.from); }
+        }
+        if reaches_output.len() == before { break; }
+    }
+    members.iter().all(|id| reaches_output.contains(id)).then_some(order)
+}
+
 /// The ring: the frames its effects can delay plus a block's (a power of two).
 const RING: usize = 1 << 17;
 
@@ -66,6 +116,11 @@ pub fn upgrade(params: &mut [f32], saved: usize) {
 
 pub struct ChainState {
     ring: [Vec<f32>; 2],
+    graph: Vec<FxEdge>,
+    graph_members: Vec<i32>,
+    graph_order: Vec<i32>,
+    graph_buffers: Vec<[Vec<f32>; 2]>,
+    graph_work: [Vec<f32>; 2],
     /// Frames written, the block's first, and the lateness the block's dry side is read at.
     written: usize,
     start: usize,
@@ -82,6 +137,11 @@ impl ChainState {
     pub fn new() -> Self {
         Self {
             ring: std::array::from_fn(|_| vec![0.0; RING]),
+            graph: Vec::new(),
+            graph_members: Vec::new(),
+            graph_order: Vec::new(),
+            graph_buffers: Vec::new(),
+            graph_work: std::array::from_fn(|_| vec![0.0; 8192]),
             written: 0,
             start: 0,
             latency: 0,
@@ -107,6 +167,77 @@ impl ChainState {
     pub fn dry(&self, i: usize) -> (f32, f32) {
         let at = self.start.wrapping_add(i).wrapping_sub(self.latency) & (RING - 1);
         (self.ring[0][at], self.ring[1][at])
+    }
+
+    /// Replaces routing and allocates its bounded scratch buffers off the audio thread.
+    pub fn set_graph(&mut self, members: &[i32], edges: &[FxEdge]) {
+        self.graph.clear();
+        self.graph_members.clear();
+        self.graph_order.clear();
+        self.graph_buffers.clear();
+        if let Some(order) = graph_order(members, edges) {
+            self.graph.extend_from_slice(edges);
+            self.graph_members.extend_from_slice(members);
+            self.graph_order = order;
+            self.graph_buffers = (0..members.len())
+                .map(|_| std::array::from_fn(|_| vec![0.0; 8192]))
+                .collect();
+        }
+    }
+
+    pub fn graph(&self) -> &[FxEdge] { &self.graph }
+
+    pub fn graph_members(&self) -> &[i32] { &self.graph_members }
+
+    pub fn graph_len(&self) -> usize { self.graph_order.len() }
+
+    pub fn graph_node(&self, index: usize) -> Option<i32> { self.graph_order.get(index).copied() }
+
+    pub fn graph_work(&self) -> [&[f32]; 2] { [&self.graph_work[0], &self.graph_work[1]] }
+
+    /// Fills a node's work buffers from Input and all upstream node outputs, without allocating.
+    pub fn graph_input(&mut self, id: i32, input: [&[f32]; 2]) -> bool {
+        let Some(node) = self.graph_members.iter().position(|&n| n == id) else { return false };
+        let frames = input[0].len().min(8192);
+        for side in 0..2 { self.graph_work[side][..frames].fill(0.0); }
+        for edge in self.graph.iter().filter(|edge| edge.to == id) {
+            if edge.from == 0 {
+                for side in 0..2 {
+                    for i in 0..frames { self.graph_work[side][i] += input[side][i]; }
+                }
+            } else if let Some(source) = self.graph_members.iter().position(|&n| n == edge.from) {
+                for side in 0..2 {
+                    for i in 0..frames { self.graph_work[side][i] += self.graph_buffers[source][side][i]; }
+                }
+            }
+        }
+        // `node` is checked above; silence the output before processing it.
+        for side in 0..2 { self.graph_buffers[node][side][..frames].fill(0.0); }
+        true
+    }
+
+    pub fn graph_work_mut(&mut self) -> [&mut [f32]; 2] {
+        let (left, right) = self.graph_work.split_at_mut(1);
+        [&mut left[0], &mut right[0]]
+    }
+
+    pub fn graph_store(&mut self, id: i32, output: [&[f32]; 2]) {
+        if let Some(index) = self.graph_members.iter().position(|&n| n == id) {
+            let frames = output[0].len().min(8192);
+            for side in 0..2 { self.graph_buffers[index][side][..frames].copy_from_slice(&output[side][..frames]); }
+        }
+    }
+
+    pub fn graph_output(&self, output: [&mut [f32]; 2]) {
+        let frames = output[0].len().min(8192);
+        for side in 0..2 { output[side][..frames].fill(0.0); }
+        for edge in self.graph.iter().filter(|edge| edge.to == -1) {
+            if let Some(index) = self.graph_members.iter().position(|&n| n == edge.from) {
+                for side in 0..2 { for i in 0..frames { output[side][i] += self.graph_buffers[index][side][i]; } }
+            } else if edge.from == 0 {
+                for side in 0..2 { output[side][..frames].copy_from_slice(&self.graph_work[side][..frames]); }
+            }
+        }
     }
 
     pub fn reset(&mut self) {
@@ -143,6 +274,23 @@ mod tests {
         let mut params = [1.0, 1.0, holds_value(3)];
         upgrade(&mut params, 3);
         assert_eq!(holds(params[HOLDS]), 3);
+    }
+
+    #[test]
+    fn graph_order_accepts_parallel_paths_and_rejects_invalid_graphs() {
+        let members = [10, 20, 30];
+        let edges = [
+            FxEdge { from: 0, to: 10 }, FxEdge { from: 0, to: 20 },
+            FxEdge { from: 10, to: 30 }, FxEdge { from: 20, to: 30 },
+            FxEdge { from: 30, to: -1 },
+        ];
+        let order = graph_order(&members, &edges).unwrap();
+        let pos = |id| order.iter().position(|n| *n == id).unwrap();
+        assert!(pos(10) < pos(30) && pos(20) < pos(30));
+        assert!(graph_order(&members, &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: 0 }]).is_none());
+        assert!(graph_order(&members, &[FxEdge { from: 0, to: 99 }, FxEdge { from: 10, to: -1 }]).is_none());
+        assert!(graph_order(&members, &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: -1 }]).is_none());
+        assert!(graph_order(&members, &[]).is_none());
     }
 
     #[test]

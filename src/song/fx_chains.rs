@@ -29,6 +29,38 @@ pub fn audio_effect(type_id: u16) -> bool {
 /// Each chain's instance id and the ids of the effects it holds, in rack order, those of a chain in it too.
 pub type Held = Vec<(i32, Vec<i32>)>;
 
+/// App-owned trailer in an FX Chain's CSTM, separate from FL Studio Mobile's settings payload.
+const GRAPH_TAG: &[u8; 4] = b"HFXG";
+
+/// Reads this chain's saved wiring. A malformed or obsolete graph is ignored; callers use serial routing.
+pub fn graph(blob: Option<&[u8]>) -> Vec<honeydew_audio::fx_chain::FxEdge> {
+    let Some(blob) = blob else { return Vec::new() };
+    let Some(at) = blob.windows(4).rposition(|window| window == GRAPH_TAG) else { return Vec::new() };
+    let bytes = &blob[at + 4..];
+    let Some((&count, rest)) = bytes.split_first() else { return Vec::new() };
+    if rest.len() != usize::from(count) * 8 { return Vec::new(); }
+    rest.chunks_exact(8).map(|pair| honeydew_audio::fx_chain::FxEdge {
+        from: i32::from_le_bytes(pair[..4].try_into().expect("four bytes")),
+        to: i32::from_le_bytes(pair[4..].try_into().expect("four bytes")),
+    }).collect()
+}
+
+/// Writes graph wiring without changing the module's existing CSTM payload.
+pub fn store_graph(blob: &mut Option<Vec<u8>>, edges: &[honeydew_audio::fx_chain::FxEdge]) {
+    let data = blob.get_or_insert_with(Vec::new);
+    if let Some(at) = data.windows(4).rposition(|window| window == GRAPH_TAG) {
+        data.truncate(at);
+    }
+    if edges.is_empty() { return; }
+    let edges = &edges[..edges.len().min(255)];
+    data.extend_from_slice(GRAPH_TAG);
+    data.push(edges.len() as u8);
+    for edge in edges {
+        data.extend_from_slice(&edge.from.to_le_bytes());
+        data.extend_from_slice(&edge.to.to_le_bytes());
+    }
+}
+
 /// What a module inserted joins ([`Rack::insert_held`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joins {
@@ -469,6 +501,22 @@ mod tests {
         r.remove(chain);
         assert!(r.chains_held().is_empty());
         assert!(r.get(top).is_some() && r.get(last).is_some());
+    }
+
+    #[test]
+    fn graph_storage_round_trips_without_losing_other_cstm() {
+        let edges = [
+            honeydew_audio::fx_chain::FxEdge { from: 0, to: 101 },
+            honeydew_audio::fx_chain::FxEdge { from: 101, to: -1 },
+        ];
+        let mut blob = Some(vec![1, 2, 3, 4]);
+        store_graph(&mut blob, &edges);
+        let saved = blob.clone().unwrap();
+        assert_eq!(&saved[..4], &[1, 2, 3, 4]);
+        assert_eq!(graph(blob.as_deref()), edges.to_vec());
+        store_graph(&mut blob, &[]);
+        assert_eq!(blob.unwrap(), [1, 2, 3, 4]);
+        assert!(graph(Some(b"HFXG\x04\x00")).is_empty());
     }
 
     #[test]

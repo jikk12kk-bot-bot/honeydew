@@ -41,6 +41,8 @@ pub struct PlaybackChannel {
     /// The sidechain sources its effects read: each one's channel index and its rack output this block
     /// ([`Self::take_key`]).
     keys: Vec<(usize, OwnedStereoBuffer)>,
+    /// Bounded workspaces, one per nesting level, for Patcher graph nodes (never allocated in the callback).
+    graph_work: Vec<[Vec<f32>; 2]>,
 }
 
 pub struct AudioPlayback {
@@ -62,6 +64,7 @@ impl AudioPlayback {
                     effects: Vec::new(),
                     chain: usize::MAX,
                     keys: Vec::new(),
+                    graph_work: (0..32).map(|_| std::array::from_fn(|_| vec![0.0; 8192])).collect(),
                 })
                 .collect(),
         }
@@ -504,32 +507,59 @@ impl PlaybackChannel {
         right: &mut [f32],
         context: ProcessContext,
     ) -> Result<(), PlaybackError> {
-        let end = effects.end.min(self.effects.len());
-        let mut at = effects.start;
+        Self::run_inner(&mut self.effects, &self.keys, &mut self.graph_work, effects, left, right, context)
+    }
+
+    fn run_inner(
+        effects: &mut [EffectInstance],
+        keys: &[(usize, OwnedStereoBuffer)],
+        workspaces: &mut [[Vec<f32>; 2]],
+        range: std::ops::Range<usize>,
+        left: &mut [f32],
+        right: &mut [f32],
+        context: ProcessContext,
+    ) -> Result<(), PlaybackError> {
+        let end = range.end.min(effects.len());
+        let mut at = range.start;
         while at < end {
-            let entry = &mut self.effects[at];
-            if entry.effect.sample_rate != context.sample_rate {
+            if effects[at].effect.sample_rate != context.sample_rate {
                 return Err(PlaybackError::Effect(EffectError::InvalidSampleRate));
             }
-            if let Some(span) = entry.effect.chain_span() {
+            if let Some(span) = effects[at].effect.chain_span() {
                 let inner = at + 1..(at + 1 + span).min(end);
-                let latency = self.effects_latency(inner.clone());
-                let chain = &mut self.effects[at].effect;
-                let runs = (chain.chain_begin(left, right, latency, context))
+                let latency = effects[inner.clone()].iter().map(|entry| entry.effect.running_latency()).sum();
+                let frames = left.len();
+                let runs = effects[at].effect.chain_begin(left, right, latency, context)
                     .map_err(PlaybackError::Effect)?;
                 if runs {
-                    self.run(inner.clone(), left, right, context)?;
+                    let nodes = effects[at].effect.fx_graph_len();
+                    let valid_graph = nodes > 0 && frames <= 8192 && !workspaces.is_empty()
+                        && (0..nodes).all(|i| effects[at].effect.fx_graph_node(i)
+                            .is_some_and(|id| effects[inner.clone()].iter().any(|member| member.id == id)));
+                    if valid_graph {
+                        let (workspace, nested) = workspaces.split_first_mut().expect("checked");
+                        for i in 0..nodes {
+                            let id = effects[at].effect.fx_graph_node(i).expect("validated graph node");
+                            if !effects[at].effect.fx_graph_input(id, left, right) { break; }
+                            effects[at].effect.fx_graph_copy_work(&mut workspace[0][..frames], &mut workspace[1][..frames]);
+                            let node_at = inner.start + effects[inner.clone()].iter().position(|member| member.id == id).expect("validated graph node");
+                            Self::run_inner(effects, keys, nested, node_at..node_at + 1,
+                                &mut workspace[0][..frames], &mut workspace[1][..frames], context)?;
+                            effects[at].effect.fx_graph_store(id, &workspace[0][..frames], &workspace[1][..frames]);
+                        }
+                        effects[at].effect.fx_graph_output(left, right);
+                    } else {
+                        Self::run_inner(effects, keys, workspaces, inner.clone(), left, right, context)?;
+                    }
                 }
-                self.effects[at].effect.chain_end(left, right, runs);
+                effects[at].effect.chain_end(left, right, runs);
                 at = inner.end;
                 continue;
             }
             let frames = left.len();
-            let key = (entry.key.and_then(|slot| self.keys.get(slot)))
+            let key = effects[at].key.and_then(|slot| keys.get(slot))
                 .and_then(|(_, key)| Some((key.left.get(..frames)?, key.right.get(..frames)?)));
-            entry
-                .effect
-                .process_keyed(left, right, key, context)
+            effects[at].effect.process_keyed(left, right, key, context)
                 .map_err(PlaybackError::Effect)?;
             at += 1;
         }
