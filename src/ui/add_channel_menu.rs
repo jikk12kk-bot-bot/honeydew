@@ -136,7 +136,9 @@ mod tests {
         );
         assert_eq!(
             synth("Wavetable"),
-            Some(AddChannelPick::Kind(ChannelKind::Synth(SynthKind::Wavetable)))
+            Some(AddChannelPick::Kind(ChannelKind::Synth(
+                SynthKind::Wavetable
+            )))
         );
         assert_eq!(synth("Rack"), Some(AddChannelPick::Kind(ChannelKind::Rack)));
         assert_eq!(synth("Folder"), Some(AddChannelPick::Folder));

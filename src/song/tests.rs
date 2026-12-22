@@ -681,7 +681,20 @@ fn a_synth_channel_starts_with_its_instrument_module() {
     }
     // The instrument type ids, in menu order.
     let ids = SynthKind::ALL.map(SynthKind::type_id);
-    assert_eq!(ids, [0, 1, 2, 19, 23, 33, 39, 52, honeydew_audio::wavetable::WAVETABLE]);
+    assert_eq!(
+        ids,
+        [
+            0,
+            1,
+            2,
+            19,
+            23,
+            33,
+            39,
+            52,
+            honeydew_audio::wavetable::WAVETABLE
+        ]
+    );
     for (channel, id) in song.channels[2..].iter().zip(ids) {
         assert_eq!(channel.rack.modules, [ModuleInstance::new(id, 2)]);
         assert_eq!(channel.rack.last_instance_id, 2);

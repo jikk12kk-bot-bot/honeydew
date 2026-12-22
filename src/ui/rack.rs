@@ -1997,11 +1997,23 @@ impl RackPanel {
         ui.set_clip_rect(outer.intersect(rect.with_min_y(top / ppp)));
         let (mut confirmed, mut held_rect) = (None, None);
         let chained = chained(&channel.rack);
-        self.patcher_members = channel.rack.chains_held().into_iter().map(|(chain, members)| {
-            let named = members.into_iter().filter_map(|id| channel.rack.get(id)
-                .map(|module| (id, module_name(module.type_id).to_owned()))).collect();
-            (chain, named)
-        }).collect();
+        self.patcher_members = channel
+            .rack
+            .chains_held()
+            .into_iter()
+            .map(|(chain, members)| {
+                let named = members
+                    .into_iter()
+                    .filter_map(|id| {
+                        channel
+                            .rack
+                            .get(id)
+                            .map(|module| (id, module_name(module.type_id).to_owned()))
+                    })
+                    .collect();
+                (chain, named)
+            })
+            .collect();
         // The held card draws last, over a neighbour sliding past it.
         let mut cards: Vec<_> = channel.rack.modules.iter_mut().zip(&f.cards).collect();
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
@@ -2169,11 +2181,23 @@ impl RackPanel {
         let ink = channel_color(channel.hue, cx.theme).to_color32();
         let mut actions = RackActions::default();
         (self.channel, self.channel_id) = (index, channel.id);
-        self.patcher_members = channel.rack.chains_held().into_iter().map(|(chain, members)| {
-            let named = members.into_iter().filter_map(|id| channel.rack.get(id)
-                .map(|module| (id, module_name(module.type_id).to_owned()))).collect();
-            (chain, named)
-        }).collect();
+        self.patcher_members = channel
+            .rack
+            .chains_held()
+            .into_iter()
+            .map(|(chain, members)| {
+                let named = members
+                    .into_iter()
+                    .filter_map(|id| {
+                        channel
+                            .rack
+                            .get(id)
+                            .map(|module| (id, module_name(module.type_id).to_owned()))
+                    })
+                    .collect();
+                (chain, named)
+            })
+            .collect();
         self.floating = true;
         self.column = ((rect.width() * cx.m.ppp()).floor(), cx.m.u_px());
         self.own_pads = match channel.rack.modules.iter().any(|m| m.pad_key().is_some()) {
@@ -3351,10 +3375,16 @@ impl RackPanel {
             edges.clear();
             let mut previous = 0;
             for &id in &member_ids {
-                edges.push(FxEdge { from: previous, to: id });
+                edges.push(FxEdge {
+                    from: previous,
+                    to: id,
+                });
                 previous = id;
             }
-            edges.push(FxEdge { from: previous, to: -1 });
+            edges.push(FxEdge {
+                from: previous,
+                to: -1,
+            });
         }
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
@@ -3407,7 +3437,9 @@ impl RackPanel {
                 let wing = vec2(-direction.y, direction.x) * 3.5;
                 ui.painter().line_segment([a, tip], Stroke::new(1.5, muted));
                 ui.painter().add(Shape::convex_polygon(
-                    vec![tip, base + wing, base - wing], muted, Stroke::NONE,
+                    vec![tip, base + wing, base - wing],
+                    muted,
+                    Stroke::NONE,
                 ));
             }
         }
@@ -3433,11 +3465,17 @@ impl RackPanel {
                 0 => "INPUT".to_owned(),
                 -1 => "OUTPUT".to_owned(),
                 _ => {
-                    let name = members.iter().find(|(node, _)| *node == id)
+                    let name = members
+                        .iter()
+                        .find(|(node, _)| *node == id)
                         .map_or("Effect", |(_, name)| name.as_str());
                     let short: String = name.chars().take(10).collect();
-                    if name.chars().count() > 10 { format!("{short}…") } else { short }
-                },
+                    if name.chars().count() > 10 {
+                        format!("{short}…")
+                    } else {
+                        short
+                    }
+                }
             };
             ui.painter().text(
                 node_rect.center(),

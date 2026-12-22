@@ -232,15 +232,19 @@ impl Rack {
                 .collect();
             let remap = |id: i32| {
                 batch.iter().enumerate().find_map(|(index, module)| {
-                    (module.instance_id == id).then(|| ids.get(index).copied().flatten()).flatten()
+                    (module.instance_id == id)
+                        .then(|| ids.get(index).copied().flatten())
+                        .flatten()
                 })
             };
             let mapped_edges: Vec<_> = graph(batch[chain_index].file.custom_data.as_deref())
                 .into_iter()
-                .filter_map(|edge| Some(honeydew_audio::fx_chain::FxEdge {
-                    from: if edge.from == 0 { 0 } else { remap(edge.from)? },
-                    to: if edge.to == -1 { -1 } else { remap(edge.to)? },
-                }))
+                .filter_map(|edge| {
+                    Some(honeydew_audio::fx_chain::FxEdge {
+                        from: if edge.from == 0 { 0 } else { remap(edge.from)? },
+                        to: if edge.to == -1 { -1 } else { remap(edge.to)? },
+                    })
+                })
                 .collect();
             if let Some(module) = self.get_mut(chain_id) {
                 store_graph(&mut module.file.custom_data, &mapped_edges);
@@ -548,22 +552,56 @@ mod tests {
     fn a_pasted_batch_remaps_patcher_node_ids() {
         let (mut source, source_ids) = rack(&[(FX_CHAIN, 2), (FX[0], 0), (FX[1], 0)]);
         let wires = [
-            honeydew_audio::fx_chain::FxEdge { from: 0, to: source_ids[1] },
-            honeydew_audio::fx_chain::FxEdge { from: source_ids[1], to: source_ids[2] },
-            honeydew_audio::fx_chain::FxEdge { from: source_ids[2], to: -1 },
+            honeydew_audio::fx_chain::FxEdge {
+                from: 0,
+                to: source_ids[1],
+            },
+            honeydew_audio::fx_chain::FxEdge {
+                from: source_ids[1],
+                to: source_ids[2],
+            },
+            honeydew_audio::fx_chain::FxEdge {
+                from: source_ids[2],
+                to: -1,
+            },
         ];
-        store_graph(&mut source.get_mut(source_ids[0]).unwrap().file.custom_data, &wires);
+        store_graph(
+            &mut source.get_mut(source_ids[0]).unwrap().file.custom_data,
+            &wires,
+        );
         let mut target = Rack::default();
-        let new_ids: Vec<_> = source.modules.iter().enumerate().map(|(at, m)| {
-            Some(target.insert_held(at, m.type_id, Joins::Nothing))
-        }).collect();
+        let new_ids: Vec<_> = source
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(at, m)| Some(target.insert_held(at, m.type_id, Joins::Nothing)))
+            .collect();
         target.hold_batch(&source.modules, &new_ids);
         let mapped = [
-            honeydew_audio::fx_chain::FxEdge { from: 0, to: new_ids[1].unwrap() },
-            honeydew_audio::fx_chain::FxEdge { from: new_ids[1].unwrap(), to: new_ids[2].unwrap() },
-            honeydew_audio::fx_chain::FxEdge { from: new_ids[2].unwrap(), to: -1 },
+            honeydew_audio::fx_chain::FxEdge {
+                from: 0,
+                to: new_ids[1].unwrap(),
+            },
+            honeydew_audio::fx_chain::FxEdge {
+                from: new_ids[1].unwrap(),
+                to: new_ids[2].unwrap(),
+            },
+            honeydew_audio::fx_chain::FxEdge {
+                from: new_ids[2].unwrap(),
+                to: -1,
+            },
         ];
-        assert_eq!(graph(target.get(new_ids[0].unwrap()).unwrap().file.custom_data.as_deref()), mapped);
+        assert_eq!(
+            graph(
+                target
+                    .get(new_ids[0].unwrap())
+                    .unwrap()
+                    .file
+                    .custom_data
+                    .as_deref()
+            ),
+            mapped
+        );
     }
 
     #[test]
