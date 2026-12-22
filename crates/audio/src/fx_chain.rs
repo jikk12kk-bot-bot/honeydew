@@ -42,40 +42,65 @@ pub struct FxEdge {
 pub fn graph_order(members: &[i32], edges: &[FxEdge]) -> Option<Vec<i32>> {
     use std::collections::{HashMap, VecDeque};
 
-    if edges.is_empty() { return None; }
+    if edges.is_empty() {
+        return None;
+    }
     let mut indegree: HashMap<i32, usize> = members.iter().copied().map(|id| (id, 0)).collect();
     let mut outgoing: HashMap<i32, Vec<i32>> = HashMap::new();
     for edge in edges {
         if !(edge.from == 0 || indegree.contains_key(&edge.from))
             || !(edge.to == -1 || indegree.contains_key(&edge.to))
-            || edge.from == edge.to || edge.to == 0 || edge.from == -1
-        { return None; }
-        if edge.to != -1 { *indegree.get_mut(&edge.to)? += 1; }
+            || edge.from == edge.to
+            || edge.to == 0
+            || edge.from == -1
+        {
+            return None;
+        }
+        if edge.to != -1 {
+            *indegree.get_mut(&edge.to)? += 1;
+        }
         outgoing.entry(edge.from).or_default().push(edge.to);
     }
     let mut queue = VecDeque::from([0]);
     let mut seen = std::collections::HashSet::new();
     let mut order = Vec::new();
     while let Some(node) = queue.pop_front() {
-        if !seen.insert(node) { continue; }
+        if !seen.insert(node) {
+            continue;
+        }
         for &to in outgoing.get(&node).into_iter().flatten() {
-            if to == -1 { continue; }
+            if to == -1 {
+                continue;
+            }
             let degree = indegree.get_mut(&to)?;
             *degree -= 1;
-            if *degree == 0 { queue.push_back(to); }
+            if *degree == 0 {
+                queue.push_back(to);
+            }
         }
-        if node != 0 { order.push(node); }
+        if node != 0 {
+            order.push(node);
+        }
     }
-    if order.len() != members.len() || !outgoing.values().any(|to| to.contains(&-1)) { return None; }
+    if order.len() != members.len() || !outgoing.values().any(|to| to.contains(&-1)) {
+        return None;
+    }
     let mut reaches_output = std::collections::HashSet::from([-1]);
     loop {
         let before = reaches_output.len();
         for edge in edges {
-            if reaches_output.contains(&edge.to) { reaches_output.insert(edge.from); }
+            if reaches_output.contains(&edge.to) {
+                reaches_output.insert(edge.from);
+            }
         }
-        if reaches_output.len() == before { break; }
+        if reaches_output.len() == before {
+            break;
+        }
     }
-    members.iter().all(|id| reaches_output.contains(id)).then_some(order)
+    members
+        .iter()
+        .all(|id| reaches_output.contains(id))
+        .then_some(order)
 }
 
 /// The ring: the frames its effects can delay plus a block's (a power of two).
@@ -185,34 +210,54 @@ impl ChainState {
         }
     }
 
-    pub fn graph(&self) -> &[FxEdge] { &self.graph }
+    pub fn graph(&self) -> &[FxEdge] {
+        &self.graph
+    }
 
-    pub fn graph_members(&self) -> &[i32] { &self.graph_members }
+    pub fn graph_members(&self) -> &[i32] {
+        &self.graph_members
+    }
 
-    pub fn graph_len(&self) -> usize { self.graph_order.len() }
+    pub fn graph_len(&self) -> usize {
+        self.graph_order.len()
+    }
 
-    pub fn graph_node(&self, index: usize) -> Option<i32> { self.graph_order.get(index).copied() }
+    pub fn graph_node(&self, index: usize) -> Option<i32> {
+        self.graph_order.get(index).copied()
+    }
 
-    pub fn graph_work(&self) -> [&[f32]; 2] { [&self.graph_work[0], &self.graph_work[1]] }
+    pub fn graph_work(&self) -> [&[f32]; 2] {
+        [&self.graph_work[0], &self.graph_work[1]]
+    }
 
     /// Fills a node's work buffers from Input and all upstream node outputs, without allocating.
     pub fn graph_input(&mut self, id: i32, input: [&[f32]; 2]) -> bool {
-        let Some(node) = self.graph_members.iter().position(|&n| n == id) else { return false };
+        let Some(node) = self.graph_members.iter().position(|&n| n == id) else {
+            return false;
+        };
         let frames = input[0].len().min(8192);
-        for side in 0..2 { self.graph_work[side][..frames].fill(0.0); }
+        for side in 0..2 {
+            self.graph_work[side][..frames].fill(0.0);
+        }
         for edge in self.graph.iter().filter(|edge| edge.to == id) {
             if edge.from == 0 {
                 for side in 0..2 {
-                    for i in 0..frames { self.graph_work[side][i] += input[side][i]; }
+                    for i in 0..frames {
+                        self.graph_work[side][i] += input[side][i];
+                    }
                 }
             } else if let Some(source) = self.graph_members.iter().position(|&n| n == edge.from) {
                 for side in 0..2 {
-                    for i in 0..frames { self.graph_work[side][i] += self.graph_buffers[source][side][i]; }
+                    for i in 0..frames {
+                        self.graph_work[side][i] += self.graph_buffers[source][side][i];
+                    }
                 }
             }
         }
         // `node` is checked above; silence the output before processing it.
-        for side in 0..2 { self.graph_buffers[node][side][..frames].fill(0.0); }
+        for side in 0..2 {
+            self.graph_buffers[node][side][..frames].fill(0.0);
+        }
         true
     }
 
@@ -224,18 +269,28 @@ impl ChainState {
     pub fn graph_store(&mut self, id: i32, output: [&[f32]; 2]) {
         if let Some(index) = self.graph_members.iter().position(|&n| n == id) {
             let frames = output[0].len().min(8192);
-            for side in 0..2 { self.graph_buffers[index][side][..frames].copy_from_slice(&output[side][..frames]); }
+            for side in 0..2 {
+                self.graph_buffers[index][side][..frames].copy_from_slice(&output[side][..frames]);
+            }
         }
     }
 
     pub fn graph_output(&self, output: [&mut [f32]; 2]) {
         let frames = output[0].len().min(8192);
-        for side in 0..2 { output[side][..frames].fill(0.0); }
+        for side in 0..2 {
+            output[side][..frames].fill(0.0);
+        }
         for edge in self.graph.iter().filter(|edge| edge.to == -1) {
             if let Some(index) = self.graph_members.iter().position(|&n| n == edge.from) {
-                for side in 0..2 { for i in 0..frames { output[side][i] += self.graph_buffers[index][side][i]; } }
+                for side in 0..2 {
+                    for i in 0..frames {
+                        output[side][i] += self.graph_buffers[index][side][i];
+                    }
+                }
             } else if edge.from == 0 {
-                for side in 0..2 { output[side][..frames].copy_from_slice(&self.graph_work[side][..frames]); }
+                for side in 0..2 {
+                    output[side][..frames].copy_from_slice(&self.graph_work[side][..frames]);
+                }
             }
         }
     }
@@ -280,16 +335,36 @@ mod tests {
     fn graph_order_accepts_parallel_paths_and_rejects_invalid_graphs() {
         let members = [10, 20, 30];
         let edges = [
-            FxEdge { from: 0, to: 10 }, FxEdge { from: 0, to: 20 },
-            FxEdge { from: 10, to: 30 }, FxEdge { from: 20, to: 30 },
+            FxEdge { from: 0, to: 10 },
+            FxEdge { from: 0, to: 20 },
+            FxEdge { from: 10, to: 30 },
+            FxEdge { from: 20, to: 30 },
             FxEdge { from: 30, to: -1 },
         ];
         let order = graph_order(&members, &edges).unwrap();
         let pos = |id| order.iter().position(|n| *n == id).unwrap();
         assert!(pos(10) < pos(30) && pos(20) < pos(30));
-        assert!(graph_order(&members, &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: 0 }]).is_none());
-        assert!(graph_order(&members, &[FxEdge { from: 0, to: 99 }, FxEdge { from: 10, to: -1 }]).is_none());
-        assert!(graph_order(&members, &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: -1 }]).is_none());
+        assert!(
+            graph_order(
+                &members,
+                &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: 0 }]
+            )
+            .is_none()
+        );
+        assert!(
+            graph_order(
+                &members,
+                &[FxEdge { from: 0, to: 99 }, FxEdge { from: 10, to: -1 }]
+            )
+            .is_none()
+        );
+        assert!(
+            graph_order(
+                &members,
+                &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: -1 }]
+            )
+            .is_none()
+        );
         assert!(graph_order(&members, &[]).is_none());
     }
 

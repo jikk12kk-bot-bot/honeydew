@@ -35,14 +35,22 @@ const GRAPH_TAG: &[u8; 4] = b"HFXG";
 /// Reads this chain's saved wiring. A malformed or obsolete graph is ignored; callers use serial routing.
 pub fn graph(blob: Option<&[u8]>) -> Vec<honeydew_audio::fx_chain::FxEdge> {
     let Some(blob) = blob else { return Vec::new() };
-    let Some(at) = blob.windows(4).rposition(|window| window == GRAPH_TAG) else { return Vec::new() };
+    let Some(at) = blob.windows(4).rposition(|window| window == GRAPH_TAG) else {
+        return Vec::new();
+    };
     let bytes = &blob[at + 4..];
-    let Some((&count, rest)) = bytes.split_first() else { return Vec::new() };
-    if rest.len() != usize::from(count) * 8 { return Vec::new(); }
-    rest.chunks_exact(8).map(|pair| honeydew_audio::fx_chain::FxEdge {
-        from: i32::from_le_bytes(pair[..4].try_into().expect("four bytes")),
-        to: i32::from_le_bytes(pair[4..].try_into().expect("four bytes")),
-    }).collect()
+    let Some((&count, rest)) = bytes.split_first() else {
+        return Vec::new();
+    };
+    if rest.len() != usize::from(count) * 8 {
+        return Vec::new();
+    }
+    rest.chunks_exact(8)
+        .map(|pair| honeydew_audio::fx_chain::FxEdge {
+            from: i32::from_le_bytes(pair[..4].try_into().expect("four bytes")),
+            to: i32::from_le_bytes(pair[4..].try_into().expect("four bytes")),
+        })
+        .collect()
 }
 
 /// Writes graph wiring without changing the module's existing CSTM payload.
@@ -51,7 +59,9 @@ pub fn store_graph(blob: &mut Option<Vec<u8>>, edges: &[honeydew_audio::fx_chain
     if let Some(at) = data.windows(4).rposition(|window| window == GRAPH_TAG) {
         data.truncate(at);
     }
-    if edges.is_empty() { return; }
+    if edges.is_empty() {
+        return;
+    }
     let edges = &edges[..edges.len().min(255)];
     data.extend_from_slice(GRAPH_TAG);
     data.push(edges.len() as u8);

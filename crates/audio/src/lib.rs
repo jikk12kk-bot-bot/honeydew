@@ -760,7 +760,7 @@ impl AudioEffect {
             }
             (Processor::FxChain(state), Processor::FxChain(theirs)) => {
                 state.set_graph(theirs.graph_members(), theirs.graph());
-            },
+            }
             _ => {}
         }
     }
@@ -773,19 +773,30 @@ impl AudioEffect {
     /// module.
     /// Sets an FX Chain's saved routing graph on the build thread; other effects ignore it.
     pub fn set_fx_graph(&mut self, members: &[i32], edges: &[fx_chain::FxEdge]) {
-        if let Processor::FxChain(state) = &mut self.processor { state.set_graph(members, edges); }
+        if let Processor::FxChain(state) = &mut self.processor {
+            state.set_graph(members, edges);
+        }
     }
 
     pub fn fx_graph_len(&self) -> usize {
-        match &self.processor { Processor::FxChain(state) => state.graph_len(), _ => 0 }
+        match &self.processor {
+            Processor::FxChain(state) => state.graph_len(),
+            _ => 0,
+        }
     }
 
     pub fn fx_graph_node(&self, index: usize) -> Option<i32> {
-        match &self.processor { Processor::FxChain(state) => state.graph_node(index), _ => None }
+        match &self.processor {
+            Processor::FxChain(state) => state.graph_node(index),
+            _ => None,
+        }
     }
 
     pub fn fx_graph_input(&mut self, id: i32, left: &[f32], right: &[f32]) -> bool {
-        match &mut self.processor { Processor::FxChain(state) => state.graph_input(id, [left, right]), _ => false }
+        match &mut self.processor {
+            Processor::FxChain(state) => state.graph_input(id, [left, right]),
+            _ => false,
+        }
     }
 
     pub fn fx_graph_copy_work(&self, left: &mut [f32], right: &mut [f32]) {
@@ -798,11 +809,15 @@ impl AudioEffect {
     }
 
     pub fn fx_graph_store(&mut self, id: i32, left: &[f32], right: &[f32]) {
-        if let Processor::FxChain(state) = &mut self.processor { state.graph_store(id, [left, right]); }
+        if let Processor::FxChain(state) = &mut self.processor {
+            state.graph_store(id, [left, right]);
+        }
     }
 
     pub fn fx_graph_output(&self, left: &mut [f32], right: &mut [f32]) {
-        if let Processor::FxChain(state) = &self.processor { state.graph_output([left, right]); }
+        if let Processor::FxChain(state) = &self.processor {
+            state.graph_output([left, right]);
+        }
     }
 
     pub fn chain_span(&self) -> Option<usize> {

@@ -3325,18 +3325,28 @@ impl RackPanel {
         module: &mut ModuleInstance,
         edits: &mut CardEdits,
     ) {
-        use honeydew_audio::fx_chain::FxEdge;
         use eframe::egui::{Align2, Sense};
+        use honeydew_audio::fx_chain::FxEdge;
 
-        let members = self.patcher_members.get(&module.instance_id).cloned().unwrap_or_default();
+        let members = self
+            .patcher_members
+            .get(&module.instance_id)
+            .cloned()
+            .unwrap_or_default();
         let mut edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
         if edges.is_empty() && !members.is_empty() {
             let mut previous = 0;
             for &id in &members {
-                edges.push(FxEdge { from: previous, to: id });
+                edges.push(FxEdge {
+                    from: previous,
+                    to: id,
+                });
                 previous = id;
             }
-            edges.push(FxEdge { from: previous, to: -1 });
+            edges.push(FxEdge {
+                from: previous,
+                to: -1,
+            });
         }
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
@@ -3347,34 +3357,94 @@ impl RackPanel {
         let w = ((rect.width() - gap * (cols as f32 + 1.0)) / cols as f32).max(48.0);
         let h = 20.0;
         let top = rect.top() + 25.0;
-        let mut nodes = vec![(0, Rect::from_min_size(pos2(rect.left() + gap, top), vec2(w, h)))];
+        let mut nodes = vec![(
+            0,
+            Rect::from_min_size(pos2(rect.left() + gap, top), vec2(w, h)),
+        )];
         for (i, &id) in members.iter().enumerate() {
             let cell = i + 1;
             let x = cell % cols;
             let y = cell / cols;
-            nodes.push((id, Rect::from_min_size(pos2(rect.left() + gap + x as f32 * (w + gap), top + y as f32 * (h + gap)), vec2(w, h))));
+            nodes.push((
+                id,
+                Rect::from_min_size(
+                    pos2(
+                        rect.left() + gap + x as f32 * (w + gap),
+                        top + y as f32 * (h + gap),
+                    ),
+                    vec2(w, h),
+                ),
+            ));
         }
         let output_cell = members.len() + 1;
-        let output_rect = Rect::from_min_size(pos2(rect.left() + gap + (output_cell % cols) as f32 * (w + gap), top + (output_cell / cols) as f32 * (h + gap)), vec2(w, h));
+        let output_rect = Rect::from_min_size(
+            pos2(
+                rect.left() + gap + (output_cell % cols) as f32 * (w + gap),
+                top + (output_cell / cols) as f32 * (h + gap),
+            ),
+            vec2(w, h),
+        );
         nodes.push((-1, output_rect));
-        let center = |id: i32| nodes.iter().find(|(node, _)| *node == id).map(|(_, r)| r.center());
+        let center = |id: i32| {
+            nodes
+                .iter()
+                .find(|(node, _)| *node == id)
+                .map(|(_, r)| r.center())
+        };
         for edge in &edges {
             if let (Some(a), Some(b)) = (center(edge.from), center(edge.to)) {
                 ui.painter().line_segment([a, b], Stroke::new(1.5, muted));
             }
         }
-        ui.painter().text(pos2(rect.left() + 4.0, rect.top() + 7.0), Align2::LEFT_CENTER,
-            "Tap a source, then a destination to connect · tap the pair again to remove", cx.m.font_id(FontSize::Pt10), muted);
+        ui.painter().text(
+            pos2(rect.left() + 4.0, rect.top() + 7.0),
+            Align2::LEFT_CENTER,
+            "Tap a source, then a destination to connect · tap the pair again to remove",
+            cx.m.font_id(FontSize::Pt10),
+            muted,
+        );
         for (id, node_rect) in nodes {
             let selected = self.patcher_pick == Some(id);
-            ui.painter().rect_filled(node_rect, 4.0, if selected { colors.accent.to_color32() } else { node_fill });
-            let label = match id { 0 => "INPUT".to_owned(), -1 => "OUTPUT".to_owned(), _ => format!("FX {}", members.iter().position(|n| *n == id).unwrap_or_default() + 1) };
-            ui.painter().text(node_rect.center(), Align2::CENTER_CENTER, label, cx.m.font_id(FontSize::Pt10), text);
-            if ui.interact(node_rect, ui.id().with(("fx graph node", module.instance_id, id)), Sense::click()).clicked() {
+            ui.painter().rect_filled(
+                node_rect,
+                4.0,
+                if selected {
+                    colors.accent.to_color32()
+                } else {
+                    node_fill
+                },
+            );
+            let label = match id {
+                0 => "INPUT".to_owned(),
+                -1 => "OUTPUT".to_owned(),
+                _ => format!(
+                    "FX {}",
+                    members.iter().position(|n| *n == id).unwrap_or_default() + 1
+                ),
+            };
+            ui.painter().text(
+                node_rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                cx.m.font_id(FontSize::Pt10),
+                text,
+            );
+            if ui
+                .interact(
+                    node_rect,
+                    ui.id().with(("fx graph node", module.instance_id, id)),
+                    Sense::click(),
+                )
+                .clicked()
+            {
                 if let Some(from) = self.patcher_pick.take() {
                     if from != id {
                         let wire = FxEdge { from, to: id };
-                        if let Some(at) = edges.iter().position(|edge| *edge == wire) { edges.remove(at); } else { edges.push(wire); }
+                        if let Some(at) = edges.iter().position(|edge| *edge == wire) {
+                            edges.remove(at);
+                        } else {
+                            edges.push(wire);
+                        }
                         crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
                         edits.stored = true;
                         edits.cleared = true;
@@ -3385,7 +3455,13 @@ impl RackPanel {
             }
         }
         if members.is_empty() {
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Add effects to this chain to create nodes", cx.m.font_id(FontSize::Pt10), muted);
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Add effects to this chain to create nodes",
+                cx.m.font_id(FontSize::Pt10),
+                muted,
+            );
         }
     }
 
