@@ -912,6 +912,7 @@ impl HoneydewApp {
     /// chord editor's button holds nothing on it until it lifts and presses again.
     fn song_replaced(&mut self, ctx: &egui::Context) {
         self.song_edited(SongEdit::Replaced, 0);
+        #[cfg(not(target_arch = "wasm32"))]
         self.control_song_replaced();
         crate::ui::keyboard::let_go(ctx);
         crate::ui::chord_editor::let_go(ctx);
