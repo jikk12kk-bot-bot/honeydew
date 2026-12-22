@@ -28,6 +28,7 @@ jobs:
       - name: Format check with diff annotations
         shell: bash
         run: |
+          set +e
           cargo fmt --check 2>&1 | tee /tmp/fmt.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then

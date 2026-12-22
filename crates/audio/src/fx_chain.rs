@@ -326,7 +326,7 @@ impl ChainState {
         }
     }
 
-    pub fn graph_output(&self, output: [&mut [f32]; 2]) {
+    pub fn graph_output(&self, mut output: [&mut [f32]; 2]) {
         let frames = output[0].len().min(8192);
         for side in &mut output {
             side[..frames].fill(0.0);
