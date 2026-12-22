@@ -35,8 +35,26 @@ jobs:
             while IFS= read -r line; do echo "::error::$line"; done < /tmp/fmt.log
           fi
           exit "$result"
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - name: Clippy with diagnostic annotations
+        shell: bash
+        run: |
+          set +e
+          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do echo "::error::$line"; done < /tmp/clippy.log
+          fi
+          exit "$result"
+      - name: Workspace tests with diagnostic annotations
+        shell: bash
+        run: |
+          set +e
+          cargo test --workspace 2>&1 | tee /tmp/tests.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do echo "::error::$line"; done < /tmp/tests.log
+          fi
+          exit "$result"
       - run: cargo check --workspace --target wasm32-unknown-unknown
       - name: Content tool
         run: cargo test --manifest-path tools/content-build/Cargo.toml
