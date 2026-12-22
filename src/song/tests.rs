@@ -114,6 +114,7 @@ fn names_are_the_menu_labels() {
             "3x Osc",
             "SoundFont Player",
             "Wavetable",
+            "MIDI Out",
         ]
     );
 }
@@ -692,7 +693,8 @@ fn a_synth_channel_starts_with_its_instrument_module() {
             33,
             39,
             52,
-            honeydew_audio::wavetable::WAVETABLE
+            honeydew_audio::wavetable::WAVETABLE,
+            honeydew_audio::midi_out::MIDI_OUT,
         ]
     );
     for (channel, id) in song.channels[2..].iter().zip(ids) {

@@ -6,7 +6,7 @@
 - **Copy and paste keep wiring.** Patcher connections are saved with the chain and remapped when a rack is copied. Older projects with no saved graph continue to run as serial chains.
 
 ## Wavetable
-- **Wavetable is now available as a Synth track** in the Add Channel menu. The Wavetable card groups its amplitude and modulation envelopes separately, with more room for the oscillator controls.
+- **Wavetable and MIDI Out are available as Synth tracks** in the Add Channel menu. The Wavetable card groups its amplitude and modulation envelopes separately, with more room for the oscillator controls.
 
 ## Stems
 - **Separate stems works on the part of the sample the clip plays**, plus a second either side, not the whole file. A 5-second clip of a 1-minute song separates about twelve times faster, and long files no longer hit the 6-minute limit when the clip is short. The stems' clips start where the clip starts and sound as it did. A clip that loops its audio, plays it reversed or warped, or is cut by the sample's Length still separates the whole sample.
