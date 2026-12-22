@@ -72,7 +72,33 @@ jobs:
             while IFS= read -r line; do echo "::error::$line"; done < /tmp/tests.log
           fi
           exit "$result"
-      - run: cargo check --workspace --target wasm32-unknown-unknown
+      - name: Wasm check with diagnostic annotations
+        shell: bash
+        run: |
+          set +e
+          cargo check --message-format=json --workspace --target wasm32-unknown-unknown 2>&1 | tee /tmp/wasm.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PY'
+          import json
+          for line in open('/tmp/wasm.log', errors='replace'):
+              try:
+                  record = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if record.get('reason') != 'compiler-message':
+                  continue
+              message = record['message']
+              if message['level'] not in ('warning', 'error'):
+                  continue
+              span = next((s for s in message.get('spans', []) if s.get('is_primary')), {})
+              where = f"{span.get('file_name', '')}:{span.get('line_start', '')} "
+              print(f"::error::{where}{message['message']}")
+              for child in message.get('children', []):
+                  print(f"::error::{child['message']}")
+          PY
+          fi
+          exit "$result"
       - name: Content tool
         run: cargo test --manifest-path tools/content-build/Cargo.toml
 
