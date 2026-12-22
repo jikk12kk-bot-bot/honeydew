@@ -608,7 +608,10 @@ mod tests {
         assert_eq!(order(&r), [outer, inner, held, move_me, after_a, after_b]);
         assert_eq!(held_by(&r, inner), [held, move_me]);
         assert_eq!(held_by(&r, outer), [inner, held, move_me, after_a, after_b]);
-        assert!(r.move_into_chain(after_b, inner), "move out of a containing chain");
+        assert!(
+            r.move_into_chain(after_b, inner),
+            "move out of a containing chain"
+        );
         assert_eq!(graph_members(&r, inner), [held, move_me, after_b]);
         assert_eq!(graph_members(&r, outer), [inner, after_a]);
         assert!(!r.move_into_chain(move_me, inner), "already held");
