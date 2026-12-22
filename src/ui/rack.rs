@@ -183,7 +183,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::freq_shifter::FREQ_SHIFTER => 6.0,
         honeydew_audio::beat_gate::BEAT_GATE => 11.0,
         honeydew_audio::convolution::CONVOLUTION => 9.0,
-        honeydew_audio::wavetable::WAVETABLE => 9.0,
+        honeydew_audio::wavetable::WAVETABLE => 10.0,
         honeydew_audio::midi_out::MIDI_OUT => 5.0,
         honeydew_audio::fx_chain::FX_CHAIN => 15.0,
         _ => return None,

@@ -210,6 +210,14 @@ impl ChainState {
         }
     }
 
+    /// Takes a freshly-built graph without allocating during engine adoption.
+    pub fn take_graph(&mut self, built: &mut Self) {
+        std::mem::swap(&mut self.graph, &mut built.graph);
+        std::mem::swap(&mut self.graph_members, &mut built.graph_members);
+        std::mem::swap(&mut self.graph_order, &mut built.graph_order);
+        std::mem::swap(&mut self.graph_buffers, &mut built.graph_buffers);
+    }
+
     pub fn graph(&self) -> &[FxEdge] {
         &self.graph
     }

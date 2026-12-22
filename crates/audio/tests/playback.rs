@@ -395,6 +395,36 @@ fn chained(enable: f32, mix: f32) -> f32 {
 }
 
 #[test]
+fn an_fx_chain_routes_parallel_nodes_and_sums_their_outputs() {
+    use honeydew_audio::fx_chain::{FX_CHAIN, FxEdge, HOLDS, holds_value};
+
+    let render = |parallel: bool| {
+        let mut host = AudioPlayback::new(1, AutomationPlayback::default());
+        let mut chain = AudioEffect::new(FX_CHAIN, 128.0).unwrap();
+        chain.set_parameter(HOLDS, holds_value(2)).unwrap();
+        if parallel {
+            chain.set_fx_graph(&[2, 3], &[
+                FxEdge { from: 0, to: 2 }, FxEdge { from: 0, to: 3 },
+                FxEdge { from: 2, to: -1 }, FxEdge { from: 3, to: -1 },
+            ]);
+        }
+        host.add_effect(0, 1, chain).unwrap();
+        for id in [2, 3] {
+            let mut leveller = AudioEffect::new(20, 128.0).unwrap();
+            leveller.set_parameter(1, 0.0).unwrap();
+            host.add_effect(0, id, leveller).unwrap();
+        }
+        host.set_target(AutomationTarget { channel: 0, instance_id: 1, parameter_index: -2 }, 1.0).unwrap();
+        let mut left = [1.0; 2048];
+        let mut right = [1.0; 2048];
+        host.process_effects(0, 0..3, &mut left, &mut right, CONTEXT).unwrap();
+        left[2047]
+    };
+    let (serial, parallel) = (render(false), render(true));
+    assert!(parallel > serial + 0.01, "parallel paths sum their outputs: {parallel} vs {serial}");
+}
+
+#[test]
 fn an_fx_chain_runs_what_it_holds_and_its_enable_and_mix_bypass_it_all() {
     let (both, one) = (chained(1.0, 1.0), chained(0.0, 1.0));
     assert!(

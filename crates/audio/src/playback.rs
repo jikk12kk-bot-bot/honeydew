@@ -566,10 +566,12 @@ impl PlaybackChannel {
                             if !effects[at].effect.fx_graph_input(id, left, right) {
                                 break;
                             }
-                            effects[at].effect.fx_graph_copy_work(
-                                &mut workspace[0][..frames],
-                                &mut workspace[1][..frames],
+                            let (left_workspace, right_workspace) = workspace.split_at_mut(1);
+                            let (left_work, right_work) = (
+                                &mut left_workspace[0][..frames],
+                                &mut right_workspace[0][..frames],
                             );
+                            effects[at].effect.fx_graph_copy_work(left_work, right_work);
                             let node_at = inner.start
                                 + effects[inner.clone()]
                                     .iter()
@@ -580,15 +582,11 @@ impl PlaybackChannel {
                                 keys,
                                 nested,
                                 node_at..node_at + 1,
-                                &mut workspace[0][..frames],
-                                &mut workspace[1][..frames],
+                                left_work,
+                                right_work,
                                 context,
                             )?;
-                            effects[at].effect.fx_graph_store(
-                                id,
-                                &workspace[0][..frames],
-                                &workspace[1][..frames],
-                            );
+                            effects[at].effect.fx_graph_store(id, left_work, right_work);
                         }
                         effects[at].effect.fx_graph_output(left, right);
                     } else {

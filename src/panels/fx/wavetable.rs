@@ -23,12 +23,16 @@ fn osc(page: usize, b: usize) -> Part {
             knob(id(1, 2), "Position").p(A_POS + b),
             knob(id(1, 3), "Level").p(A_LEVEL + b),
         ]),
-        hstack([
-            knob(id(2, 1), "Octave").p(A_OCT + b),
-            knob(id(2, 2), "Semi").p(A_SEMI + b),
-            knob(id(2, 3), "Fine").p(A_FINE + b),
-            knob(id(2, 4), "Unison").p(A_UNISON + b),
-            knob(id(2, 5), "Detune").p(A_DETUNE + b),
+        vstack([
+            hstack([
+                knob(id(2, 1), "Octave").p(A_OCT + b),
+                knob(id(2, 2), "Semi").p(A_SEMI + b),
+                knob(id(2, 3), "Fine").p(A_FINE + b),
+            ]),
+            hstack([
+                knob(id(2, 4), "Unison").p(A_UNISON + b),
+                knob(id(2, 5), "Detune").p(A_DETUNE + b),
+            ]),
         ]),
     ])
     .show(Show::Tab(page))
@@ -67,17 +71,11 @@ pub(in crate::panels) fn panel() -> Panel {
             ]),
         ])
         .show(Show::Tab(2)),
-        hstack([
-            a1,
-            a2,
-            a3,
-            a4,
-            separator(40_000).w(Size::U(0.1)),
-            m1,
-            m2,
-            m3,
-            m4,
-            knob(40_300, "Env > Pos").p(ENV_POS),
+        vstack([
+            text(40_001, "Amplitude envelope"),
+            hstack([a1, a2, a3, a4]),
+            text(40_002, "Modulation envelope"),
+            hstack([m1, m2, m3, m4, knob(40_300, "Env > Pos").p(ENV_POS)]),
         ])
         .show(Show::Tab(3)),
         vstack([

@@ -758,9 +758,7 @@ impl AudioEffect {
             (Processor::Convolution(state), Processor::Convolution(theirs)) => {
                 state.take_impulse(theirs)
             }
-            (Processor::FxChain(state), Processor::FxChain(theirs)) => {
-                state.set_graph(theirs.graph_members(), theirs.graph());
-            }
+            (Processor::FxChain(state), Processor::FxChain(theirs)) => state.take_graph(theirs),
             _ => {}
         }
     }
