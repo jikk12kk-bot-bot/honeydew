@@ -230,6 +230,26 @@ impl ChainState {
         self.graph_order.len()
     }
 
+    /// Longest graph path in frames, used to align the chain's dry path with its wet output.
+    pub fn graph_latency(&self, latencies: &[(i32, usize)]) -> usize {
+        let mut paths = [0usize; 32];
+        for (at, &id) in self.graph_order.iter().take(32).enumerate() {
+            let input = self.graph.iter().filter(|edge| edge.to == id).filter_map(|edge| {
+                if edge.from == 0 { Some(0) } else {
+                    self.graph_order.iter().position(|&source| source == edge.from)
+                        .and_then(|source| (source < at).then_some(paths[source]))
+                }
+            }).max().unwrap_or(0);
+            let own = latencies.iter().find(|(node, _)| *node == id).map_or(0, |(_, frames)| *frames);
+            paths[at] = input.saturating_add(own);
+        }
+        self.graph.iter().filter(|edge| edge.to == -1).filter_map(|edge| {
+            if edge.from == 0 { Some(0) } else {
+                self.graph_order.iter().position(|&source| source == edge.from).map(|source| paths[source])
+            }
+        }).max().unwrap_or(0)
+    }
+
     pub fn graph_node(&self, index: usize) -> Option<i32> {
         self.graph_order.get(index).copied()
     }
@@ -352,6 +372,9 @@ mod tests {
         let order = graph_order(&members, &edges).unwrap();
         let pos = |id| order.iter().position(|n| *n == id).unwrap();
         assert!(pos(10) < pos(30) && pos(20) < pos(30));
+        let mut state = ChainState::new();
+        state.set_graph(&members, &edges);
+        assert_eq!(state.graph_latency(&[(10, 5), (20, 3), (30, 7)]), 12);
         assert!(
             graph_order(
                 &members,

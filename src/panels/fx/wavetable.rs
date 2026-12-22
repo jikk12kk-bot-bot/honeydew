@@ -1,4 +1,4 @@
-//! Wavetable (`honeydew_audio::wavetable`), UIHeight 9 U: Honeydew's own instrument panel (0.0.38). Six pages: each
+//! Wavetable (`honeydew_audio::wavetable`), UIHeight 10 U: Honeydew's own instrument panel (0.0.38). Six pages: each
 //! oscillator (its table and position over its tuning and unison), the filter, the two envelopes, the LFO and the
 //! voice settings.
 //! Ids: page · 10000 + row · 100 + the control's place in its row.

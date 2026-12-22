@@ -2001,8 +2001,8 @@ impl RackPanel {
             .rack
             .chains_held()
             .into_iter()
-            .map(|(chain, members)| {
-                let named = members
+            .map(|(chain, _)| {
+                let named = crate::song::fx_chains::graph_members(&channel.rack, chain)
                     .into_iter()
                     .filter_map(|id| {
                         channel
@@ -2185,8 +2185,8 @@ impl RackPanel {
             .rack
             .chains_held()
             .into_iter()
-            .map(|(chain, members)| {
-                let named = members
+            .map(|(chain, _)| {
+                let named = crate::song::fx_chains::graph_members(&channel.rack, chain)
                     .into_iter()
                     .filter_map(|id| {
                         channel

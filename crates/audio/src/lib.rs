@@ -783,6 +783,13 @@ impl AudioEffect {
         }
     }
 
+    pub fn fx_graph_latency(&self, latencies: &[(i32, usize)]) -> usize {
+        match &self.processor {
+            Processor::FxChain(state) => state.graph_latency(latencies),
+            _ => 0,
+        }
+    }
+
     pub fn fx_graph_node(&self, index: usize) -> Option<i32> {
         match &self.processor {
             Processor::FxChain(state) => state.graph_node(index),

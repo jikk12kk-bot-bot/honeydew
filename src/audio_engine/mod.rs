@@ -260,14 +260,13 @@ pub struct SongAudioEngine {
 /// `samples` holds it; one whose file is missing (or streamed, or silent) plays its Space.
 fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
     for (channel, ch) in song.channels.iter().enumerate() {
-        for (id, members) in ch.rack.chains_held() {
+        for (id, _) in ch.rack.chains_held() {
             let Some(module) = ch.rack.get(id) else {
                 continue;
             };
             let edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
-            if let Some(effect) = audio.effect_mut(channel, id) {
-                effect.set_fx_graph(&members, &edges);
-            }
+            let members = crate::song::fx_chains::graph_members(&ch.rack, id);
+            audio.set_fx_graph(channel, id, &members, &edges);
         }
     }
 }

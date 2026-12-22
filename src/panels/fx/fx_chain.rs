@@ -1,7 +1,6 @@
-//! FX Chain (`honeydew_audio::fx_chain`), UIHeight 5 U: Honeydew's own panel (0.0.38). What the chain holds: the
-//! effects under it the rack marks, which go in by a drag onto it or its ≡ `Add effect` and out by a drag past its
-//! edges (0.0.39, `song::fx_chains`). Enable bypasses them all, and the card's Mix, Post Gain and Wet Pan blend the group
-//! with the dry sound.
+//! FX Chain (`honeydew_audio::fx_chain`), Honeydew's own panel (0.0.38). The rack draws the 15 U Patcher node canvas
+//! instead of this fallback body. Enable bypasses the routed effects, and the card's Mix, Post Gain and Wet Pan blend
+//! the group with the dry sound.
 
 use honeydew_audio::fx_chain::{HOLDS, holds};
 

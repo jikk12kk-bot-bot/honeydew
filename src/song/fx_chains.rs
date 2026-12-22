@@ -71,6 +71,24 @@ pub fn store_graph(blob: &mut Option<Vec<u8>>, edges: &[honeydew_audio::fx_chain
     }
 }
 
+/// The direct nodes held by `chain`, treating a nested FX Chain and its own contents as one parent-graph node.
+pub fn graph_members(rack: &Rack, chain: i32) -> Vec<i32> {
+    let Some((_, held)) = rack.chains_held().into_iter().find(|(id, _)| *id == chain) else {
+        return Vec::new();
+    };
+    let mut nodes = Vec::new();
+    let mut at = 0;
+    while at < held.len() {
+        let id = held[at];
+        nodes.push(id);
+        at += 1;
+        if let Some(module) = rack.get(id).filter(|module| module.type_id == FX_CHAIN) {
+            at += holds(module).min(held.len() - at);
+        }
+    }
+    nodes
+}
+
 /// What a module inserted joins ([`Rack::insert_held`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joins {
@@ -486,6 +504,8 @@ mod tests {
             (held_by(&r, outer), held_by(&r, inner)),
             (vec![a, inner, b], vec![b])
         );
+        assert_eq!(graph_members(&r, outer), [a, inner]);
+        assert_eq!(graph_members(&r, inner), [b]);
         assert!(r.step(c, true));
         assert_eq!(
             (held_by(&r, outer), held_by(&r, inner)),
