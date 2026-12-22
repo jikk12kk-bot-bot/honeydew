@@ -72,10 +72,18 @@ pub(in crate::panels) fn panel() -> Panel {
         ])
         .show(Show::Tab(2)),
         vstack([
-            text(40_001, "Amplitude envelope"),
-            hstack([a1, a2, a3, a4]),
-            text(40_002, "Modulation envelope"),
-            hstack([m1, m2, m3, m4, knob(40_300, "Env > Pos").p(ENV_POS)]),
+            text(40_001, "Amplitude envelope")
+                .h(Size::U(0.75))
+                .ml(0.35),
+            hstack([a1, a2, a3, a4])
+                .h(Size::U(2.5))
+                .margins(0.0, 0.25, 0.0, 0.25),
+            text(40_002, "Modulation envelope")
+                .h(Size::U(0.75))
+                .ml(0.35),
+            hstack([m1, m2, m3, m4, knob(40_300, "Env > Pos").p(ENV_POS)])
+                .h(Size::U(2.5))
+                .margins(0.0, 0.25, 0.0, 0.25),
         ])
         .show(Show::Tab(3)),
         vstack([
@@ -108,4 +116,46 @@ pub(in crate::panels) fn panel() -> Panel {
         ])
         .show(Show::Tab(5)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panels::{PanelState, place};
+    use eframe::egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn envelope_page_uses_even_sized_rows_and_aligned_controls() {
+        let panel = panel();
+        let module = ModuleInstance::new(honeydew_audio::wavetable::WAVETABLE, 1);
+        let state = PanelState {
+            tab: 3,
+            ..PanelState::default()
+        };
+        let placed = place(
+            &panel,
+            &module,
+            &state,
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 799.0)),
+            100.0,
+        );
+        let rect = |id| {
+            placed
+                .iter()
+                .find(|(leaf, _)| leaf.id == id)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("missing Wavetable control {id}"))
+        };
+        assert_eq!(rect(40_001).height(), 75.0);
+        assert_eq!(rect(40_002).height(), 75.0);
+        for id in 40_101..=40_104 {
+            assert_eq!(rect(id).height(), 250.0, "amplitude control {id}");
+            assert_eq!(rect(id).top(), rect(40_101).top(), "amplitude control {id}");
+        }
+        for id in 40_201..=40_204 {
+            assert_eq!(rect(id).height(), 250.0, "modulation control {id}");
+            assert_eq!(rect(id).top(), rect(40_201).top(), "modulation control {id}");
+        }
+        assert_eq!(rect(40_300).height(), 250.0);
+    }
 }

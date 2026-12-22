@@ -210,6 +210,71 @@ impl Rack {
         self.index_of(last.unwrap_or(id))
     }
 
+    /// Moves effect `id` into `chain`, appending it after that chain's last node and joining its containing chains.
+    /// `false` for a missing/non-chain target, a non-effect, a cycle, or a module already in that chain.
+    pub fn move_into_chain(&mut self, id: i32, chain: i32) -> bool {
+        let Some(module) = self.get(id) else {
+            return false;
+        };
+        let Some(target) = self.get(chain) else {
+            return false;
+        };
+        if !audio_effect(module.type_id)
+            || module.type_id == FX_CHAIN
+            || target.type_id != FX_CHAIN
+            || module.pad != target.pad
+            || id == chain
+        {
+            return false;
+        }
+        let mut held = self.chains_held();
+        if held
+            .iter()
+            .find(|(parent, _)| *parent == chain)
+            .is_some_and(|(_, members)| members.contains(&id))
+        {
+            return false;
+        }
+        let source_ends: Vec<usize> = held
+            .iter()
+            .filter(|(_, members)| members.contains(&id))
+            .filter_map(|(parent, _)| self.chain_end(*parent))
+            .collect();
+        let Some(from) = self.index_of(id) else {
+            return false;
+        };
+        let module = self.modules.remove(from);
+        let at = source_ends
+            .into_iter()
+            .max()
+            .map_or(from.min(self.modules.len()), |end| {
+                (end + 1).saturating_sub(usize::from(from <= end)).min(self.modules.len())
+            });
+        self.modules.insert(at, module);
+        for (_, members) in &mut held {
+            members.retain(|&member| member != id);
+        }
+        self.rehold(&held);
+
+        let Some(end) = self.chain_end(chain) else {
+            return false;
+        };
+        let Some(from) = self.index_of(id) else {
+            return false;
+        };
+        let destination = (end + 1).saturating_sub(usize::from(from <= end));
+        let module = self.modules.remove(from);
+        self.modules.insert(destination, module);
+        let mut held = self.chains_held();
+        for (parent, members) in &mut held {
+            if *parent == chain || members.contains(&chain) {
+                members.push(id);
+            }
+        }
+        self.rehold(&held);
+        true
+    }
+
     /// Inserts module `type_id` at rack index `index` as [`Self::insert`] does, and an audio effect joins the chains
     /// `joins` names; every chain keeps the effects it held. Its instance id.
     pub fn insert_held(&mut self, index: usize, type_id: u16, joins: Joins) -> i32 {
@@ -523,6 +588,30 @@ mod tests {
         assert!(r.step(c, false));
         assert_eq!(held_by(&r, outer), [a, inner, b]);
         assert_eq!(order(&r), [outer, a, inner, b, c], "never moved");
+    }
+
+    #[test]
+    fn dropping_an_effect_on_a_chain_moves_it_inside_and_updates_ancestors() {
+        let (mut r, ids) = rack(&[
+            (FX_CHAIN, 4),
+            (FX_CHAIN, 1),
+            (FX[0], 0),
+            (FX[1], 0),
+            (FX[2], 0),
+            (FX[0], 0),
+        ]);
+        let (outer, inner, held, after_a, after_b, move_me) =
+            (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
+        assert!(r.move_into_chain(move_me, inner));
+        assert_eq!(order(&r), [outer, inner, held, move_me, after_a, after_b]);
+        assert_eq!(held_by(&r, inner), [held, move_me]);
+        assert_eq!(held_by(&r, outer), [inner, held, move_me, after_a, after_b]);
+        assert!(r.move_into_chain(after_b, inner), "move out of a containing chain");
+        assert_eq!(graph_members(&r, inner), [held, move_me, after_b]);
+        assert_eq!(graph_members(&r, outer), [inner, after_a]);
+        assert!(!r.move_into_chain(move_me, inner), "already held");
+        assert!(!r.move_into_chain(move_me, after_a), "target is not a chain");
+        assert!(!r.move_into_chain(held, 999), "missing target");
     }
 
     #[test]

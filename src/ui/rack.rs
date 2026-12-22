@@ -144,6 +144,13 @@ const SOUNDFONT_PORTRAIT: f32 = 15.0;
 /// The shorter side of a phone-size window: phones are about 16 U across (U = 1/6 inch), tablets and a 1280 × 800
 /// desktop window 25 U or more.
 const PHONE_SIDE: f32 = 20.0;
+/// The graph strip at the top of an FX Chain card; the held effects' full module cards are stacked below it.
+const PATCHER_GRAPH_U: f32 = 2.6;
+
+fn patcher_graph_u(nodes: usize) -> f32 {
+    let rows = nodes.saturating_add(2).div_ceil(4);
+    PATCHER_GRAPH_U + rows.saturating_sub(1) as f32 * 0.75
+}
 
 /// The card height of module type `type_id` in U. `None` for an unknown type.
 pub fn ui_height(type_id: u16) -> Option<f32> {
@@ -324,7 +331,10 @@ pub fn flow_sends(
     let gap = card_gap(u);
     let mut y = c.header_bottom - scroll + (gap / 2.0).floor();
     let input = input.then(|| row(&mut y, INPUT_ROW * u, 0.0));
-    let cards: Vec<Rect> = heights.iter().map(|&h| row(&mut y, h * u, gap)).collect();
+    let cards: Vec<Rect> = heights
+        .iter()
+        .map(|&h| row(&mut y, h * u, if h > 0.0 { gap } else { 0.0 }))
+        .collect();
     if cards.is_empty() && input.is_none() {
         y += EMPTY_DROP * u;
     }
@@ -1704,6 +1714,10 @@ pub struct RackPanel {
     own_pads: Vec<(u32, String)>,
     /// Members of each FX Chain, refreshed from the song before drawing its node canvas.
     patcher_members: HashMap<i32, Vec<(i32, String)>>,
+    /// Composite heights of chains that contain full nested module cards.
+    patcher_heights: HashMap<i32, f32>,
+    /// This frame's visible FX Chain card rects, including nested chains, for drag-and-drop targets.
+    patcher_rects: HashMap<i32, Rect>,
     /// First endpoint picked while drawing a Patcher wire.
     patcher_pick: Option<i32>,
     /// Each plugin card's page and editor error, by channel index and instance id.
@@ -1729,6 +1743,30 @@ pub struct RackPanel {
     /// The rack tab's centre height in points ([`crate::ui::main_screen::rack_tab_pill`]): a side rack's collapse tab
     /// sits there. The host sets it each frame.
     pub tab_y: f32,
+}
+
+fn patcher_height(rack: &Rack, panel: &RackPanel, chain: i32, heights: &mut HashMap<i32, f32>) -> f32 {
+    if let Some(&height) = heights.get(&chain) {
+        return height;
+    }
+    let members = crate::song::fx_chains::graph_members(rack, chain);
+    let mut content = patcher_graph_u(members.len()) + CARD_GAP;
+    for id in &members {
+        let Some(module) = rack.get(*id) else {
+            continue;
+        };
+        let height = if module.minimized {
+            CARD_HEADER
+        } else if module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
+            patcher_height(rack, panel, *id, heights)
+        } else {
+            panel.card_height(module)
+        };
+        content += height + CARD_GAP;
+    }
+    let height = (2.0 + content).max(15.0);
+    heights.insert(chain, height);
+    height
 }
 
 impl RackPanel {
@@ -1827,6 +1865,12 @@ impl RackPanel {
         {
             return h;
         }
+        if module.type_id == honeydew_audio::fx_chain::FX_CHAIN
+            && !module.minimized
+            && let Some(&height) = self.patcher_heights.get(&module.instance_id)
+        {
+            return height;
+        }
         match lemon_plugin(module) {
             Some(b) if !module.minimized && u > 0.0 => {
                 // The body is 4 px narrower than the column and its rect 1 px shorter than its rows ([`content_rect`]).
@@ -1919,8 +1963,42 @@ impl RackPanel {
                     false => (SOUNDFONT_PHONE, false),
                 }
             });
-        let heights: Vec<f32> = (channel.rack.modules.iter())
-            .map(|m| held.map_or(self.card_height(m), |_| CARD_HEADER))
+        let held_chains = channel.rack.chains_held();
+        self.patcher_members = held_chains
+            .iter()
+            .map(|(chain, _)| {
+                let named = crate::song::fx_chains::graph_members(&channel.rack, *chain)
+                    .into_iter()
+                    .filter_map(|id| {
+                        channel
+                            .rack
+                            .get(id)
+                            .map(|module| (id, module_name(module.type_id).to_owned()))
+                    })
+                    .collect();
+                (*chain, named)
+            })
+            .collect();
+        let mut patcher_heights = HashMap::new();
+        for (chain, _) in &held_chains {
+            patcher_height(&channel.rack, self, *chain, &mut patcher_heights);
+        }
+        self.patcher_heights = patcher_heights;
+        self.patcher_rects.clear();
+        let chained = chained(&channel.rack);
+        let heights: Vec<f32> = channel
+            .rack
+            .modules
+            .iter()
+            .map(|module| {
+                if chained.contains(&module.instance_id) {
+                    0.0
+                } else if held.is_some() && module.type_id != honeydew_audio::fx_chain::FX_CHAIN {
+                    CARD_HEADER
+                } else {
+                    self.card_height(module)
+                }
+            })
             .collect();
         // A drum pad's own rack: its SENDS, its `OUT` row first.
         let slot = (self.shown_pad()).and_then(|id| channel.drum_kit.as_ref()?.slot_by_id(id));
@@ -1996,29 +2074,15 @@ impl RackPanel {
         let top = header_bottom + (card_gap(u) / 2.0).floor();
         ui.set_clip_rect(outer.intersect(rect.with_min_y(top / ppp)));
         let (mut confirmed, mut held_rect) = (None, None);
-        let chained = chained(&channel.rack);
-        self.patcher_members = channel
-            .rack
-            .chains_held()
-            .into_iter()
-            .map(|(chain, _)| {
-                let named = crate::song::fx_chains::graph_members(&channel.rack, chain)
-                    .into_iter()
-                    .filter_map(|id| {
-                        channel
-                            .rack
-                            .get(id)
-                            .map(|module| (id, module_name(module.type_id).to_owned()))
-                    })
-                    .collect();
-                (chain, named)
-            })
-            .collect();
+        let mut patcher_cards = Vec::new();
         // The held card draws last, over a neighbour sliding past it.
         let mut cards: Vec<_> = channel.rack.modules.iter_mut().zip(&f.cards).collect();
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
         for (module, card) in cards {
             let id = module.instance_id;
+            if chained.contains(&id) {
+                continue;
+            }
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
             let card = card.translate(vec2(0.0, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
@@ -2050,6 +2114,10 @@ impl RackPanel {
                 module.minimized ^= true;
                 actions.minimized = true;
             }
+            if module.type_id == honeydew_audio::fx_chain::FX_CHAIN && !module.minimized {
+                self.patcher_rects.insert(id, card);
+                patcher_cards.push((id, card));
+            }
             if header.long && header.held {
                 let origin = ui.input(|i| i.pointer.press_origin());
                 self.drag = Some(Drag {
@@ -2066,6 +2134,22 @@ impl RackPanel {
                 held_rect = Some(card);
             }
             self.absorb(&mut actions, index, module, edits);
+        }
+        for (chain, rect) in patcher_cards {
+            self.embedded_cards(
+                ui,
+                cx,
+                rect,
+                chain,
+                &mut channel.rack,
+                index,
+                ink,
+                if input { 1 } else { 2 },
+                held,
+                &mut confirmed,
+                &mut held_rect,
+                &mut actions,
+            );
         }
         if let Some(row) = f.input {
             let row = InputRow {
@@ -2252,7 +2336,28 @@ impl RackPanel {
             let p = &i.pointer;
             (p.primary_down(), cancel, p.latest_pos(), moved, i.time)
         });
+        let drop_target = |pointer: Pos2| {
+            rack.modules.iter().enumerate().find_map(|(i, module)| {
+                let rect = self
+                    .patcher_rects
+                    .get(&module.instance_id)
+                    .copied()
+                    .or_else(|| f.cards.get(i).map(|rect| *rect / cx.m.ppp()));
+                (module.type_id == honeydew_audio::fx_chain::FX_CHAIN
+                    && module.instance_id != drag.id
+                    && rect.is_some_and(|rect| rect.contains(pointer)))
+                .then_some(module.instance_id)
+            })
+        };
         if !down || cancel {
+            if !cancel
+                && drag.started
+                && let Some(pointer) = finger
+                && let Some(chain) = drop_target(pointer)
+                && rack.move_into_chain(drag.id, chain)
+            {
+                actions.replace_song = true;
+            }
             self.drag = None;
             return;
         }
@@ -2269,6 +2374,20 @@ impl RackPanel {
             self.drag = Some(drag);
         } else if !moved {
             return;
+        }
+        if let Some(target) = drop_target(finger)
+            && let Some(rect) = self
+                .patcher_rects
+                .get(&target)
+                .copied()
+                .or_else(|| rack.index_of(target).map(|i| f.cards[i] / ppp))
+        {
+            ui.painter().rect_stroke(
+                rect,
+                m.u(CARD_CORNER),
+                Stroke::new(3.0 / ppp, cx.theme.colors.accent.to_color32()),
+                StrokeKind::Inside,
+            );
         }
         if drag.stepped.is_some_and(|(t, d)| now - t < d) {
             return;
@@ -3325,7 +3444,13 @@ impl RackPanel {
         if shown && ui_height(module.type_id).is_some() {
             let content = content_rect(card * ppp, self.card_height(module), u) / ppp;
             if module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
-                self.patcher_canvas(ui, cx, content, module, &mut edits);
+                let graph_u = self
+                    .patcher_members
+                    .get(&id)
+                    .map_or(PATCHER_GRAPH_U, |members| patcher_graph_u(members.len()));
+                let graph_bottom = (content.top() + graph_u * u / ppp).min(content.bottom());
+                let graph = content.with_max_y(graph_bottom);
+                self.patcher_canvas(ui, cx, graph, module, &mut edits);
             } else if plugin {
                 let key = (self.channel, id);
                 let state = self.plugin_cards.entry(key).or_default();
@@ -3547,6 +3672,104 @@ impl RackPanel {
                 cx.m.font_id(FontSize::Pt10),
                 muted,
             );
+        }
+    }
+
+    /// Draws each held effect as a real rack card inside its FX Chain, recursively; the enclosing card's graph is the
+    /// strip above them. The children remain ordinary rack modules, so their presets, menus and automation work.
+    #[allow(clippy::too_many_arguments)]
+    fn embedded_cards(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        parent_rect: Rect,
+        chain: i32,
+        rack: &mut Rack,
+        index: usize,
+        ink: Color32,
+        channel_kind: usize,
+        held: Option<i32>,
+        confirmed: &mut Option<i32>,
+        held_rect: &mut Option<Rect>,
+        actions: &mut RackActions,
+    ) {
+        let (ppp, u) = (cx.m.ppp(), cx.m.u_px());
+        let Some(parent) = rack.get(chain) else {
+            return;
+        };
+        let parent_height = self.card_height(parent);
+        let content = content_rect(parent_rect * ppp, parent_height, u) / ppp;
+        let members = crate::song::fx_chains::graph_members(rack, chain);
+        let mut y = content.top() + (patcher_graph_u(members.len()) * u + card_gap(u)) / ppp;
+        let chained_ids = chained(rack);
+        for id in members {
+            let Some(module) = rack.get(id) else {
+                continue;
+            };
+            let child_height = self.card_height(module);
+            let child_rect = Rect::from_min_size(
+                pos2(content.left(), y),
+                vec2(content.width(), child_height * u / ppp),
+            );
+            let (module_type, minimized, edits) = {
+                let Some(module) = rack.get_mut(id) else {
+                    continue;
+                };
+                let edits = self.card(ui, cx, child_rect, module, held.is_some(), ink, channel_kind);
+                if edits.double_tap {
+                    module.minimized ^= true;
+                    actions.minimized = true;
+                }
+                let result = (module.type_id, module.minimized, edits);
+                result
+            };
+            if module_type == honeydew_audio::fx_chain::FX_CHAIN && !minimized {
+                self.patcher_rects.insert(id, child_rect);
+            }
+            if chained_ids.contains(&id) {
+                let corner = cx.m.u(CARD_CORNER);
+                let bar = Rect::from_min_max(
+                    child_rect.left_top() + vec2(0.0, corner),
+                    child_rect.left_bottom() + vec2(cx.m.u(0.15), -corner),
+                );
+                ui.painter().rect_filled(bar, 0.0, ink);
+            }
+            let header = edits.header;
+            if header.long && header.held {
+                let origin = ui.input(|i| i.pointer.press_origin());
+                self.drag = Some(Drag {
+                    id,
+                    origin: origin.unwrap_or(child_rect.center()),
+                    started: false,
+                    stepped: None,
+                });
+                *confirmed = Some(id);
+            } else if !header.held && self.drag.is_some_and(|drag| drag.id == id) {
+                self.drag = None;
+            }
+            if held == Some(id) {
+                *held_rect = Some(child_rect);
+            }
+            if let Some(module) = rack.get_mut(id) {
+                self.absorb(actions, index, module, edits);
+            }
+            if module_type == honeydew_audio::fx_chain::FX_CHAIN && !minimized {
+                self.embedded_cards(
+                    ui,
+                    cx,
+                    child_rect,
+                    id,
+                    rack,
+                    index,
+                    ink,
+                    channel_kind,
+                    held,
+                    confirmed,
+                    held_rect,
+                    actions,
+                );
+            }
+            y += child_height * u / ppp + card_gap(u) / ppp;
         }
     }
 

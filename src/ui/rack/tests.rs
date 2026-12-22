@@ -109,6 +109,16 @@ fn instruments_take_the_card_heights_of_their_table() {
 const U: f32 = 32.0;
 
 #[test]
+fn embedded_fx_chain_cards_take_no_extra_outer_rack_rows() {
+    let rack = Rect::from_min_size(pos2(100.0, 50.0), vec2(640.0, 900.0));
+    let nested = flow(rack, 0.0, U, false, &[15.0, 0.0, 0.0, 5.5], true);
+    let flat = flow(rack, 0.0, U, false, &[15.0, 5.5], true);
+    assert_eq!(nested.cards[0], flat.cards[0]);
+    assert_eq!(nested.cards[3], flat.cards[1]);
+    assert_eq!(nested.bottom, flat.bottom);
+}
+
+#[test]
 fn cards_stack_a_card_gap_apart_from_half_a_gap_under_the_header() {
     let rack = Rect::from_min_size(pos2(100.0, 50.0), vec2(640.0, 900.0));
     let f = flow(rack, 0.0, U, false, &[5.5, 1.5, 7.0], true);
