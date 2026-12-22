@@ -39,10 +39,27 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
+          cargo clippy --message-format=json --workspace --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
-            while IFS= read -r line; do echo "::error::$line"; done < /tmp/clippy.log
+            python3 - <<'PY'
+          import json
+          for line in open('/tmp/clippy.log', errors='replace'):
+              try:
+                  record = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if record.get('reason') != 'compiler-message':
+                  continue
+              message = record['message']
+              if message['level'] not in ('warning', 'error'):
+                  continue
+              span = next((s for s in message.get('spans', []) if s.get('is_primary')), {})
+              where = f"{span.get('file_name', '')}:{span.get('line_start', '')} "
+              print(f"::error::{where}{message['message']}")
+              for child in message.get('children', []):
+                  print(f"::error::{child['message']}")
+          PY
           fi
           exit "$result"
       - name: Workspace tests with diagnostic annotations
