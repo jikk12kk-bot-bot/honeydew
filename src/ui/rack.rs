@@ -1703,7 +1703,7 @@ pub struct RackPanel {
     /// The shown channel's drum pads, for the names of the pad sidechains on its own pads ([`key_pads`]).
     own_pads: Vec<(u32, String)>,
     /// Members of each FX Chain, refreshed from the song before drawing its node canvas.
-    patcher_members: HashMap<i32, Vec<i32>>,
+    patcher_members: HashMap<i32, Vec<(i32, String)>>,
     /// First endpoint picked while drawing a Patcher wire.
     patcher_pick: Option<i32>,
     /// Each plugin card's page and editor error, by channel index and instance id.
@@ -1997,7 +1997,11 @@ impl RackPanel {
         ui.set_clip_rect(outer.intersect(rect.with_min_y(top / ppp)));
         let (mut confirmed, mut held_rect) = (None, None);
         let chained = chained(&channel.rack);
-        self.patcher_members = channel.rack.chains_held().into_iter().collect();
+        self.patcher_members = channel.rack.chains_held().into_iter().map(|(chain, members)| {
+            let named = members.into_iter().filter_map(|id| channel.rack.get(id)
+                .map(|module| (id, module_name(module.type_id).to_owned()))).collect();
+            (chain, named)
+        }).collect();
         // The held card draws last, over a neighbour sliding past it.
         let mut cards: Vec<_> = channel.rack.modules.iter_mut().zip(&f.cards).collect();
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
@@ -2165,7 +2169,11 @@ impl RackPanel {
         let ink = channel_color(channel.hue, cx.theme).to_color32();
         let mut actions = RackActions::default();
         (self.channel, self.channel_id) = (index, channel.id);
-        self.patcher_members = channel.rack.chains_held().into_iter().collect();
+        self.patcher_members = channel.rack.chains_held().into_iter().map(|(chain, members)| {
+            let named = members.into_iter().filter_map(|id| channel.rack.get(id)
+                .map(|module| (id, module_name(module.type_id).to_owned()))).collect();
+            (chain, named)
+        }).collect();
         self.floating = true;
         self.column = ((rect.width() * cx.m.ppp()).floor(), cx.m.u_px());
         self.own_pads = match channel.rack.modules.iter().any(|m| m.pad_key().is_some()) {
@@ -3333,20 +3341,20 @@ impl RackPanel {
             .get(&module.instance_id)
             .cloned()
             .unwrap_or_default();
+        let member_ids: Vec<i32> = members.iter().map(|(id, _)| *id).collect();
         let mut edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
-        if edges.is_empty() && !members.is_empty() {
+        let stale = edges.iter().any(|edge| {
+            (edge.from != 0 && !member_ids.contains(&edge.from))
+                || (edge.to != -1 && !member_ids.contains(&edge.to))
+        });
+        if edges.is_empty() || stale {
+            edges.clear();
             let mut previous = 0;
-            for &id in &members {
-                edges.push(FxEdge {
-                    from: previous,
-                    to: id,
-                });
+            for &id in &member_ids {
+                edges.push(FxEdge { from: previous, to: id });
                 previous = id;
             }
-            edges.push(FxEdge {
-                from: previous,
-                to: -1,
-            });
+            edges.push(FxEdge { from: previous, to: -1 });
         }
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
@@ -3361,7 +3369,7 @@ impl RackPanel {
             0,
             Rect::from_min_size(pos2(rect.left() + gap, top), vec2(w, h)),
         )];
-        for (i, &id) in members.iter().enumerate() {
+        for (i, &(id, _)) in members.iter().enumerate() {
             let cell = i + 1;
             let x = cell % cols;
             let y = cell / cols;
@@ -3393,7 +3401,14 @@ impl RackPanel {
         };
         for edge in &edges {
             if let (Some(a), Some(b)) = (center(edge.from), center(edge.to)) {
-                ui.painter().line_segment([a, b], Stroke::new(1.5, muted));
+                let direction = (b - a).normalized();
+                let tip = b - direction * 12.0;
+                let base = tip - direction * 7.0;
+                let wing = vec2(-direction.y, direction.x) * 3.5;
+                ui.painter().line_segment([a, tip], Stroke::new(1.5, muted));
+                ui.painter().add(Shape::convex_polygon(
+                    vec![tip, base + wing, base - wing], muted, Stroke::NONE,
+                ));
             }
         }
         ui.painter().text(
@@ -3417,10 +3432,12 @@ impl RackPanel {
             let label = match id {
                 0 => "INPUT".to_owned(),
                 -1 => "OUTPUT".to_owned(),
-                _ => format!(
-                    "FX {}",
-                    members.iter().position(|n| *n == id).unwrap_or_default() + 1
-                ),
+                _ => {
+                    let name = members.iter().find(|(node, _)| *node == id)
+                        .map_or("Effect", |(_, name)| name.as_str());
+                    let short: String = name.chars().take(10).collect();
+                    if name.chars().count() > 10 { format!("{short}…") } else { short }
+                },
             };
             ui.painter().text(
                 node_rect.center(),

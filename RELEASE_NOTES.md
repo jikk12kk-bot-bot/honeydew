@@ -1,10 +1,12 @@
-# Honeydew 0.0.39: FX Chain you drag effects into, stems from just the clip, tighter Freeze, Use this take
+# Honeydew 0.0.39: Patcher-style FX Chains, Wavetable track, stems from just the clip, tighter Freeze, Use this take
 
-## FX Chain
-- **Drag effects into the chain.** The 1 to 8 effects count is gone: a chain now holds exactly the effects you put in it, up to 32. Hold an effect's card and drag it onto the chain's card to put it in at the top. Drag it up from just under the chain's last effect and it steps in at the bottom; drag the last one down and it steps out (the card stays where it is, and its bar in the chain's colour comes or goes). Drag the top effect up past the chain's card to take it out over the chain. Move up and Move down in the card menu do the same, one step at a time.
-- **Add effect** in the chain's card menu opens the Modules browser and adds your pick into the chain, after its last effect. **Insert below** on the chain's card, or Insert above or below an effect inside it, also puts the new effect in the chain.
-- **The chain moves with its effects.** Drag the chain's card and everything in it comes along. Delete an effect and the others stay in. Delete the chain and its effects stay in the rack, no longer chained.
-- A new chain starts empty, and its card tells you how many effects it holds. Chains inside chains work as before. Copy and paste, and rack presets, keep what each chain holds. Songs from 0.0.38 keep their chains as they were.
+## FX Chain Patcher
+- **Wire your effects.** Each FX Chain card is a small node canvas: Input, the effects it holds, and Output. Tap a source node and then a destination to add a wire; tap that same pair again to remove it. Route effects in series or split and recombine parallel paths. Cycles and stale connections fall back safely to the existing serial rack order.
+- **Add and arrange nodes** with the chain's Add effect menu and the rack's normal drag or Move up/Move down actions. The chain still holds up to 32 effects; a newly added effect joins the chain and the canvas returns to a valid serial layout if its membership changes.
+- **Copy and paste keep wiring.** Patcher connections are saved with the chain and remapped when a rack is copied. Older projects with no saved graph continue to run as serial chains.
+
+## Wavetable
+- **Wavetable is now available as a Synth track** in the Add Channel menu. The Wavetable card groups its amplitude and modulation envelopes separately, with more room for the oscillator controls.
 
 ## Stems
 - **Separate stems works on the part of the sample the clip plays**, plus a second either side, not the whole file. A 5-second clip of a 1-minute song separates about twelve times faster, and long files no longer hit the 6-minute limit when the clip is short. The stems' clips start where the clip starts and sound as it did. A clip that loops its audio, plays it reversed or warped, or is cut by the sample's Length still separates the whole sample.
