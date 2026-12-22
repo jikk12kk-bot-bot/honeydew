@@ -92,7 +92,7 @@ fn instruments_take_the_card_heights_of_their_table() {
         (33, "Slicer", 8.5),
         (39, "3x Osc", 10.0),
         (52, "SoundFont Player", 8.5),
-        (honeydew_audio::wavetable::WAVETABLE, "Wavetable", 10.0),
+        (honeydew_audio::wavetable::WAVETABLE, "Wavetable", 14.0),
         (honeydew_audio::midi_out::MIDI_OUT, "MIDI Out", 5.0),
     ];
     for (id, name, height) in table {
@@ -3911,15 +3911,14 @@ fn next_to_the_held_card_in_the_card_gaps_or_beside_it_nothing_steps() {
 }
 
 #[test]
-fn the_step_interval_is_345_ms_on_the_new_top_and_105_ms_1_5_u_away_or_more() {
+fn drag_step_interval_is_short_enough_to_track_the_finger_without_skipping_cards() {
     let d = |y: f32| step_interval(100.0, y, U);
     let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
-    // 0.3·(1.15 − 0.8·min(1, |fy − y′| / 1.5 U)).
-    assert!(near(d(100.0), 0.345), "{}", d(100.0));
-    assert!(near(d(124.0), 0.225), "{}", d(124.0));
-    assert!(near(d(76.0), 0.225), "{}", d(76.0));
+    assert!(near(d(100.0), 0.198), "{}", d(100.0));
+    assert!(near(d(124.0), 0.114), "{}", d(124.0));
+    assert!(near(d(76.0), 0.114), "{}", d(76.0));
     for y in [148.0, 52.0, 1000.0, -1000.0] {
-        assert!(near(d(y), 0.105), "{y}: {}", d(y));
+        assert!(near(d(y), 0.072), "{y}: {}", d(y));
     }
 }
 

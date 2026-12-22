@@ -35,7 +35,7 @@
 //! control`, which adds a param it drives ([`add_target`], a final song edit and so an undo step), and a `Clear` for
 //! each ([`clear_target`]): all at its one Amount (0.0.25). Its header shows the targets' names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{
     Align2, Area, Color32, CornerRadius, Event, FontId, Id, Mesh, Order, Painter, Pos2, Rangef,
@@ -145,11 +145,11 @@ const SOUNDFONT_PORTRAIT: f32 = 15.0;
 /// desktop window 25 U or more.
 const PHONE_SIDE: f32 = 20.0;
 /// The graph strip at the top of an FX Chain card; the held effects' full module cards are stacked below it.
-const PATCHER_GRAPH_U: f32 = 2.6;
+const PATCHER_GRAPH_U: f32 = 3.75;
 
 fn patcher_graph_u(nodes: usize) -> f32 {
     let rows = nodes.saturating_add(2).div_ceil(4);
-    PATCHER_GRAPH_U + rows.saturating_sub(1) as f32 * 0.75
+    PATCHER_GRAPH_U + rows.saturating_sub(1) as f32 * 2.0
 }
 
 /// The card height of module type `type_id` in U. `None` for an unknown type.
@@ -190,7 +190,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::freq_shifter::FREQ_SHIFTER => 6.0,
         honeydew_audio::beat_gate::BEAT_GATE => 11.0,
         honeydew_audio::convolution::CONVOLUTION => 9.0,
-        honeydew_audio::wavetable::WAVETABLE => 10.0,
+        honeydew_audio::wavetable::WAVETABLE => 14.0,
         honeydew_audio::midi_out::MIDI_OUT => 5.0,
         honeydew_audio::fx_chain::FX_CHAIN => 15.0,
         _ => return None,
@@ -510,12 +510,11 @@ pub fn drag_step(top: f32, finger_y: f32, u: f32, gap: f32) -> Option<CardAction
     }
 }
 
-/// How long (s) after a step a held card does not step again, its new top at `top` and the finger at height
-/// `finger_y` (`u` per U, same unit): 0.3·(1.15 − 0.8·min(1, |finger y − top| / 1.5 U)), 345 ms on the top and 105 ms
-/// 1.5 U from it or more.
+/// How long (s) after a step before another reorder step is allowed; shorter intervals near the next slot boundary
+/// make a held drag track the finger smoothly without skipping intermediate cards.
 pub fn step_interval(top: f32, finger_y: f32, u: f32) -> f64 {
     let far = ((finger_y - top).abs() / (CARD_HEADER * u)).min(1.0);
-    0.3 * (1.15 - 0.8 * f64::from(far))
+    0.18 * (1.1 - 0.7 * f64::from(far))
 }
 
 /// The items of a card's ≡ menu.
@@ -545,6 +544,8 @@ pub enum CardAction {
     NewFromSamples,
     /// An FX Chain's `Add effect` (0.0.39): the Modules browser adds its pick into the chain, after its last effect.
     AddToChain,
+    /// Toggle the module's membership in the block-drag selection.
+    ToggleSelection,
     /// `Float`: the module in a floating window of its own, over any view (0.0.25).
     Float,
 }
@@ -623,6 +624,7 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         | CardAction::Modulate
         | CardAction::ClearMenu
         | CardAction::NewFromSamples
+        | CardAction::ToggleSelection
         | CardAction::Float => Outcome::Nothing,
         // The engine reads the key range at build.
         CardAction::SetFullRange => {
@@ -1702,8 +1704,10 @@ pub struct RackPanel {
     key_drum: Option<i32>,
     /// The sidechain menu's row last tapped: a double tap closes the menu only on that same row.
     key_last: Option<KeyRow>,
-    /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
+    /// The card held to reorder it.
     drag: Option<Drag>,
+    /// Modules selected with Shift-click or Command/Ctrl-click for block dragging.
+    selected_modules: HashSet<i32>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -1745,7 +1749,12 @@ pub struct RackPanel {
     pub tab_y: f32,
 }
 
-fn patcher_height(rack: &Rack, panel: &RackPanel, chain: i32, heights: &mut HashMap<i32, f32>) -> f32 {
+fn patcher_height(
+    rack: &Rack,
+    panel: &RackPanel,
+    chain: i32,
+    heights: &mut HashMap<i32, f32>,
+) -> f32 {
     if let Some(&height) = heights.get(&chain) {
         return height;
     }
@@ -1947,6 +1956,8 @@ impl RackPanel {
         self.panels.retain(|&(ch, id, ty), _| {
             ch != index || channel.rack.get(id).is_some_and(|m| m.type_id == ty)
         });
+        self.selected_modules
+            .retain(|id| channel.rack.get(*id).is_some());
 
         // Scrolling first: the content is placed from the new offset, by the editors' law: the controls get the touch
         // first, as they are on top.
@@ -1993,8 +2004,6 @@ impl RackPanel {
             .map(|module| {
                 if chained.contains(&module.instance_id) {
                     0.0
-                } else if held.is_some() && module.type_id != honeydew_audio::fx_chain::FX_CHAIN {
-                    CARD_HEADER
                 } else {
                     self.card_height(module)
                 }
@@ -2094,7 +2103,7 @@ impl RackPanel {
                 cx,
                 card,
                 module,
-                held.is_some(),
+                false,
                 ink,
                 if input { 1 } else { 2 },
             );
@@ -2110,6 +2119,20 @@ impl RackPanel {
             // The name label's gestures: a double tap is the menu's `Minimize` / `Maximize`, a long press holds the
             // card, and its release lets go.
             let header = edits.header;
+            let select_modifier = ui.input(|input| input.modifiers.shift || input.modifiers.command);
+            if header.tap && select_modifier {
+                if !self.selected_modules.remove(&id) {
+                    self.selected_modules.insert(id);
+                }
+            }
+            if self.selected_modules.contains(&id) {
+                ui.painter().rect_stroke(
+                    card.shrink(2.0),
+                    m.u(CARD_CORNER),
+                    Stroke::new(2.0, cx.theme.colors.accent.to_color32()),
+                    StrokeKind::Inside,
+                );
+            }
             if edits.double_tap {
                 module.minimized ^= true;
                 actions.minimized = true;
@@ -2201,9 +2224,7 @@ impl RackPanel {
         }
         let view = rack.with_min_y(header_bottom);
         self.step(ui, cx, &f, view, held_rect, &mut channel.rack, &mut actions);
-        // A hold confirmed: every card shows minimized from the next frame on, and the offset moves by the held card's
-        // top shift so that it stays put. Let go: they show as they are again, and the offset follows the held card if
-        // its new top leaves [p, p + 0.9·H].
+        // The held drag keeps cards at their normal size; only their order and smoothly animated positions change.
         let modules = &channel.rack.modules;
         let slot = |id| modules.iter().position(|m| m.instance_id == id);
         if let Some(i) = confirmed.and_then(slot) {
@@ -2354,9 +2375,21 @@ impl RackPanel {
                 && drag.started
                 && let Some(pointer) = finger
                 && let Some(chain) = drop_target(pointer)
-                && rack.move_into_chain(drag.id, chain)
             {
-                actions.replace_song = true;
+                let ids: Vec<i32> = if self.selected_modules.contains(&drag.id) {
+                    let pad = rack.get(drag.id).and_then(|module| module.pad);
+                    rack.modules
+                        .iter()
+                        .filter(|module| module.pad == pad)
+                        .filter(|module| self.selected_modules.contains(&module.instance_id))
+                        .map(|module| module.instance_id)
+                        .collect()
+                } else {
+                    vec![drag.id]
+                };
+                for id in ids {
+                    actions.replace_song |= rack.move_into_chain(id, chain);
+                }
             }
             self.drag = None;
             return;
@@ -2396,17 +2429,35 @@ impl RackPanel {
         let Some(action) = drag_step(card.top(), finger.y, m.u(1.0), gap) else {
             return;
         };
-        if self.act(rack, drag.id, action) == Outcome::ChainChanged {
-            actions.replace_song = true;
+        let mut ids: Vec<i32> = if self.selected_modules.contains(&drag.id) {
+            let pad = rack.get(drag.id).and_then(|module| module.pad);
+            rack.modules
+                .iter()
+                .filter(|module| module.pad == pad)
+                .filter(|module| self.selected_modules.contains(&module.instance_id))
+                .map(|module| module.instance_id)
+                .collect()
+        } else {
+            vec![drag.id]
+        };
+        ids.sort_by_key(|id| rack.index_of(*id).unwrap_or(usize::MAX));
+        if action == CardAction::MoveDown {
+            ids.reverse();
         }
-        // Held, every card is 1.5 U: the new layout is this pass's, slot for slot.
+        for id in ids {
+            if self.act(rack, id, action) == Outcome::ChainChanged {
+                actions.replace_song = true;
+            }
+        }
+        // The reorder layout preserves full card heights, so the moved card's new slot is still this pass's layout.
         let Some(i) = rack.index_of(drag.id) else {
             return;
         };
         let top = f.cards[i].top();
-        let (p, y) = ((self.scroll * ppp).round(), top - view.top());
-        if y < p || y > p + 0.9 * view.height() {
-            self.scroll += top / ppp - card.top();
+        let y = top / ppp - view.top();
+        if y < m.u(1.0) || y > view.height() - m.u(1.0) {
+            let max_scroll = ((f.bottom + self.scroll * ppp - rack.top()) / ppp).max(0.0);
+            self.scroll = (self.scroll + top / ppp - card.top()).clamp(0.0, max_scroll);
         }
         drag.stepped = Some((now, step_interval(top / ppp, finger.y, m.u(1.0))));
         self.drag = Some(drag);
@@ -2425,10 +2476,7 @@ impl RackPanel {
             (swap, outcome, from, rack.index_of(id))
             && from != to
         {
-            let shown = |m: &ModuleInstance| match self.drag {
-                Some(_) => CARD_HEADER,
-                None => self.card_height(m),
-            };
+            let shown = |m: &ModuleInstance| self.card_height(m);
             let (moved, other) = (&rack.modules[to], &rack.modules[from]);
             let toward = if to < from { 1.0 } else { -1.0 };
             let offsets = [
@@ -3516,13 +3564,16 @@ impl RackPanel {
         let node_fill = colors.module_fill.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);
         let cols = 4usize;
-        let gap = 3.0;
-        let w = ((rect.width() - gap * (cols as f32 + 1.0)) / cols as f32).max(48.0);
-        let h = 20.0;
-        let top = rect.top() + 25.0;
+        let unit = cx.m.u(1.0);
+        let gap = 0.35 * unit;
+        let inset = 0.35 * unit;
+        let w = ((rect.width() - 2.0 * inset - gap * (cols as f32 - 1.0)) / cols as f32)
+            .max(2.5 * unit);
+        let h = 1.0 * unit;
+        let top = rect.top() + 1.35 * unit;
         let mut nodes = vec![(
             0,
-            Rect::from_min_size(pos2(rect.left() + gap, top), vec2(w, h)),
+            Rect::from_min_size(pos2(rect.left() + inset, top), vec2(w, h)),
         )];
         for (i, &(id, _)) in members.iter().enumerate() {
             let cell = i + 1;
@@ -3532,7 +3583,7 @@ impl RackPanel {
                 id,
                 Rect::from_min_size(
                     pos2(
-                        rect.left() + gap + x as f32 * (w + gap),
+                        rect.left() + inset + x as f32 * (w + gap),
                         top + y as f32 * (h + gap),
                     ),
                     vec2(w, h),
@@ -3542,7 +3593,7 @@ impl RackPanel {
         let output_cell = members.len() + 1;
         let output_rect = Rect::from_min_size(
             pos2(
-                rect.left() + gap + (output_cell % cols) as f32 * (w + gap),
+                rect.left() + inset + (output_cell % cols) as f32 * (w + gap),
                 top + (output_cell / cols) as f32 * (h + gap),
             ),
             vec2(w, h),
@@ -3555,12 +3606,23 @@ impl RackPanel {
                 .map(|(_, r)| r.center())
         };
         for edge in &edges {
-            if let (Some(a), Some(b)) = (center(edge.from), center(edge.to)) {
+            let port = |id: i32, output: bool| {
+                nodes
+                    .iter()
+                    .find(|(node, _)| *node == id)
+                    .map(|(_, node)| {
+                    pos2(
+                        if output { node.right() } else { node.left() },
+                        node.center().y,
+                    )
+                })
+            };
+            if let (Some(a), Some(b)) = (port(edge.from, true), port(edge.to, false)) {
                 let direction = (b - a).normalized();
-                let tip = b - direction * 12.0;
-                let base = tip - direction * 7.0;
-                let wing = vec2(-direction.y, direction.x) * 3.5;
-                ui.painter().line_segment([a, tip], Stroke::new(1.5, muted));
+                let tip = b - direction * (0.18 * unit);
+                let base = tip - direction * (0.17 * unit);
+                let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
+                ui.painter().line_segment([a, tip], Stroke::new(2.0, muted));
                 ui.painter().add(Shape::convex_polygon(
                     vec![tip, base + wing, base - wing],
                     muted,
@@ -3569,9 +3631,9 @@ impl RackPanel {
             }
         }
         ui.painter().text(
-            pos2(rect.left() + 4.0, rect.top() + 7.0),
+            pos2(rect.left() + inset, rect.top() + 0.55 * unit),
             Align2::LEFT_CENTER,
-            "Drag between nodes, or tap source then destination · repeat to remove wire",
+            "INPUT / OUTPUT · Drag a port to another node to connect; drag again to remove",
             cx.m.font_id(FontSize::Pt10),
             muted,
         );
@@ -3608,8 +3670,18 @@ impl RackPanel {
                 node_rect.center(),
                 Align2::CENTER_CENTER,
                 label,
-                cx.m.font_id(FontSize::Pt10),
+                cx.m.font_id(FontSize::Pt12),
                 text,
+            );
+            ui.painter().circle_filled(
+                pos2(node_rect.left(), node_rect.center().y),
+                0.12 * unit,
+                colors.accent.to_color32(),
+            );
+            ui.painter().circle_filled(
+                pos2(node_rect.right(), node_rect.center().y),
+                0.12 * unit,
+                colors.accent.to_color32(),
             );
             let response = ui.interact(
                 node_rect,
@@ -4061,6 +4133,13 @@ impl RackPanel {
             };
             let keyed = module.takes_key();
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
+            let selecting = self.selected_modules.contains(&id);
+            items.push(PopupItem::new(
+                CardAction::ToggleSelection,
+                1,
+                6,
+                if selecting { "Unselect module" } else { "Select module" },
+            ));
             // A module floats once (0.0.26): its `Float` is dimmed while it has a window, the window's own and the side
             // rack's (0.0.30).
             if self.floating || self.floated.contains(&(channel.id, id)) {
@@ -4117,6 +4196,11 @@ impl RackPanel {
             if selected == Some(CardAction::ClearMenu) {
                 (self.clear_menu, self.clear_ask) = (Some((id, at)), None);
                 self.card_menu = None;
+            }
+            if selected == Some(CardAction::ToggleSelection) {
+                if !self.selected_modules.remove(&id) {
+                    self.selected_modules.insert(id);
+                }
             }
             if selected == Some(CardAction::SetRange) {
                 // One key-learn at a time: another card's ends.
