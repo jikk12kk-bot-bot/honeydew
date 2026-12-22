@@ -19,9 +19,7 @@ fn osc(page: usize, b: usize) -> Part {
     let id = |row: u32, n: u32| 10_000 * (page as u32 + 1) + 100 * row + n;
     vstack([
         hstack([
-            spinner(id(1, 1), "Table")
-                .p(A_TABLE + b)
-                .w(Size::U(4.0)),
+            spinner(id(1, 1), "Table").p(A_TABLE + b).w(Size::U(4.0)),
             knob(id(1, 2), "Position").p(A_POS + b),
             knob(id(1, 3), "Level").p(A_LEVEL + b),
         ])
