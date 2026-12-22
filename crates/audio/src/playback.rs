@@ -150,10 +150,20 @@ impl AudioPlayback {
         members: &[i32],
         edges: &[crate::fx_chain::FxEdge],
     ) {
-        let Some(channel) = self.channels.get_mut(channel) else { return };
-        let Some(entry) = channel.effects.iter_mut().find(|entry| entry.id == instance_id) else { return };
+        let Some(channel) = self.channels.get_mut(channel) else {
+            return;
+        };
+        let Some(entry) = channel
+            .effects
+            .iter_mut()
+            .find(|entry| entry.id == instance_id)
+        else {
+            return;
+        };
         entry.effect.set_fx_graph(members, edges);
-        if entry.effect.fx_graph_len() > 0 { channel.prepare_graph_workspace(); }
+        if entry.effect.fx_graph_len() > 0 {
+            channel.prepare_graph_workspace();
+        }
     }
 
     /// Takes over the running effects of `old`'s channel `from` (the playback this one replaces after an edit) for
@@ -190,7 +200,9 @@ impl AudioPlayback {
     /// each Patcher graph contributes its longest path (delay compensation, [`crate::mixer::Compensation`]). Its drum
     /// pads' own racks are counted apart ([`PlaybackChannel::effects_latency`]).
     pub fn channel_latency(&self, channel: usize) -> usize {
-        self.channels.get(channel).map_or(0, |c| c.latency_range(0..c.chain.min(c.effects.len())))
+        self.channels
+            .get(channel)
+            .map_or(0, |c| c.latency_range(0..c.chain.min(c.effects.len())))
     }
 
     /// Frames `channel`'s own rack still delays what its effect `instance_id` puts out: the latencies of the effects
@@ -502,14 +514,26 @@ impl PlaybackChannel {
                 } else {
                     let mut node_latencies = [(0i32, 0usize); 32];
                     for (i, entry) in node_latencies.iter_mut().take(nodes).enumerate() {
-                        let id = effects[at].effect.fx_graph_node(i).expect("valid graph node");
-                        let node_at = inner.start + effects[inner.clone()]
-                            .iter().position(|module| module.id == id).expect("graph member exists");
-                        let node_end = effects[node_at].effect.chain_span()
+                        let id = effects[at]
+                            .effect
+                            .fx_graph_node(i)
+                            .expect("valid graph node");
+                        let node_at = inner.start
+                            + effects[inner.clone()]
+                                .iter()
+                                .position(|module| module.id == id)
+                                .expect("graph member exists");
+                        let node_end = effects[node_at]
+                            .effect
+                            .chain_span()
                             .map_or(node_at + 1, |count| (node_at + 1 + count).min(inner.end));
                         *entry = (id, Self::latency_inner(effects, node_at..node_end));
                     }
-                    latency = latency.saturating_add(effects[at].effect.fx_graph_latency(&node_latencies[..nodes]));
+                    latency = latency.saturating_add(
+                        effects[at]
+                            .effect
+                            .fx_graph_latency(&node_latencies[..nodes]),
+                    );
                 }
                 at = inner.end;
             } else {

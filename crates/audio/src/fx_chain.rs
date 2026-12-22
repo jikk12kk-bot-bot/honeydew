@@ -234,20 +234,43 @@ impl ChainState {
     pub fn graph_latency(&self, latencies: &[(i32, usize)]) -> usize {
         let mut paths = [0usize; 32];
         for (at, &id) in self.graph_order.iter().take(32).enumerate() {
-            let input = self.graph.iter().filter(|edge| edge.to == id).filter_map(|edge| {
-                if edge.from == 0 { Some(0) } else {
-                    self.graph_order.iter().position(|&source| source == edge.from)
-                        .and_then(|source| (source < at).then_some(paths[source]))
-                }
-            }).max().unwrap_or(0);
-            let own = latencies.iter().find(|(node, _)| *node == id).map_or(0, |(_, frames)| *frames);
+            let input = self
+                .graph
+                .iter()
+                .filter(|edge| edge.to == id)
+                .filter_map(|edge| {
+                    if edge.from == 0 {
+                        Some(0)
+                    } else {
+                        self.graph_order
+                            .iter()
+                            .position(|&source| source == edge.from)
+                            .and_then(|source| (source < at).then_some(paths[source]))
+                    }
+                })
+                .max()
+                .unwrap_or(0);
+            let own = latencies
+                .iter()
+                .find(|(node, _)| *node == id)
+                .map_or(0, |(_, frames)| *frames);
             paths[at] = input.saturating_add(own);
         }
-        self.graph.iter().filter(|edge| edge.to == -1).filter_map(|edge| {
-            if edge.from == 0 { Some(0) } else {
-                self.graph_order.iter().position(|&source| source == edge.from).map(|source| paths[source])
-            }
-        }).max().unwrap_or(0)
+        self.graph
+            .iter()
+            .filter(|edge| edge.to == -1)
+            .filter_map(|edge| {
+                if edge.from == 0 {
+                    Some(0)
+                } else {
+                    self.graph_order
+                        .iter()
+                        .position(|&source| source == edge.from)
+                        .map(|source| paths[source])
+                }
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn graph_node(&self, index: usize) -> Option<i32> {
