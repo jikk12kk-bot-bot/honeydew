@@ -76,7 +76,9 @@ pub(in crate::panels) fn panel() -> Panel {
             hstack([a1, a2, a3, a4])
                 .h(Size::U(2.5))
                 .margins(0.0, 0.25, 0.0, 0.25),
-            text(40_002, "Modulation envelope").h(Size::U(0.75)).ml(0.35),
+            text(40_002, "Modulation envelope")
+                .h(Size::U(0.75))
+                .ml(0.35),
             hstack([m1, m2, m3, m4, knob(40_300, "Env > Pos").p(ENV_POS)])
                 .h(Size::U(2.5))
                 .margins(0.0, 0.25, 0.0, 0.25),
