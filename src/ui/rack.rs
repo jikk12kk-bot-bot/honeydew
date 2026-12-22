@@ -3600,10 +3600,7 @@ impl RackPanel {
         };
         for edge in &edges {
             let port = |id: i32, output: bool| {
-                nodes
-                    .iter()
-                    .find(|(node, _)| *node == id)
-                    .map(|(_, node)| {
+                nodes.iter().find(|(node, _)| *node == id).map(|(_, node)| {
                     pos2(
                         if output { node.right() } else { node.left() },
                         node.center().y,
