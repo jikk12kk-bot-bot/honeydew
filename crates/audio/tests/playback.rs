@@ -436,7 +436,7 @@ fn an_fx_chain_routes_parallel_nodes_and_sums_their_outputs() {
     };
     let (serial, parallel) = (render(false), render(true));
     assert!(
-        parallel > serial + 0.01,
+        parallel > serial * 1.5,
         "parallel paths sum their outputs: {parallel} vs {serial}"
     );
 }

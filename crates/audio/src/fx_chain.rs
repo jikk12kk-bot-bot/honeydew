@@ -287,27 +287,27 @@ impl ChainState {
             return false;
         };
         let frames = input[0].len().min(8192);
-        for side in 0..2 {
-            self.graph_work[side][..frames].fill(0.0);
+        for work in &mut self.graph_work {
+            work[..frames].fill(0.0);
         }
         for edge in self.graph.iter().filter(|edge| edge.to == id) {
             if edge.from == 0 {
-                for side in 0..2 {
-                    for i in 0..frames {
-                        self.graph_work[side][i] += input[side][i];
+                for (work, source) in self.graph_work.iter_mut().zip(input.iter()) {
+                    for (out, &sample) in work[..frames].iter_mut().zip(source[..frames].iter()) {
+                        *out += sample;
                     }
                 }
             } else if let Some(source) = self.graph_members.iter().position(|&n| n == edge.from) {
-                for side in 0..2 {
-                    for i in 0..frames {
-                        self.graph_work[side][i] += self.graph_buffers[source][side][i];
+                for (work, samples) in self.graph_work.iter_mut().zip(&self.graph_buffers[source]) {
+                    for (out, &sample) in work[..frames].iter_mut().zip(samples[..frames].iter()) {
+                        *out += sample;
                     }
                 }
             }
         }
         // `node` is checked above; silence the output before processing it.
-        for side in 0..2 {
-            self.graph_buffers[node][side][..frames].fill(0.0);
+        for side in &mut self.graph_buffers[node] {
+            side[..frames].fill(0.0);
         }
         true
     }
@@ -320,27 +320,27 @@ impl ChainState {
     pub fn graph_store(&mut self, id: i32, output: [&[f32]; 2]) {
         if let Some(index) = self.graph_members.iter().position(|&n| n == id) {
             let frames = output[0].len().min(8192);
-            for side in 0..2 {
-                self.graph_buffers[index][side][..frames].copy_from_slice(&output[side][..frames]);
+            for (buffer, source) in self.graph_buffers[index].iter_mut().zip(output.iter()) {
+                buffer[..frames].copy_from_slice(&source[..frames]);
             }
         }
     }
 
     pub fn graph_output(&self, output: [&mut [f32]; 2]) {
         let frames = output[0].len().min(8192);
-        for side in 0..2 {
-            output[side][..frames].fill(0.0);
+        for side in &mut output {
+            side[..frames].fill(0.0);
         }
         for edge in self.graph.iter().filter(|edge| edge.to == -1) {
             if let Some(index) = self.graph_members.iter().position(|&n| n == edge.from) {
-                for side in 0..2 {
-                    for i in 0..frames {
-                        output[side][i] += self.graph_buffers[index][side][i];
+                for (out, source) in output.iter_mut().zip(&self.graph_buffers[index]) {
+                    for (dst, &sample) in out[..frames].iter_mut().zip(source[..frames].iter()) {
+                        *dst += sample;
                     }
                 }
             } else if edge.from == 0 {
-                for side in 0..2 {
-                    output[side][..frames].copy_from_slice(&self.graph_work[side][..frames]);
+                for (out, source) in output.iter_mut().zip(&self.graph_work) {
+                    out[..frames].copy_from_slice(&source[..frames]);
                 }
             }
         }
