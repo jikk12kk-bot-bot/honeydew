@@ -248,7 +248,9 @@ impl Rack {
             .into_iter()
             .max()
             .map_or(from.min(self.modules.len()), |end| {
-                (end + 1).saturating_sub(usize::from(from <= end)).min(self.modules.len())
+                (end + 1)
+                    .saturating_sub(usize::from(from <= end))
+                    .min(self.modules.len())
             });
         self.modules.insert(at, module);
         for (_, members) in &mut held {
