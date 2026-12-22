@@ -615,7 +615,10 @@ mod tests {
         assert_eq!(graph_members(&r, inner), [held, move_me, after_b]);
         assert_eq!(graph_members(&r, outer), [inner, after_a]);
         assert!(!r.move_into_chain(move_me, inner), "already held");
-        assert!(!r.move_into_chain(move_me, after_a), "target is not a chain");
+        assert!(
+            !r.move_into_chain(move_me, after_a),
+            "target is not a chain"
+        );
         assert!(!r.move_into_chain(held, 999), "missing target");
     }
 
