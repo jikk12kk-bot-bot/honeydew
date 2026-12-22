@@ -3494,18 +3494,16 @@ impl RackPanel {
             if response.drag_started() {
                 self.patcher_pick = Some(id);
             }
-            if response.dragged() {
-                if let (Some(from), Some(pointer)) =
+            if response.dragged()
+                && let (Some(from), Some(pointer)) =
                     (self.patcher_pick, response.interact_pointer_pos())
-                {
-                    if let Some(start) = center(from) {
-                        ui.painter().line_segment(
-                            [start, pointer],
-                            Stroke::new(2.0, colors.accent.to_color32()),
-                        );
-                        ui.ctx().request_repaint();
-                    }
-                }
+                && let Some(start) = center(from)
+            {
+                ui.painter().line_segment(
+                    [start, pointer],
+                    Stroke::new(2.0, colors.accent.to_color32()),
+                );
+                ui.ctx().request_repaint();
             }
             if response.drag_stopped() {
                 let from = self.patcher_pick.take();
