@@ -2111,7 +2111,8 @@ impl RackPanel {
             // The name label's gestures: a double tap is the menu's `Minimize` / `Maximize`, a long press holds the
             // card, and its release lets go.
             let header = edits.header;
-            let select_modifier = ui.input(|input| input.modifiers.shift || input.modifiers.command);
+            let select_modifier =
+                ui.input(|input| input.modifiers.shift || input.modifiers.command);
             if header.tap && select_modifier {
                 if !self.selected_modules.remove(&id) {
                     self.selected_modules.insert(id);
