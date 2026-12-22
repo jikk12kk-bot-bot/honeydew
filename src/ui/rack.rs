@@ -3777,7 +3777,15 @@ impl RackPanel {
                 let Some(module) = rack.get_mut(id) else {
                     continue;
                 };
-                let edits = self.card(ui, cx, child_rect, module, held.is_some(), ink, channel_kind);
+                let edits = self.card(
+                    ui,
+                    cx,
+                    child_rect,
+                    module,
+                    false,
+                    ink,
+                    channel_kind,
+                );
                 if edits.double_tap {
                     module.minimized ^= true;
                     actions.minimized = true;
