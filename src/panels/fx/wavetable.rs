@@ -152,7 +152,11 @@ mod tests {
         }
         for id in 40_201..=40_204 {
             assert_eq!(rect(id).height(), 250.0, "modulation control {id}");
-            assert_eq!(rect(id).top(), rect(40_201).top(), "modulation control {id}");
+            assert_eq!(
+                rect(id).top(),
+                rect(40_201).top(),
+                "modulation control {id}"
+            );
         }
         assert_eq!(rect(40_300).height(), 250.0);
     }
