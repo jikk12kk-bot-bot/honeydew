@@ -32,7 +32,14 @@ jobs:
       - name: System libraries
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libclang-dev
       - name: Format Rust workspace
-        run: cargo fmt --all
+        shell: bash
+        run: |
+          set +e
+          cargo fmt --all 2>&1 | tee /tmp/rustfmt.log
+          result=${PIPESTATUS[0]}
+          echo "cargo fmt exit: $result"
+          exit "$result"
+        continue-on-error: true
       - name: Save rustfmt changes
         shell: bash
         run: git diff --binary > /tmp/rustfmt.patch
