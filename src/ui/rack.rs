@@ -4258,9 +4258,7 @@ impl RackPanel {
                 (self.clear_menu, self.clear_ask) = (Some((id, at)), None);
                 self.card_menu = None;
             }
-            if selected == Some(CardAction::ToggleSelection)
-                && !self.selected_modules.remove(&id)
-            {
+            if selected == Some(CardAction::ToggleSelection) && !self.selected_modules.remove(&id) {
                 self.selected_modules.insert(id);
             }
             if selected == Some(CardAction::SetRange) {
