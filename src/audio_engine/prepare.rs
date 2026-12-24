@@ -261,6 +261,45 @@ fn notes(
     if kit.is_some_and(|kit| !kit.slots.is_empty()) {
         note_actions(&input, KIT, channel, sample_rate, tempo_bpm, actions)?;
     }
+    let midi_edges = song.channels[channel]
+        .rack
+        .chains_held()
+        .into_iter()
+        .find_map(|(chain, _)| {
+            let module = song.channels[channel].rack.get(chain)?;
+            let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
+            (!edges.is_empty()).then_some(edges)
+        });
+    if let Some(edges) = midi_edges {
+        for &(instrument_id, _) in instruments {
+            let Some(path) = crate::song::fx_chains::midi_path(&edges, instrument_id) else {
+                continue;
+            };
+            let effects = song.channels[channel]
+                .rack
+                .chain(None)
+                .filter(|module| {
+                    (47..=51).contains(&module.type_id) && path.contains(&module.instance_id)
+                })
+                .map(|module| note_effect(song, channel, module, end_beat))
+                .collect::<Result<Vec<_>, _>>()?;
+            let rack = note_rack(song, effects, sample_rate)?;
+            let mut traced = Vec::new();
+            let events = rack
+                .process_events_traced(0.0, end_beat, f64::from(tempo_bpm), &input, &mut traced)
+                .map_err(EngineError::Notes)?;
+            add_traces(traces, channel, traced);
+            note_actions(
+                &events,
+                instrument_id,
+                channel,
+                sample_rate,
+                tempo_bpm,
+                actions,
+            )?;
+        }
+        return Ok(());
+    }
     let mut effects = Vec::new();
     // The list after the first `stage.0` note effects.
     let mut stage = (usize::MAX, Vec::new());

@@ -468,7 +468,7 @@ pub enum InsertAt {
     /// `Replace` the module with this instance id: it goes, and the pick takes its place. [`InsertAt::End`] if it is
     /// gone.
     Replace(i32),
-    /// An FX Chain's `Add effect` (0.0.39): into the chain with this instance id, after the last effect it holds.
+    /// A Patcher Chain's `Add node`: into the chain with this id, after the last audio effect it holds.
     /// [`InsertAt::End`] if it is gone.
     Into(i32),
     /// Below the module with this instance id as a paste's next module goes: it joins only the FX Chains holding that

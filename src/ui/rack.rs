@@ -542,7 +542,7 @@ pub enum CardAction {
     ClearMenu,
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
-    /// An FX Chain's `Add effect` (0.0.39): the Modules browser adds its pick into the chain, after its last effect.
+    /// An FX Chain's `Add node`: the Modules browser adds a compatible module at the chain's end.
     AddToChain,
     /// Toggle the module's membership in the block-drag selection.
     ToggleSelection,
@@ -962,9 +962,9 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
             (!full).then_some((SetFullRange, 0, 5, "Set Full Range")),
         ),
         None if keyed => (Some((Sidechain, 0, 4, "Sidechain")), None),
-        // An FX Chain's effects go in from here, or by a drag onto it (0.0.39).
+        // Patcher Chain nodes are inserted from the canvas or dragged onto it.
         None if type_id == honeydew_audio::fx_chain::FX_CHAIN => {
-            (Some((AddToChain, 0, 4, "Add effect")), None)
+            (Some((AddToChain, 0, 4, "Add node")), None)
         }
         None => (None, None),
     };
@@ -1718,12 +1718,16 @@ pub struct RackPanel {
     own_pads: Vec<(u32, String)>,
     /// Members of each FX Chain, refreshed from the song before drawing its node canvas.
     patcher_members: HashMap<i32, Vec<(i32, String)>>,
+    /// MIDI-capable nodes, separated from the audio graph on the same canvas.
+    patcher_midi_members: HashMap<i32, HashSet<i32>>,
     /// Canvas and optional single-node inspector heights per FX Chain.
     patcher_heights: HashMap<i32, f32>,
     /// This frame's visible FX Chain card rects, including nested chains, for drag-and-drop targets.
     patcher_rects: HashMap<i32, Rect>,
     /// First output endpoint picked while drawing a Patcher wire.
     patcher_pick: Option<i32>,
+    /// Whether the graph editor currently shows the MIDI/note domain rather than the audio domain.
+    patcher_midi: bool,
     /// The module node currently being moved on the canvas.
     patcher_drag: Option<i32>,
     /// The single node whose full controls are shown in the canvas inspector.
@@ -1764,7 +1768,7 @@ fn patcher_height(
     if let Some(&height) = heights.get(&chain) {
         return height;
     }
-    let members = crate::song::fx_chains::graph_members(rack, chain);
+    let members = crate::song::fx_chains::patcher_nodes(rack, chain);
     // One roomy canvas, plus at most one selected module inspector; modules are not rendered as a second stacked rack.
     let graph = patcher_graph_u(members.len());
     let inspector = panel
@@ -1979,7 +1983,7 @@ impl RackPanel {
         self.patcher_members = held_chains
             .iter()
             .map(|(chain, _)| {
-                let named = crate::song::fx_chains::graph_members(&channel.rack, *chain)
+                let named = crate::song::fx_chains::patcher_nodes(&channel.rack, *chain)
                     .into_iter()
                     .filter_map(|id| {
                         channel
@@ -1989,6 +1993,17 @@ impl RackPanel {
                     })
                     .collect();
                 (*chain, named)
+            })
+            .collect();
+        self.patcher_midi_members = held_chains
+            .iter()
+            .map(|(chain, _)| {
+                (
+                    *chain,
+                    crate::song::fx_chains::midi_nodes(&channel.rack, *chain)
+                        .into_iter()
+                        .collect(),
+                )
             })
             .collect();
         let mut patcher_heights = HashMap::new();
@@ -3526,19 +3541,49 @@ impl RackPanel {
         use eframe::egui::{Align2, Sense};
         use honeydew_audio::fx_chain::FxEdge;
 
-        let members = self
+        let mode_rect = Rect::from_min_size(
+            pos2(rect.right() - 6.0 * cx.m.u(1.0), rect.top() + 0.2 * cx.m.u(1.0)),
+            vec2(5.6 * cx.m.u(1.0), 1.0 * cx.m.u(1.0)),
+        );
+        if ui
+            .put(
+                mode_rect,
+                eframe::egui::Button::new(if self.patcher_midi { "MIDI" } else { "AUDIO" }),
+            )
+            .clicked()
+        {
+            self.patcher_midi = !self.patcher_midi;
+            self.patcher_pick = None;
+        }
+        let all_members = self
             .patcher_members
             .get(&module.instance_id)
             .cloned()
             .unwrap_or_default();
+        let all_ids: Vec<i32> = all_members.iter().map(|(id, _)| *id).collect();
+        let midi_ids = self
+            .patcher_midi_members
+            .get(&module.instance_id)
+            .cloned()
+            .unwrap_or_default();
+        let members: Vec<_> = all_members
+            .into_iter()
+            .filter(|(id, _)| midi_ids.contains(id) == self.patcher_midi)
+            .collect();
         let member_ids: Vec<i32> = members.iter().map(|(id, _)| *id).collect();
-        let mut edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
+        let mut edges = if self.patcher_midi {
+            crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref())
+        } else {
+            crate::song::fx_chains::graph(module.file.custom_data.as_deref())
+        };
         let stale = edges.iter().any(|edge| {
             (edge.from != 0 && !member_ids.contains(&edge.from))
                 || (edge.to != -1 && !member_ids.contains(&edge.to))
         });
-        if edges.is_empty() || stale {
+        if stale {
             edges.clear();
+        }
+        if !self.patcher_midi && edges.is_empty() {
             let mut previous = 0;
             for &id in &member_ids {
                 edges.push(FxEdge {
@@ -3580,7 +3625,7 @@ impl RackPanel {
                 .entry(id)
                 .or_insert(pos2(0.27 + col as f32 * 0.28, 0.08 + row as f32 * 0.4));
         }
-        positions.retain(|id, _| *id == 0 || *id == -1 || member_ids.contains(id));
+        positions.retain(|id, _| *id == 0 || *id == -1 || all_ids.contains(id));
         let mut nodes = Vec::with_capacity(members.len() + 2);
         for id in std::iter::once(0)
             .chain(member_ids.iter().copied())
@@ -3716,7 +3761,7 @@ impl RackPanel {
                     .get(&key)
                     .into_iter()
                     .flat_map(|positions| positions.iter())
-                    .filter(|(node, _)| member_ids.contains(*node))
+                    .filter(|(node, _)| all_ids.contains(*node))
                     .map(
                         |(&instance_id, position)| crate::song::fx_chains::NodePosition {
                             instance_id,
@@ -3791,7 +3836,11 @@ impl RackPanel {
         if let Some((from, to)) = requested_wire
             && honeydew_audio::fx_chain::toggle_edge(&member_ids, &mut edges, from, to)
         {
-            crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
+            if self.patcher_midi {
+                crate::song::fx_chains::store_midi_graph(&mut module.file.custom_data, &edges);
+            } else {
+                crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
+            }
             edits.stored = true;
             edits.cleared = true;
         }
@@ -3830,7 +3879,7 @@ impl RackPanel {
         };
         let parent_height = self.card_height(parent);
         let content = content_rect(parent_rect * ppp, parent_height, u) / ppp;
-        let members = crate::song::fx_chains::graph_members(rack, chain);
+        let members = crate::song::fx_chains::patcher_nodes(rack, chain);
         let mut y = content.top() + (patcher_graph_u(members.len()) * u + card_gap(u)) / ppp;
         let chained_ids = chained(rack);
         for id in members {

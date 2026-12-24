@@ -32,6 +32,7 @@ pub type Held = Vec<(i32, Vec<i32>)>;
 /// App-owned CSTM trailers, separate from FL Studio Mobile's settings payload.
 const GRAPH_TAG: &[u8; 4] = b"HFXG";
 const LAYOUT_TAG: &[u8; 4] = b"HFXP";
+const MIDI_TAG: &[u8; 4] = b"HFXM";
 
 /// A node's normalized top-left position in its patcher canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,7 +44,7 @@ pub struct NodePosition {
 
 fn payload<'a>(blob: &'a [u8], tag: &[u8; 4], stride: usize) -> Option<&'a [u8]> {
     let at = blob.windows(4).rposition(|window| window == tag)?;
-    let end = [GRAPH_TAG, LAYOUT_TAG]
+    let end = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG]
         .into_iter()
         .filter(|other| *other != tag)
         .filter_map(|other| blob[at + 4..].windows(4).position(|window| window == other))
@@ -57,7 +58,7 @@ fn payload<'a>(blob: &'a [u8], tag: &[u8; 4], stride: usize) -> Option<&'a [u8]>
 }
 
 fn strip_app_trailers(data: &mut Vec<u8>) {
-    let at = [GRAPH_TAG, LAYOUT_TAG]
+    let at = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG]
         .into_iter()
         .filter_map(|tag| data.windows(4).rposition(|window| window == tag))
         .min();
@@ -78,6 +79,45 @@ pub fn graph(blob: Option<&[u8]>) -> Vec<honeydew_audio::fx_chain::FxEdge> {
             to: i32::from_le_bytes(pair[4..].try_into().expect("four bytes")),
         })
         .collect()
+}
+
+/// Reads the note-routing wires of a Patcher canvas; empty means legacy channel MIDI routing.
+pub fn midi_graph(blob: Option<&[u8]>) -> Vec<honeydew_audio::fx_chain::FxEdge> {
+    let Some(bytes) = blob.and_then(|blob| payload(blob, MIDI_TAG, 8)) else {
+        return Vec::new();
+    };
+    bytes
+        .chunks_exact(8)
+        .map(|pair| honeydew_audio::fx_chain::FxEdge {
+            from: i32::from_le_bytes(pair[..4].try_into().expect("four bytes")),
+            to: i32::from_le_bytes(pair[4..].try_into().expect("four bytes")),
+        })
+        .collect()
+}
+
+/// The MIDI graph path from input node `0` to `target`, including note-effect and instrument node ids.
+pub fn midi_path(edges: &[honeydew_audio::fx_chain::FxEdge], target: i32) -> Option<Vec<i32>> {
+    let mut queue = std::collections::VecDeque::from([0]);
+    let mut previous = HashMap::from([(0, 0)]);
+    while let Some(node) = queue.pop_front() {
+        if node == target {
+            let mut path = vec![node];
+            let mut at = node;
+            while at != 0 {
+                at = *previous.get(&at)?;
+                path.push(at);
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for edge in edges.iter().filter(|edge| edge.from == node) {
+            if !previous.contains_key(&edge.to) {
+                previous.insert(edge.to, node);
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    None
 }
 
 /// Reads valid saved node positions; malformed coordinates are ignored.
@@ -104,6 +144,7 @@ fn store_graph_and_positions(
     blob: &mut Option<Vec<u8>>,
     edges: &[honeydew_audio::fx_chain::FxEdge],
     positions: &[NodePosition],
+    midi_edges: &[honeydew_audio::fx_chain::FxEdge],
 ) {
     let data = blob.get_or_insert_with(Vec::new);
     strip_app_trailers(data);
@@ -115,6 +156,15 @@ fn store_graph_and_positions(
             data.extend_from_slice(&position.instance_id.to_le_bytes());
             data.extend_from_slice(&position.x.clamp(0.0, 1.0).to_le_bytes());
             data.extend_from_slice(&position.y.clamp(0.0, 1.0).to_le_bytes());
+        }
+    }
+    let midi_edges = &midi_edges[..midi_edges.len().min(usize::from(u16::MAX))];
+    if !midi_edges.is_empty() {
+        data.extend_from_slice(MIDI_TAG);
+        data.extend_from_slice(&(midi_edges.len() as u16).to_le_bytes());
+        for edge in midi_edges {
+            data.extend_from_slice(&edge.from.to_le_bytes());
+            data.extend_from_slice(&edge.to.to_le_bytes());
         }
     }
     let edges = &edges[..edges.len().min(usize::from(u16::MAX))];
@@ -131,13 +181,22 @@ fn store_graph_and_positions(
 /// Writes graph wiring without changing the module's existing CSTM payload or node layout.
 pub fn store_graph(blob: &mut Option<Vec<u8>>, edges: &[honeydew_audio::fx_chain::FxEdge]) {
     let positions = graph_positions(blob.as_deref());
-    store_graph_and_positions(blob, edges, &positions);
+    let midi_edges = midi_graph(blob.as_deref());
+    store_graph_and_positions(blob, edges, &positions, &midi_edges);
 }
 
 /// Persists free node positions with the current wiring and without touching the original CSTM payload.
 pub fn store_graph_positions(blob: &mut Option<Vec<u8>>, positions: &[NodePosition]) {
     let edges = graph(blob.as_deref());
-    store_graph_and_positions(blob, &edges, positions);
+    let midi_edges = midi_graph(blob.as_deref());
+    store_graph_and_positions(blob, &edges, positions, &midi_edges);
+}
+
+/// Writes Patcher MIDI edges without touching saved audio wires or node positions.
+pub fn store_midi_graph(blob: &mut Option<Vec<u8>>, midi_edges: &[honeydew_audio::fx_chain::FxEdge]) {
+    let edges = graph(blob.as_deref());
+    let positions = graph_positions(blob.as_deref());
+    store_graph_and_positions(blob, &edges, &positions, midi_edges);
 }
 
 /// The direct nodes held by `chain`, treating a nested FX Chain and its own contents as one parent-graph node.
@@ -156,6 +215,34 @@ pub fn graph_members(rack: &Rack, chain: i32) -> Vec<i32> {
         }
     }
     nodes
+}
+
+/// The non-audio nodes available in a Patcher MIDI canvas: instruments and note effects on the same rack/pad.
+pub fn midi_nodes(rack: &Rack, chain: i32) -> Vec<i32> {
+    let Some(pad) = rack.get(chain).map(|module| module.pad) else {
+        return Vec::new();
+    };
+    rack.modules
+        .iter()
+        .filter(|module| module.pad == pad)
+        .filter(|module| {
+            params::module_spec(module.type_id)
+                .is_some_and(|spec| matches!(spec.role, Role::NoteEffect | Role::Instrument))
+        })
+        .map(|module| module.instance_id)
+        .collect()
+}
+
+/// All canvas nodes of `chain`, in rack order: held audio nodes plus its rack's instruments/note effects.
+pub fn patcher_nodes(rack: &Rack, chain: i32) -> Vec<i32> {
+    let mut nodes = graph_members(rack, chain);
+    nodes.extend(midi_nodes(rack, chain));
+    nodes
+}
+
+/// Whether `id` is a MIDI/note node rather than an audio effect node.
+pub fn is_midi_node(rack: &Rack, chain: i32, id: i32) -> bool {
+    midi_nodes(rack, chain).contains(&id)
 }
 
 /// What a module inserted joins ([`Rack::insert_held`]).
@@ -401,6 +488,15 @@ impl Rack {
                     })
                 })
                 .collect();
+            let mapped_midi: Vec<_> = midi_graph(custom_data)
+                .into_iter()
+                .filter_map(|edge| {
+                    Some(honeydew_audio::fx_chain::FxEdge {
+                        from: if edge.from == 0 { 0 } else { remap(edge.from)? },
+                        to: if edge.to == -1 { -1 } else { remap(edge.to)? },
+                    })
+                })
+                .collect();
             let mapped_positions: Vec<_> = graph_positions(custom_data)
                 .into_iter()
                 .filter_map(|position| {
@@ -415,6 +511,7 @@ impl Rack {
                     &mut module.file.custom_data,
                     &mapped_edges,
                     &mapped_positions,
+                    &mapped_midi,
                 );
             }
             held.retain(|(c, _)| *c != chain_id);
@@ -738,11 +835,19 @@ mod tests {
             honeydew_audio::fx_chain::FxEdge { from: 0, to: 101 },
             honeydew_audio::fx_chain::FxEdge { from: 101, to: -1 },
         ];
+        let midi_edges = [
+            honeydew_audio::fx_chain::FxEdge { from: 0, to: 501 },
+            honeydew_audio::fx_chain::FxEdge { from: 501, to: -1 },
+        ];
         let mut blob = Some(vec![1, 2, 3, 4]);
         store_graph(&mut blob, &edges);
+        store_midi_graph(&mut blob, &midi_edges);
         let saved = blob.clone().unwrap();
         assert_eq!(&saved[..4], &[1, 2, 3, 4]);
         assert_eq!(graph(blob.as_deref()), edges.to_vec());
+        assert_eq!(midi_graph(blob.as_deref()), midi_edges.to_vec());
+        assert_eq!(midi_path(&midi_edges, 501), Some(vec![0, 501]));
+        assert_eq!(midi_path(&midi_edges, 502), None);
         let positions = [NodePosition {
             instance_id: 101,
             x: 0.25,
@@ -751,8 +856,10 @@ mod tests {
         store_graph_positions(&mut blob, &positions);
         assert_eq!(graph(blob.as_deref()), edges.to_vec());
         assert_eq!(graph_positions(blob.as_deref()), positions.to_vec());
+        assert_eq!(midi_graph(blob.as_deref()), midi_edges.to_vec());
         store_graph(&mut blob, &[]);
         assert!(graph(blob.as_deref()).is_empty());
+        assert_eq!(midi_graph(blob.as_deref()), midi_edges.to_vec());
         assert_eq!(graph_positions(blob.as_deref()), positions.to_vec());
         assert!(blob.unwrap().starts_with(&[1, 2, 3, 4]));
         assert!(graph(Some(b"HFXG\x04\x00")).is_empty());
@@ -778,6 +885,13 @@ mod tests {
         store_graph(
             &mut source.get_mut(source_ids[0]).unwrap().file.custom_data,
             &wires,
+        );
+        store_midi_graph(
+            &mut source.get_mut(source_ids[0]).unwrap().file.custom_data,
+            &[honeydew_audio::fx_chain::FxEdge {
+                from: 0,
+                to: source_ids[1],
+            }],
         );
         let positions = [
             NodePosition {
@@ -827,6 +941,20 @@ mod tests {
                     .as_deref()
             ),
             mapped
+        );
+        assert_eq!(
+            midi_graph(
+                target
+                    .get(new_ids[0].unwrap())
+                    .unwrap()
+                    .file
+                    .custom_data
+                    .as_deref()
+            ),
+            [honeydew_audio::fx_chain::FxEdge {
+                from: 0,
+                to: new_ids[1].unwrap(),
+            }]
         );
         assert_eq!(
             graph_positions(
