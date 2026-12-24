@@ -62,7 +62,12 @@ pub fn toggle_edge(members: &[i32], edges: &mut Vec<FxEdge>, from: i32, to: i32)
             return false;
         }
         if seen.insert(node) {
-            pending.extend(edges.iter().filter(|edge| edge.from == node).map(|edge| edge.to));
+            pending.extend(
+                edges
+                    .iter()
+                    .filter(|edge| edge.from == node)
+                    .map(|edge| edge.to),
+            );
         }
     }
     edges.push(FxEdge { from, to });

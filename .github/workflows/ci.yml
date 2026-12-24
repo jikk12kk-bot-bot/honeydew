@@ -107,6 +107,8 @@ jobs:
           exit "$result"
       - name: Content tool
         run: cargo test --manifest-path tools/content-build/Cargo.toml
+      - name: Debug build
+        run: cargo build --workspace
 
   native-multicore:
     strategy:
