@@ -107,6 +107,8 @@ pub enum Overlay {
     CtrlMenu,
     /// A channel's rack.
     Rack(usize),
+    /// The dedicated Patcher page for FX Chain `chain` on `channel`.
+    Patcher { channel: usize, chain: i32 },
     /// The Modules browser, adding to `channel`'s rack at `at`.
     ModulesBrowser { channel: usize, at: InsertAt },
     /// A message in the popup style: header `lines`, then `OK`, or the two choices of `confirm`
@@ -811,6 +813,14 @@ impl Slots {
                     nav
                 })
             }
+            Overlay::Patcher { channel, chain } => rack::show_patcher(
+                &mut self.rack,
+                ui,
+                app,
+                *channel,
+                *chain,
+                &mut self.clipboard,
+            ),
             // On the rack the rack shows: a drum pad's own, else the channel's ([`rack::State::pad`]).
             Overlay::ModulesBrowser { channel, at } => {
                 let pad = self.rack.pad_of(*channel);
@@ -1258,6 +1268,7 @@ fn covered_by(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui, windows: b
     }
     overlays.iter().any(|o| match o {
         Overlay::Rack(_) => regions.rack.contains(at),
+        Overlay::Patcher { .. } => regions.area.contains(at),
         Overlay::KeyboardSettings => false,
         // Performance mode's pads cover the content area; the transport and the keys stay the app's.
         Overlay::Perform => regions.area.contains(at),
@@ -1304,7 +1315,7 @@ pub fn panel_in_front(overlays: &[Overlay]) -> bool {
     let over = |o: &&Overlay| {
         !matches!(
             o,
-            Overlay::Rack(_) | Overlay::KeyboardSettings | Overlay::Displayer
+            Overlay::Rack(_) | Overlay::Patcher { .. } | Overlay::KeyboardSettings | Overlay::Displayer
         )
     };
     let picker = |o: &Overlay| {

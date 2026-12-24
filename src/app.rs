@@ -2088,12 +2088,16 @@ impl HoneydewApp {
             let start = t.start_tick as f64;
             // A running take's bar ends at the playhead, the engine's song position, with no latency offset. Right
             // after a loop wrap the playhead is behind it until the recorder sees the next take: that frame it ends
-            // where its frames reach.
+            // where its frames reach. Audio input is retained in the take file, but the live bar follows the punch
+            // interval just like the finalized clip.
             let end = match t.running() && tick as f64 >= start {
                 true => tick as f64,
                 false => start + t.ticks,
             };
-            made.then_some(LiveTake {
+            let (start, end) = self.song.punch.map_or((start, end), |(punch_in, punch_out)| {
+                (start.max(f64::from(punch_in)), end.min(f64::from(punch_out)))
+            });
+            (made && end > start).then_some(LiveTake {
                 channel,
                 lane: t.lane,
                 start,

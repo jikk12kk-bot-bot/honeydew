@@ -316,15 +316,31 @@ impl Recorder {
         let closed = self.poll(song, self.tempo).and(self.end_takes());
         let (b, rate) = (song.time_sig.bar_beats(), f64::from(self.rate()));
         let (tempo, punch) = (song.tempo_bpm, song.punch);
+        let mut empty_new_lanes = Vec::new();
         for take in self.takes.iter().filter(|t| t.frames > 0) {
             let Some(channel) = song.channels.iter_mut().find(|c| c.id == take.channel_id) else {
                 continue;
             };
-            let mut lane = pick_lane(channel, take.start_tick, &[]);
-            let added = (channel.lanes.get(lane)).is_none_or(|l| l.kind != LaneKind::Audio);
-            if added {
-                lane = channel.add_lane(LaneKind::Audio);
+            let first_new = channel.new_lane_index();
+            // `begin` reserves a distinct lane for each overlapping loop pass. Keep that reservation at finalization:
+            // punch-in may shift the earlier clip's visible start, making its original take start look falsely free.
+            let mut lane = take.lane;
+            while channel.new_lane_index() <= lane {
+                let added_at = channel.add_lane(LaneKind::Audio);
+                empty_new_lanes.push((take.channel_id, added_at));
             }
+            if !channel
+                .lanes
+                .get(lane)
+                .is_some_and(|track| track.kind == LaneKind::Audio)
+            {
+                lane = pick_lane(channel, take.start_tick, &[]);
+                while channel.new_lane_index() <= lane {
+                    let added_at = channel.add_lane(LaneKind::Audio);
+                    empty_new_lanes.push((take.channel_id, added_at));
+                }
+            }
+            let added = lane >= first_new;
             let at = lane;
             let name = (take.path.file_stem().unwrap_or_default())
                 .to_string_lossy()
@@ -350,10 +366,22 @@ impl Recorder {
             let (id, end) = (clip.id, take.start_tick as f64 + clip.visible_ticks());
             if let Some(punch) = punch {
                 punch_in_out(lane, id, (take.start_tick, end), punch);
-                // A take wholly outside the range leaves no lane of its own either.
-                if added && lane.clips.is_empty() {
-                    channel.lanes.remove(at);
-                }
+            }
+            // Defer empty-lane cleanup until all reserved lane indices have been finalized.
+            if added {
+                empty_new_lanes.push((take.channel_id, at));
+            }
+        }
+        empty_new_lanes.sort_unstable();
+        empty_new_lanes.dedup();
+        for (channel_id, lane) in empty_new_lanes.into_iter().rev() {
+            if let Some(channel) = song.channels.iter_mut().find(|c| c.id == channel_id)
+                && channel
+                    .lanes
+                    .get(lane)
+                    .is_some_and(|track| track.kind == LaneKind::Audio && track.clips.is_empty())
+            {
+                channel.lanes.remove(lane);
             }
         }
         closed
@@ -549,6 +577,22 @@ mod tests {
         recorder
     }
 
+    /// Two overlapping passes both reach the punch range after each starts at tick zero.
+    fn two_punched_passes(rig: &mut Rig) -> Recorder {
+        rig.song.play_loop = Some((0, 512));
+        let mut recorder = rig.mono();
+        rig.take(0);
+        for (pass_one, pass_two) in [(20_000, 0), (20_000, 0), (11_200, 42_000)] {
+            rig.push(pass_one, 0.25);
+            if pass_one > 0 && pass_two > 0 {
+                rig.take(0);
+            }
+            rig.push(pass_two, -0.5);
+            rig.poll(&mut recorder);
+        }
+        recorder
+    }
+
     #[test]
     fn a_punch_range_cuts_the_takes_clip_and_a_take_outside_it_leaves_none() {
         // A take of beats 0 to 8.
@@ -598,6 +642,24 @@ mod tests {
         let second = samples(&paths[1], 1);
         assert_eq!(second.len(), 28_800);
         assert!(second.iter().all(|&s| s == pcm(-0.5)));
+        rig.done();
+    }
+
+    #[test]
+    fn punched_loop_passes_keep_their_reserved_independent_lanes() {
+        let mut rig = Rig::new("punched overlapping passes", 1);
+        let recorder = two_punched_passes(&mut rig);
+        // Both passes began at tick zero, but both reach ticks 320..400.
+        rig.song.punch = Some((320, 400));
+        recorder.stop(&mut rig.song).unwrap();
+        let lanes = &rig.song.channels[1].lanes;
+        assert_eq!(lanes.len(), 2);
+        for lane in lanes {
+            let [clip] = &lane.clips[..] else {
+                panic!("one punched take per lane: {:?}", lane.clips);
+            };
+            assert_eq!((clip.start_tick, clip.visible_ticks()), (320, 80.0));
+        }
         rig.done();
     }
 

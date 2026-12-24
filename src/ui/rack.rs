@@ -543,7 +543,6 @@ pub enum CardAction {
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
     /// An FX Chain's `Add node`: the Modules browser adds a compatible module at the chain's end.
-    AddToChain,
     /// Toggle the module's membership in the block-drag selection.
     ToggleSelection,
     /// `Float`: the module in a floating window of its own, over any view (0.0.25).
@@ -612,7 +611,6 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         // Into and out of FX Chains at their edges, a chain with its effects (`song::fx_chains`).
         CardAction::MoveUp => chain(rack.step(instance_id, true)),
         CardAction::MoveDown => chain(rack.step(instance_id, false)),
-        CardAction::AddToChain => Outcome::Browse(InsertAt::Into(instance_id)),
         CardAction::Delete => chain(rack.remove(instance_id).is_some()),
         CardAction::InsertAbove => Outcome::Browse(InsertAt::Above(instance_id)),
         CardAction::InsertBelow => Outcome::Browse(InsertAt::Below(instance_id)),
@@ -962,10 +960,6 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
             (!full).then_some((SetFullRange, 0, 5, "Set Full Range")),
         ),
         None if keyed => (Some((Sidechain, 0, 4, "Sidechain")), None),
-        // Patcher Chain nodes are inserted from the canvas or dragged onto it.
-        None if type_id == honeydew_audio::fx_chain::FX_CHAIN => {
-            (Some((AddToChain, 0, 4, "Add node")), None)
-        }
         None => (None, None),
     };
     [
@@ -1501,6 +1495,8 @@ pub struct RackActions {
     /// Open the Modules browser to insert a module there. Adding the picked module changes the chain: the engine
     /// needs the song again then too.
     pub open_browser: Option<InsertAt>,
+    /// Open this FX Chain's dedicated Patcher page.
+    pub open_patcher: Option<i32>,
     /// A card's `Copy` (its module) or the rack's `Copy Rack` (every module, top to bottom): put these on the app
     /// clipboard in place of what it held, for the browser's `Paste`. Not a song edit.
     pub copy: Option<Vec<ModuleInstance>>,
@@ -1591,6 +1587,10 @@ struct CardEdits {
     header: gesture::Press,
     /// A double tap on the module-name label.
     double_tap: bool,
+    /// The FX Chain card's name or Open button was tapped.
+    open_patcher: bool,
+    /// The page requested an engine rebuild for a graph edit.
+    replace_song: bool,
     /// Issue #68: a Lemon card's full screen button was clicked.
     full: bool,
 }
@@ -1730,8 +1730,10 @@ pub struct RackPanel {
     patcher_midi: bool,
     /// The module node currently being moved on the canvas.
     patcher_drag: Option<i32>,
-    /// The single node whose full controls are shown in the canvas inspector.
+    /// The single node whose full controls are shown in the Patcher page inspector.
     patcher_inspect: Option<(i32, i32)>,
+    /// The open full-page Patcher chain, if any.
+    patcher_page: Option<i32>,
     /// Nodes repositioned during this UI session, normalized to the chain canvas.
     patcher_positions: HashMap<(usize, i32), HashMap<i32, Pos2>>,
     /// Each plugin card's page and editor error, by channel index and instance id.
@@ -1768,17 +1770,9 @@ fn patcher_height(
     if let Some(&height) = heights.get(&chain) {
         return height;
     }
-    let members = crate::song::fx_chains::patcher_nodes(rack, chain);
-    // One roomy canvas, plus at most one selected module inspector; modules are not rendered as a second stacked rack.
-    let graph = patcher_graph_u(members.len());
-    let inspector = panel
-        .patcher_inspect
-        .filter(|(parent, id)| {
-            *parent == chain && members.contains(id) && rack.get(*id).is_some_and(|m| !m.minimized)
-        })
-        .and_then(|(_, id)| rack.get(id))
-        .map_or(0.0, |module| panel.card_height(module) + CARD_GAP);
-    let height = (2.0 + graph + inspector).max(19.0);
+    let _ = (rack, panel, chain);
+    // FX Chains are compact rack cards; the graph and inspector live on their own page.
+    let height = 4.5;
     heights.insert(chain, height);
     height
 }
@@ -2012,6 +2006,12 @@ impl RackPanel {
         }
         self.patcher_heights = patcher_heights;
         self.patcher_rects.clear();
+        if let Some(chain) = self.patcher_page {
+            if channel.rack.get(chain).is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN) {
+                return self.show_patcher_page(ui, cx, rack, index, channel, chain);
+            }
+            self.patcher_page = None;
+        }
         let chained = chained(&channel.rack);
         let heights: Vec<f32> = channel
             .rack
@@ -2165,6 +2165,8 @@ impl RackPanel {
             }
             self.absorb(&mut actions, index, module, edits);
         }
+        // FX Chains have no inline inspector: all edits happen on the dedicated Patcher page.
+        self.patcher_inspect = None;
         for (chain, rect) in patcher_cards {
             self.embedded_cards(
                 ui,
@@ -3178,6 +3180,8 @@ impl RackPanel {
         edits: CardEdits,
     ) {
         actions.settings |= edits.stored;
+        actions.open_patcher = edits.open_patcher.then_some(module.instance_id).or(actions.open_patcher);
+        actions.replace_song |= edits.replace_song;
         actions.touch = edits.touch.or(actions.touch);
         // A setting the engine derives app-thread data from at build rebuilds it once the pointer is up, as a
         // note-effect edit does; the others go out live.
@@ -3341,6 +3345,7 @@ impl RackPanel {
         let mut edits = CardEdits {
             header,
             double_tap,
+            open_patcher: module.type_id == honeydew_audio::fx_chain::FX_CHAIN && held.clicked(),
             ..CardEdits::default()
         };
 
@@ -3500,13 +3505,24 @@ impl RackPanel {
         if shown && ui_height(module.type_id).is_some() {
             let content = content_rect(card * ppp, self.card_height(module), u) / ppp;
             if module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
-                let graph_u = self
-                    .patcher_members
-                    .get(&id)
-                    .map_or(PATCHER_GRAPH_U, |members| patcher_graph_u(members.len()));
-                let graph_bottom = (content.top() + graph_u * u / ppp).min(content.bottom());
-                let graph = content.with_max_y(graph_bottom);
-                self.patcher_canvas(ui, cx, graph, module, &mut edits);
+                let count = self.patcher_members.get(&id).map_or(0, Vec::len);
+                let button_rect = Rect::from_min_size(
+                    pos2(content.left() + m.u(0.35), content.top() + m.u(0.2)),
+                    vec2((content.width() - m.u(0.7)).max(1.0), m.u(1.55)),
+                );
+                if ui
+                    .put(button_rect, eframe::egui::Button::new("Open Patcher  ›"))
+                    .clicked()
+                {
+                    edits.open_patcher = true;
+                }
+                ui.painter().text(
+                    pos2(content.center().x, button_rect.bottom() + m.u(0.35)),
+                    Align2::CENTER_CENTER,
+                    format!("{count} nodes · Audio + MIDI routing"),
+                    m.font_id(FontSize::Pt10),
+                    text,
+                );
             } else if plugin {
                 let key = (self.channel, id);
                 let state = self.plugin_cards.entry(key).or_default();
@@ -3529,7 +3545,97 @@ impl RackPanel {
         edits
     }
 
-    /// Patcher-style graph editor for an FX Chain: tap one node, then another to add or remove a directed wire.
+    /// The standalone Patcher page: app-themed navigation, a spacious graph, and a single selected-node inspector.
+    fn show_patcher_page(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        _rack_px: Rect,
+        index: usize,
+        channel: &mut Channel,
+        chain: i32,
+    ) -> RackActions {
+        let mut actions = RackActions::default();
+        let rect = ui.max_rect();
+        let u = cx.m.u(1.0);
+        let colors = &cx.theme.colors;
+        ui.painter().rect_filled(rect, 0.0, colors.background.to_color32());
+
+        let header_h = (2.8 * u).min(rect.height() * 0.14).max(1.0);
+        let back_rect = Rect::from_min_size(rect.left_top() + vec2(u * 0.45, u * 0.3), vec2(5.0 * u, 1.8 * u));
+        if ui.put(back_rect, eframe::egui::Button::new("‹  Rack")).clicked() {
+            self.patcher_page = None;
+            self.patcher_pick = None;
+            actions.close = true;
+            return actions;
+        }
+        let add_rect = Rect::from_min_size(
+            pos2(rect.right() - 7.5 * u, rect.top() + u * 0.3),
+            vec2(7.0 * u, 1.8 * u),
+        );
+        if ui.put(add_rect, eframe::egui::Button::new("＋  Add node")).clicked() {
+            actions.open_browser = Some(InsertAt::Into(chain));
+        }
+        ui.painter().text(
+            pos2(rect.center().x, rect.top() + header_h * 0.55),
+            Align2::CENTER_CENTER,
+            "FX Chain",
+            cx.m.font_id(FontSize::Pt16),
+            colors.text.to_color32(),
+        );
+        let separator = rect.top() + header_h;
+        ui.painter().line_segment(
+            [pos2(rect.left(), separator), pos2(rect.right(), separator)],
+            Stroke::new(1.0, colors.text.to_color32().gamma_multiply(0.2)),
+        );
+
+        let graph_h = (rect.height() * 0.52).max(8.0 * u);
+        let graph = Rect::from_min_max(
+            pos2(rect.left() + u * 0.6, separator + u * 0.45),
+            pos2(rect.right() - u * 0.6, (separator + graph_h).min(rect.bottom() - 4.0 * u)),
+        );
+        if let Some(module) = channel.rack.get_mut(chain) {
+            let mut graph_edits = CardEdits::default();
+            self.patcher_canvas(ui, cx, graph, module, &mut graph_edits);
+            actions.settings |= graph_edits.stored;
+            actions.replace_song |= graph_edits.replace_song;
+        } else {
+            self.patcher_page = None;
+            actions.close = true;
+            return actions;
+        }
+
+        let inspect_top = graph.bottom() + u * 0.45;
+        let selected = self.patcher_inspect.and_then(|(parent, id)| {
+            (parent == chain && crate::song::fx_chains::patcher_nodes(&channel.rack, chain).contains(&id))
+                .then_some(id)
+        });
+        if let Some(id) = selected {
+            if let Some(module) = channel.rack.get_mut(id) {
+                let available = (rect.bottom() - inspect_top - u * 0.5).max(u * 2.0);
+                let height = (self.card_height(module) * u).min(available);
+                let card = Rect::from_min_size(
+                    pos2(rect.left() + u * 0.6, inspect_top),
+                    vec2(rect.width() - u * 1.2, height),
+                );
+                let kind = if channel.kind == ChannelKind::AudioRecord { 1 } else { 2 };
+                let edits = self.card(ui, cx, card, module, false, channel_color(channel.hue, cx.theme).to_color32(), kind);
+                actions.replace_song |= edits.replace_song;
+                self.absorb(&mut actions, index, module, edits);
+            }
+        } else {
+            ui.painter().text(
+                pos2(rect.center().x, inspect_top + u),
+                Align2::CENTER_CENTER,
+                "Tap a node to inspect it · connect the round ports to patch the signal",
+                cx.m.font_id(FontSize::Pt12),
+                colors.text.to_color32().gamma_multiply(0.72),
+            );
+        }
+        actions
+    }
+
+    /// Patcher-style graph editor for an FX Chain: drag wires between ports or tap output then input.
     fn patcher_canvas(
         &mut self,
         ui: &mut Ui,
@@ -3729,13 +3835,9 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
-            crate::ui::tooltip::tip(ui, node_rect, "Drag to move · double-tap to inspect", None);
-            if body.double_clicked() && id > 0 {
-                self.patcher_inspect = if self.patcher_inspect == Some((card_id, id)) {
-                    None
-                } else {
-                    Some((card_id, id))
-                };
+            crate::ui::tooltip::tip(ui, node_rect, "Tap to inspect · drag to move · connect the round ports", None);
+            if body.clicked() && id > 0 {
+                self.patcher_inspect = Some((card_id, id));
             }
             if id > 0 && body.drag_started() {
                 self.patcher_drag = Some(id);
@@ -3775,7 +3877,6 @@ impl RackPanel {
                     .collect();
                 crate::song::fx_chains::store_graph_positions(&mut module.file.custom_data, &saved);
                 edits.stored = true;
-                edits.cleared = true;
             }
             for (is_output, at) in [(false, in_port), (true, out_port)] {
                 if (is_output && id == -1) || (!is_output && id == 0) {
@@ -3845,7 +3946,7 @@ impl RackPanel {
                 crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
             }
             edits.stored = true;
-            edits.cleared = true;
+            edits.replace_song = true;
         }
         if members.is_empty() {
             ui.painter().text(

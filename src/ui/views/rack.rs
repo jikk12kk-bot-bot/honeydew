@@ -212,6 +212,40 @@ pub fn show(
     show_in(state, ui, app, channel, clipboard, held, place)
 }
 
+/// Opens an FX Chain in the full-area Patcher page while keeping its rack as the underlying overlay.
+pub fn show_patcher(
+    state: &mut State,
+    ui: &mut egui::Ui,
+    app: &mut AppCtx,
+    channel: usize,
+    chain: i32,
+    clipboard: &mut Vec<ModuleInstance>,
+) -> Option<Nav> {
+    if !app
+        .song
+        .channels
+        .get(channel)
+        .is_some_and(|c| c.rack.get(chain).is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN))
+    {
+        return Some(Nav::Close);
+    }
+    state.panel.patcher_page = Some(chain);
+    show_in(
+        state,
+        ui,
+        app,
+        channel,
+        clipboard,
+        None,
+        Place {
+            rect: app.regions.area,
+            id: egui::Id::new(("patcher", channel, chain)),
+            solo: None,
+            m: None,
+        },
+    )
+}
+
 /// [`show`] at `place`: the whole rack, or one module alone (a floating window's, which shows no drum pad's rack).
 pub fn show_in(
     state: &mut State,
@@ -450,6 +484,9 @@ pub fn show_in(
     }
     if let Some(module) = actions.module_sample {
         return Some(Nav::Open(Overlay::ModuleSamplePicker { channel, module }));
+    }
+    if let Some(chain) = actions.open_patcher {
+        return Some(Nav::Open(Overlay::Patcher { channel, chain }));
     }
     if let Some(at) = actions.open_browser {
         return Some(Nav::Open(Overlay::ModulesBrowser { channel, at }));
