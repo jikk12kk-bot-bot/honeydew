@@ -3542,7 +3542,10 @@ impl RackPanel {
         use honeydew_audio::fx_chain::FxEdge;
 
         let mode_rect = Rect::from_min_size(
-            pos2(rect.right() - 6.0 * cx.m.u(1.0), rect.top() + 0.2 * cx.m.u(1.0)),
+            pos2(
+                rect.right() - 6.0 * cx.m.u(1.0),
+                rect.top() + 0.2 * cx.m.u(1.0),
+            ),
             vec2(5.6 * cx.m.u(1.0), 1.0 * cx.m.u(1.0)),
         );
         if ui
