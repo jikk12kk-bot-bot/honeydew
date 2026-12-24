@@ -193,7 +193,10 @@ pub fn store_graph_positions(blob: &mut Option<Vec<u8>>, positions: &[NodePositi
 }
 
 /// Writes Patcher MIDI edges without touching saved audio wires or node positions.
-pub fn store_midi_graph(blob: &mut Option<Vec<u8>>, midi_edges: &[honeydew_audio::fx_chain::FxEdge]) {
+pub fn store_midi_graph(
+    blob: &mut Option<Vec<u8>>,
+    midi_edges: &[honeydew_audio::fx_chain::FxEdge],
+) {
     let edges = graph(blob.as_deref());
     let positions = graph_positions(blob.as_deref());
     store_graph_and_positions(blob, &edges, &positions, midi_edges);
