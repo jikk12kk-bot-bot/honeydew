@@ -14,10 +14,7 @@ use os_plugkit::embed;
 
 /// A file dialog's settings, shown by [`Self::pick_file`] or [`Self::save_file`].
 #[derive(Clone, Debug, Default)]
-#[cfg_attr(
-    any(target_arch = "wasm32", target_os = "android", target_os = "ios"),
-    allow(dead_code)
-)]
+#[cfg_attr(any(target_arch = "wasm32", target_os = "android", target_os = "ios"), allow(dead_code))]
 pub struct FileDialog {
     title: Option<String>,
     filters: Vec<(String, Vec<String>)>,
@@ -35,10 +32,7 @@ impl FileDialog {
     }
 
     pub fn add_filter(mut self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
-        self.filters.push((
-            name.into(),
-            extensions.iter().map(ToString::to_string).collect(),
-        ));
+        self.filters.push((name.into(), extensions.iter().map(ToString::to_string).collect()));
         self
     }
 
@@ -63,9 +57,7 @@ impl FileDialog {
         if !embed::host_files() {
             return self.rfd().save_file();
         }
-        Some(PathBuf::from(
-            self.file_name.unwrap_or_else(|| "Untitled".into()),
-        ))
+        Some(PathBuf::from(self.file_name.unwrap_or_else(|| "Untitled".into())))
     }
 
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
