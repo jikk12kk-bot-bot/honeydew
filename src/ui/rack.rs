@@ -2235,8 +2235,8 @@ impl RackPanel {
                 let y = top / ppp - view.top();
                 if y < m.u(1.0) || y > view.height() - m.u(1.0) {
                     let max_scroll = ((f.bottom + self.scroll * ppp - rack.top()) / ppp).max(0.0);
-                    self.scroll = (self.scroll + (top - f.cards[i].top()) / ppp)
-                        .clamp(0.0, max_scroll);
+                    self.scroll =
+                        (self.scroll + (top - f.cards[i].top()) / ppp).clamp(0.0, max_scroll);
                 }
             }
             // Out of the held layout's range springs back (the full layout's range holds it: the spring may find
@@ -3565,7 +3565,10 @@ impl RackPanel {
         let w = (3.5 * unit).min(rect.width() * 0.24);
         let h = 1.15 * unit;
         let top = rect.top() + 1.35 * unit;
-        let travel = vec2((rect.width() - w).max(0.0), (rect.bottom() - top - h).max(0.0));
+        let travel = vec2(
+            (rect.width() - w).max(0.0),
+            (rect.bottom() - top - h).max(0.0),
+        );
         let key = (self.channel, module.instance_id);
         if !self.patcher_positions.contains_key(&key) {
             let saved = crate::song::fx_chains::graph_positions(module.file.custom_data.as_deref())
@@ -3586,13 +3589,19 @@ impl RackPanel {
         }
         positions.retain(|id, _| *id == 0 || *id == -1 || member_ids.contains(id));
         let mut nodes = Vec::with_capacity(members.len() + 2);
-        for id in std::iter::once(0).chain(member_ids.iter().copied()).chain(std::iter::once(-1)) {
+        for id in std::iter::once(0)
+            .chain(member_ids.iter().copied())
+            .chain(std::iter::once(-1))
+        {
             let normalized = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
             let normalized = pos2(normalized.x.clamp(0.0, 1.0), normalized.y.clamp(0.0, 1.0));
             nodes.push((
                 id,
                 Rect::from_min_size(
-                    pos2(rect.left() + normalized.x * travel.x, top + normalized.y * travel.y),
+                    pos2(
+                        rect.left() + normalized.x * travel.x,
+                        top + normalized.y * travel.y,
+                    ),
                     vec2(w, h),
                 ),
             ));
@@ -3606,10 +3615,8 @@ impl RackPanel {
             })
         };
         for edge in &edges {
-            if let (Some(a), Some(b)) = (
-                port_center(edge.from, true),
-                port_center(edge.to, false),
-            ) {
+            if let (Some(a), Some(b)) = (port_center(edge.from, true), port_center(edge.to, false))
+            {
                 let direction = (b - a).normalized();
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
@@ -3669,10 +3676,12 @@ impl RackPanel {
             let out_port = pos2(node_rect.right(), node_rect.center().y);
             let port_radius = 0.28 * unit;
             if id != 0 {
-                ui.painter().circle_filled(in_port, port_radius, colors.accent.to_color32());
+                ui.painter()
+                    .circle_filled(in_port, port_radius, colors.accent.to_color32());
             }
             if id != -1 {
-                ui.painter().circle_filled(out_port, port_radius, colors.accent.to_color32());
+                ui.painter()
+                    .circle_filled(out_port, port_radius, colors.accent.to_color32());
             }
             let body = ui.interact(
                 node_rect,
@@ -3711,16 +3720,15 @@ impl RackPanel {
                     .into_iter()
                     .flat_map(|positions| positions.iter())
                     .filter(|(node, _)| member_ids.contains(*node))
-                    .map(|(&instance_id, position)| crate::song::fx_chains::NodePosition {
-                        instance_id,
-                        x: position.x,
-                        y: position.y,
-                    })
+                    .map(
+                        |(&instance_id, position)| crate::song::fx_chains::NodePosition {
+                            instance_id,
+                            x: position.x,
+                            y: position.y,
+                        },
+                    )
                     .collect();
-                crate::song::fx_chains::store_graph_positions(
-                    &mut module.file.custom_data,
-                    &saved,
-                );
+                crate::song::fx_chains::store_graph_positions(&mut module.file.custom_data, &saved);
                 edits.stored = true;
                 edits.cleared = true;
             }
@@ -3751,16 +3759,19 @@ impl RackPanel {
                 }
                 if is_output && response.drag_stopped() {
                     let from = self.patcher_pick.take();
-                    let to = ui.input(|input| input.pointer.interact_pos()).and_then(|pointer| {
-                        nodes
-                            .iter()
-                            .filter(|(node, _)| *node != 0)
-                            .find(|(node, _)| {
-                                port_center(*node, false)
-                                    .is_some_and(|target| target.distance(pointer) <= port_radius * 1.5)
-                            })
-                            .map(|(node, _)| *node)
-                    });
+                    let to = ui
+                        .input(|input| input.pointer.interact_pos())
+                        .and_then(|pointer| {
+                            nodes
+                                .iter()
+                                .filter(|(node, _)| *node != 0)
+                                .find(|(node, _)| {
+                                    port_center(*node, false).is_some_and(|target| {
+                                        target.distance(pointer) <= port_radius * 1.5
+                                    })
+                                })
+                                .map(|(node, _)| *node)
+                        });
                     if let (Some(from), Some(to)) = (from, to) {
                         requested_wire = Some((from, to));
                     }
@@ -3772,7 +3783,8 @@ impl RackPanel {
                         self.patcher_pick = Some(id);
                     }
                 }
-                if !is_output && response.clicked()
+                if !is_output
+                    && response.clicked()
                     && let Some(from) = self.patcher_pick.take()
                 {
                     requested_wire = Some((from, id));
@@ -3837,15 +3849,7 @@ impl RackPanel {
                 let Some(module) = rack.get_mut(id) else {
                     continue;
                 };
-                let edits = self.card(
-                    ui,
-                    cx,
-                    child_rect,
-                    module,
-                    false,
-                    ink,
-                    channel_kind,
-                );
+                let edits = self.card(ui, cx, child_rect, module, false, ink, channel_kind);
                 if edits.double_tap {
                     module.minimized ^= true;
                     actions.minimized = true;
@@ -4196,7 +4200,11 @@ impl RackPanel {
                 CardAction::ToggleSelection,
                 1,
                 6,
-                if selecting { "Unselect module" } else { "Select module" },
+                if selecting {
+                    "Unselect module"
+                } else {
+                    "Select module"
+                },
             ));
             // A module floats once (0.0.26): its `Float` is dimmed while it has a window, the window's own and the side
             // rack's (0.0.30).

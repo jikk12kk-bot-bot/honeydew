@@ -93,25 +93,54 @@ impl Shared {
 
     /// Whether pad `i`'s layer `j` has a sample that opened.
     pub fn loaded(&self, i: usize, j: usize) -> bool {
-        self.kit.lock().ok().and_then(|k| k.as_ref().and_then(|k| k.pads.get(i)).and_then(|p| p.layers.get(j)).map(|l| l.sample.is_some())).unwrap_or(false)
+        self.kit
+            .lock()
+            .ok()
+            .and_then(|k| {
+                k.as_ref()
+                    .and_then(|k| k.pads.get(i))
+                    .and_then(|p| p.layers.get(j))
+                    .map(|l| l.sample.is_some())
+            })
+            .unwrap_or(false)
     }
 
     /// The first sample pad `i` plays (for its picture).
     pub fn pad_sample(&self, i: usize) -> Option<Arc<Sample>> {
-        self.kit.lock().ok()?.as_ref()?.pads.get(i)?.layers.iter().find_map(|l| l.sample.clone())
+        self.kit
+            .lock()
+            .ok()?
+            .as_ref()?
+            .pads
+            .get(i)?
+            .layers
+            .iter()
+            .find_map(|l| l.sample.clone())
     }
 
     /// Replaces the saved state and plays it. The files given for the layers stay with the layers they were given
     /// for only while the layers keep their stored paths.
     pub fn set_state(&self, params: &DrumParams, st: &State) {
         let old = params::stored_paths(&params.raw_copy());
-        let new = st.pads().into_iter().flat_map(|p| p.layers.into_iter().map(|l| l.path)).collect::<Vec<_>>();
+        let new = st
+            .pads()
+            .into_iter()
+            .flat_map(|p| p.layers.into_iter().map(|l| l.path))
+            .collect::<Vec<_>>();
         if old != new
             && let Ok(mut given) = params.paths.write()
         {
             // Keep a given file for a stored path that is still there; layers moved: look them up by path.
-            let by_path: HashMap<String, String> = old.iter().cloned().zip(given.iter().cloned()).filter(|(_, g)| !g.is_empty()).collect();
-            *given = new.iter().map(|p| by_path.get(p).cloned().unwrap_or_default()).collect();
+            let by_path: HashMap<String, String> = old
+                .iter()
+                .cloned()
+                .zip(given.iter().cloned())
+                .filter(|(_, g)| !g.is_empty())
+                .collect();
+            *given = new
+                .iter()
+                .map(|p| by_path.get(p).cloned().unwrap_or_default())
+                .collect();
         }
         params.set_raw(st.to_bytes());
         self.rebuild(params);
@@ -139,7 +168,12 @@ pub struct LemonDrumSampler {
 
 impl Default for LemonDrumSampler {
     fn default() -> Self {
-        LemonDrumSampler { params: Arc::new(DrumParams::default()), shared: Arc::new(Shared::default()), engine: dsp::Engine::new(44100.0), kit_seen: u64::MAX }
+        LemonDrumSampler {
+            params: Arc::new(DrumParams::default()),
+            shared: Arc::new(Shared::default()),
+            engine: dsp::Engine::new(44100.0),
+            kit_seen: u64::MAX,
+        }
     }
 }
 
@@ -182,10 +216,18 @@ impl Plugin for LemonDrumSampler {
 
     #[cfg(feature = "editor")]
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        Some(Box::new(editor::DrumEditor::new(self.params.clone(), self.shared.clone())))
+        Some(Box::new(editor::DrumEditor::new(
+            self.params.clone(),
+            self.shared.clone(),
+        )))
     }
 
-    fn initialize(&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _ctx: &mut impl InitContext<Self>) -> bool {
+    fn initialize(
+        &mut self,
+        _layout: &AudioIOLayout,
+        config: &BufferConfig,
+        _ctx: &mut impl InitContext<Self>,
+    ) -> bool {
         self.engine.set_rate(config.sample_rate);
         // A restored state names its samples: open them now (initialize may block).
         self.shared.rebuild(&self.params);
@@ -197,7 +239,12 @@ impl Plugin for LemonDrumSampler {
         self.engine.reset();
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, ctx: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        ctx: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
         self.take_kit();
         if let Ok(mut q) = self.shared.previews.try_lock() {
             for (key, vel) in q.drain(..) {
@@ -219,26 +266,44 @@ impl Plugin for LemonDrumSampler {
             let t = (ev.timing() as usize).min(len);
             if t > at {
                 let (left, right) = out.split_at_mut(1);
-                self.engine.render(&mut left[0][at..t], &mut right[0][at..t]);
+                self.engine
+                    .render(&mut left[0][at..t], &mut right[0][at..t]);
                 at = t;
             }
             match ev {
-                NoteEvent::NoteOn { note, velocity, voice_id, .. } => self.engine.note_on(note, velocity, voice_id),
-                NoteEvent::Choke { .. } | NoteEvent::MidiCC { cc: 120 | 123, .. } => self.engine.all_off(),
+                NoteEvent::NoteOn {
+                    note,
+                    velocity,
+                    voice_id,
+                    ..
+                } => self.engine.note_on(note, velocity, voice_id),
+                NoteEvent::Choke { .. } | NoteEvent::MidiCC { cc: 120 | 123, .. } => {
+                    self.engine.all_off()
+                }
                 _ => {}
             }
         }
         if at < len {
             let (left, right) = out.split_at_mut(1);
-            self.engine.render(&mut left[0][at..len], &mut right[0][at..len]);
+            self.engine
+                .render(&mut left[0][at..len], &mut right[0][at..len]);
         }
         // Voice ends go back to the host, at the end of the block (spec: audio/voices.md §4).
         // Honeydew (vendored change): read from the engine's own list, with no list made on the audio thread.
         let last = (len as u32).saturating_sub(1);
         for (note, voice_id) in self.engine.take_ended() {
-            ctx.send_event(NoteEvent::VoiceTerminated { timing: last, voice_id, channel: 0, note });
+            ctx.send_event(NoteEvent::VoiceTerminated {
+                timing: last,
+                voice_id,
+                channel: 0,
+                note,
+            });
         }
-        if self.engine.has_voices() { ProcessStatus::KeepAlive } else { ProcessStatus::Normal }
+        if self.engine.has_voices() {
+            ProcessStatus::KeepAlive
+        } else {
+            ProcessStatus::Normal
+        }
     }
 }
 
@@ -247,12 +312,21 @@ impl ClapPlugin for LemonDrumSampler {
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Lemon Studio's pad drum sampler");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::Drum, ClapFeature::Sampler, ClapFeature::Stereo];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::Instrument,
+        ClapFeature::Drum,
+        ClapFeature::Sampler,
+        ClapFeature::Stereo,
+    ];
 }
 
 impl Vst3Plugin for LemonDrumSampler {
     const VST3_CLASS_ID: [u8; 16] = *b"LemonStudioDrums";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Drum, Vst3SubCategory::Sampler];
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
+        Vst3SubCategory::Instrument,
+        Vst3SubCategory::Drum,
+        Vst3SubCategory::Sampler,
+    ];
 }
 
 // Built as a plugin module: the C entry points hosts look for. Linked into Lemon Studio (`linked` feature): only the
@@ -324,7 +398,11 @@ pub(crate) mod tests {
     /// every layer, the empty pads' layers included, so a layer's file is found by its place among all layers.
     #[test]
     fn a_reopened_kit_plays_each_pad_its_own_sample() {
-        let files = [(4usize, wav("reopen-a", 0.2)), (1, wav("reopen-b", 0.5)), (9, wav("reopen-c", 0.8))];
+        let files = [
+            (4usize, wav("reopen-a", 0.2)),
+            (1, wav("reopen-b", 0.5)),
+            (9, wav("reopen-c", 0.8)),
+        ];
         let params = DrumParams::default();
         let sh = Shared::default();
         for (pad, f) in &files {
@@ -351,8 +429,13 @@ pub(crate) mod tests {
         for (pad, f) in &files {
             assert_eq!(st.pad(*pad).unwrap().layers[0].path, f.to_string_lossy());
             let want = sh.sample(&f.to_string_lossy()).unwrap();
-            let got = sh.pad_sample(*pad).unwrap_or_else(|| panic!("pad {pad} has no sample"));
-            assert!(Arc::ptr_eq(&got, &want), "pad {pad} plays another pad's sample");
+            let got = sh
+                .pad_sample(*pad)
+                .unwrap_or_else(|| panic!("pad {pad} has no sample"));
+            assert!(
+                Arc::ptr_eq(&got, &want),
+                "pad {pad} plays another pad's sample"
+            );
         }
         // And by ear: each pad's key sounds at its own sample's level (pads alike but for their samples).
         let amps = [0.2f32, 0.5, 0.8];
@@ -384,7 +467,10 @@ pub(crate) mod tests {
         let mut st = State::default();
         st.set_sample(3, "%X%\\tamb.wav");
         params.set_raw(st.to_bytes());
-        let n = params::stored_paths(&params.raw_copy()).iter().position(|p| p == "%X%\\tamb.wav").unwrap();
+        let n = params::stored_paths(&params.raw_copy())
+            .iter()
+            .position(|p| p == "%X%\\tamb.wav")
+            .unwrap();
         let mut given = vec![String::new(); 32];
         given[n] = "C:\\real\\tamb.wav".into();
         *params.paths.write().unwrap() = given;
@@ -392,7 +478,10 @@ pub(crate) mod tests {
         let mut st = params.state();
         st.set_sample(0, "C:\\new.wav");
         sh.set_state(&params, &st);
-        let m = params::stored_paths(&params.raw_copy()).iter().position(|p| p == "%X%\\tamb.wav").unwrap();
+        let m = params::stored_paths(&params.raw_copy())
+            .iter()
+            .position(|p| p == "%X%\\tamb.wav")
+            .unwrap();
         assert_eq!(params.given_path(m), "C:\\real\\tamb.wav");
         assert_eq!(params.given_path(0), "");
     }
