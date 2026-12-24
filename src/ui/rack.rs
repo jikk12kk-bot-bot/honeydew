@@ -145,7 +145,7 @@ const SOUNDFONT_PORTRAIT: f32 = 15.0;
 /// desktop window 25 U or more.
 const PHONE_SIDE: f32 = 20.0;
 /// The graph strip at the top of an FX Chain card; the held effects' full module cards are stacked below it.
-const PATCHER_GRAPH_U: f32 = 7.0;
+const PATCHER_GRAPH_U: f32 = 17.0;
 
 fn patcher_graph_u(nodes: usize) -> f32 {
     let rows = nodes.max(1).div_ceil(3);
@@ -1718,7 +1718,7 @@ pub struct RackPanel {
     own_pads: Vec<(u32, String)>,
     /// Members of each FX Chain, refreshed from the song before drawing its node canvas.
     patcher_members: HashMap<i32, Vec<(i32, String)>>,
-    /// Composite heights of chains that contain full nested module cards.
+    /// Canvas and optional single-node inspector heights per FX Chain.
     patcher_heights: HashMap<i32, f32>,
     /// This frame's visible FX Chain card rects, including nested chains, for drag-and-drop targets.
     patcher_rects: HashMap<i32, Rect>,
@@ -1726,6 +1726,8 @@ pub struct RackPanel {
     patcher_pick: Option<i32>,
     /// The module node currently being moved on the canvas.
     patcher_drag: Option<i32>,
+    /// The single node whose full controls are shown in the canvas inspector.
+    patcher_inspect: Option<(i32, i32)>,
     /// Nodes repositioned during this UI session, normalized to the chain canvas.
     patcher_positions: HashMap<(usize, i32), HashMap<i32, Pos2>>,
     /// Each plugin card's page and editor error, by channel index and instance id.
@@ -1763,21 +1765,16 @@ fn patcher_height(
         return height;
     }
     let members = crate::song::fx_chains::graph_members(rack, chain);
-    let mut content = patcher_graph_u(members.len()) + CARD_GAP;
-    for id in &members {
-        let Some(module) = rack.get(*id) else {
-            continue;
-        };
-        let height = if module.minimized {
-            CARD_HEADER
-        } else if module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
-            patcher_height(rack, panel, *id, heights)
-        } else {
-            panel.card_height(module)
-        };
-        content += height + CARD_GAP;
-    }
-    let height = (2.0 + content).max(15.0);
+    // One roomy canvas, plus at most one selected module inspector; modules are not rendered as a second stacked rack.
+    let graph = patcher_graph_u(members.len());
+    let inspector = panel
+        .patcher_inspect
+        .filter(|(parent, id)| {
+            *parent == chain && members.contains(id) && rack.get(*id).is_some_and(|m| !m.minimized)
+        })
+        .and_then(|(_, id)| rack.get(id))
+        .map_or(0.0, |module| panel.card_height(module) + CARD_GAP);
+    let height = (2.0 + graph + inspector).max(19.0);
     heights.insert(chain, height);
     height
 }
@@ -3560,8 +3557,8 @@ impl RackPanel {
         let node_fill = colors.module_fill.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
-        let w = (3.5 * unit).min(rect.width() * 0.24);
-        let h = 1.15 * unit;
+        let w = (5.5 * unit).min(rect.width() * 0.3);
+        let h = 2.0 * unit;
         let top = rect.top() + 1.35 * unit;
         let travel = vec2(
             (rect.width() - w).max(0.0),
@@ -3684,9 +3681,13 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
-            crate::ui::tooltip::tip(ui, node_rect, "Drag to move · double-tap to edit", None);
+            crate::ui::tooltip::tip(ui, node_rect, "Drag to move · double-tap to inspect", None);
             if body.double_clicked() && id > 0 {
-                self.card_menu = Some((id, node_rect.center()));
+                self.patcher_inspect = if self.patcher_inspect == Some((card_id, id)) {
+                    None
+                } else {
+                    Some((card_id, id))
+                };
             }
             if id > 0 && body.drag_started() {
                 self.patcher_drag = Some(id);
@@ -3805,8 +3806,8 @@ impl RackPanel {
         }
     }
 
-    /// Draws each held effect as a real rack card inside its FX Chain, recursively; the enclosing card's graph is the
-    /// strip above them. The children remain ordinary rack modules, so their presets, menus and automation work.
+    /// Draws only the selected node's full module card as a canvas inspector. Other modules remain graph nodes rather
+    /// than becoming a stacked rack below the canvas.
     #[allow(clippy::too_many_arguments)]
     fn embedded_cards(
         &mut self,
@@ -3833,6 +3834,9 @@ impl RackPanel {
         let mut y = content.top() + (patcher_graph_u(members.len()) * u + card_gap(u)) / ppp;
         let chained_ids = chained(rack);
         for id in members {
+            if self.patcher_inspect != Some((chain, id)) {
+                continue;
+            }
             let Some(module) = rack.get(id) else {
                 continue;
             };
