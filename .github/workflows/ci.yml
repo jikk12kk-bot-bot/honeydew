@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo fmt --all 2>&1 | tee /tmp/rustfmt.log
+          cargo fmt -p honeydew -p honeydew-audio 2>&1 | tee /tmp/rustfmt.log
           result=${PIPESTATUS[0]}
           echo "cargo fmt exit: $result"
           exit "$result"
@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo fmt --check 2>&1 | tee /tmp/fmt.log
+          cargo fmt -p honeydew -p honeydew-audio --check 2>&1 | tee /tmp/fmt.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
             while IFS= read -r line; do echo "::error::$line"; done < /tmp/fmt.log

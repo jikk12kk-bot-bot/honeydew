@@ -2117,10 +2117,8 @@ impl RackPanel {
             let header = edits.header;
             let select_modifier =
                 ui.input(|input| input.modifiers.shift || input.modifiers.command);
-            if header.tap && select_modifier {
-                if !self.selected_modules.remove(&id) {
-                    self.selected_modules.insert(id);
-                }
+            if header.tap && select_modifier && !self.selected_modules.remove(&id) {
+                self.selected_modules.insert(id);
             }
             if self.selected_modules.contains(&id) {
                 ui.painter().rect_stroke(
@@ -3570,14 +3568,12 @@ impl RackPanel {
             (rect.bottom() - top - h).max(0.0),
         );
         let key = (self.channel, module.instance_id);
-        if !self.patcher_positions.contains_key(&key) {
-            let saved = crate::song::fx_chains::graph_positions(module.file.custom_data.as_deref())
+        let positions = self.patcher_positions.entry(key).or_insert_with(|| {
+            crate::song::fx_chains::graph_positions(module.file.custom_data.as_deref())
                 .into_iter()
                 .map(|position| (position.instance_id, pos2(position.x, position.y)))
-                .collect();
-            self.patcher_positions.insert(key, saved);
-        }
-        let positions = self.patcher_positions.entry(key).or_default();
+                .collect()
+        });
         positions.entry(0).or_insert(pos2(0.015, 0.08));
         positions.entry(-1).or_insert(pos2(0.8, 0.68));
         for (i, &(id, _)) in members.iter().enumerate() {
