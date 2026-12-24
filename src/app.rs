@@ -2094,9 +2094,12 @@ impl HoneydewApp {
                 true => tick as f64,
                 false => start + t.ticks,
             };
-            let (start, end) = self.song.punch.map_or((start, end), |(punch_in, punch_out)| {
-                (start.max(f64::from(punch_in)), end.min(f64::from(punch_out)))
-            });
+            let (start, end) = self
+                .song
+                .punch
+                .map_or((start, end), |(punch_in, punch_out)| {
+                    (start.max(f64::from(punch_in)), end.min(f64::from(punch_out)))
+                });
             (made && end > start).then_some(LiveTake {
                 channel,
                 lane: t.lane,

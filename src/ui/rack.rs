@@ -3580,7 +3580,7 @@ impl RackPanel {
             pos2(rect.center().x, rect.top() + header_h * 0.55),
             Align2::CENTER_CENTER,
             "FX Chain",
-            cx.m.font_id(FontSize::Pt16),
+            cx.m.font_id(FontSize::Pt14),
             colors.text.to_color32(),
         );
         let separator = rect.top() + header_h;
