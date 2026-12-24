@@ -450,11 +450,13 @@ mod tests {
             )
             .is_none()
         );
-        assert!(graph_order(
-            &members,
-            &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: -1 }]
-        )
-        .is_some());
+        assert!(
+            graph_order(
+                &members,
+                &[FxEdge { from: 0, to: 10 }, FxEdge { from: 10, to: -1 }]
+            )
+            .is_some()
+        );
         assert!(graph_order(&members, &[]).is_none());
     }
 
