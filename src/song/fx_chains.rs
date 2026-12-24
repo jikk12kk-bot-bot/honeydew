@@ -111,8 +111,8 @@ pub fn midi_path(edges: &[honeydew_audio::fx_chain::FxEdge], target: i32) -> Opt
             return Some(path);
         }
         for edge in edges.iter().filter(|edge| edge.from == node) {
-            if !previous.contains_key(&edge.to) {
-                previous.insert(edge.to, node);
+            if let std::collections::hash_map::Entry::Vacant(entry) = previous.entry(edge.to) {
+                entry.insert(node);
                 queue.push_back(edge.to);
             }
         }
