@@ -5,8 +5,8 @@ name: Android APK
 # quota. The newest 5 such pre-releases are kept; older ones (and their tags) are deleted. The APK installs beside the
 # release app as Honeydew Debug. `base` (the default) leaves the sound library out
 # (-arm-base-debug.apk, about 50 MB): the app downloads the sounds once, from the sound library's release (#66).
-# `full` ships them (-arm-debug.apk). No debug key is kept in the repository: every build signs with a fresh one, so a
-# debug APK does not install over another (uninstall Honeydew Debug first). Releases sign with the release key secrets.
+# `full` ships them (-arm-debug.apk). Each build uses the persistent debug signing key in the ANDROID_DEBUG_* repository
+# secrets, so a new debug APK can update the previously installed Honeydew Debug. Releases use the separate release key.
 on:
   workflow_dispatch:
     inputs:
@@ -51,6 +51,22 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libclang-dev
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108'
           cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Prepare persistent debug signing key
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          ANDROID_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASSWORD }}
+          ANDROID_DEBUG_KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
+          ANDROID_DEBUG_KEY_PASSWORD: ${{ secrets.ANDROID_DEBUG_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_DEBUG_KEYSTORE_BASE64 ANDROID_DEBUG_KEYSTORE_PASSWORD ANDROID_DEBUG_KEY_ALIAS ANDROID_DEBUG_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing $name repository secret"; exit 1; fi
+          done
+          keystore="$RUNNER_TEMP/honeydew-debug.jks"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          keytool -list -keystore "$keystore" -storepass "$ANDROID_DEBUG_KEYSTORE_PASSWORD" -alias "$ANDROID_DEBUG_KEY_ALIAS" >/dev/null
+          echo "ANDROID_DEBUG_KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
       # The static FFmpeg (with x264) of the Displayer's video and the MP4 render, per ABI; cached until the script changes.
       - name: FFmpeg cache
         id: ffmpeg
@@ -99,6 +115,10 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.0.13004108
           # The build's number, its release's (`android-debug-<n>`): the app's updates compare it (`update::BUILD`).
           HONEYDEW_BUILD: ${{ github.run_number }}
+          ANDROID_DEBUG_KEYSTORE_FILE: ${{ runner.temp }}/honeydew-debug.jks
+          ANDROID_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_DEBUG_KEYSTORE_PASSWORD }}
+          ANDROID_DEBUG_KEY_ALIAS: ${{ secrets.ANDROID_DEBUG_KEY_ALIAS }}
+          ANDROID_DEBUG_KEY_PASSWORD: ${{ secrets.ANDROID_DEBUG_KEY_PASSWORD }}
           HONEYDEW_FFMPEG_DIR_aarch64_linux_android: ${{ runner.temp }}/ffmpeg/arm64
           HONEYDEW_FFMPEG_DIR_armv7_linux_androideabi: ${{ runner.temp }}/ffmpeg/armv7
         run: |
@@ -118,6 +138,9 @@ jobs:
             exit 1
           fi
           strip | tail -n 30
+      - name: Remove debug signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/honeydew-debug.jks"
       - name: Publish the APK as a pre-release
         env:
           GH_TOKEN: ${{ github.token }}

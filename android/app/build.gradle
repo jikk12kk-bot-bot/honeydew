@@ -26,7 +26,11 @@ android {
 
     signingConfigs {
         debug {
-            storeFile = rootProject.file('debug.keystore')
+            storeFile = file(System.getenv('ANDROID_DEBUG_KEYSTORE_FILE') ?: rootProject.file('debug.keystore'))
+            storePassword = System.getenv('ANDROID_DEBUG_KEYSTORE_PASSWORD') ?: 'android'
+            keyAlias = System.getenv('ANDROID_DEBUG_KEY_ALIAS') ?: 'androiddebugkey'
+            keyPassword = System.getenv('ANDROID_DEBUG_KEY_PASSWORD') ?: 'android'
+            storeType = 'JKS'
         }
         release {
             storeFile = file(System.getenv('ANDROID_KEYSTORE_FILE') ?: 'missing-release-keystore.jks')
