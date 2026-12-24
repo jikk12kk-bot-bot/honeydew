@@ -3850,8 +3850,7 @@ impl RackPanel {
                     module.minimized ^= true;
                     actions.minimized = true;
                 }
-                let result = (module.type_id, module.minimized, edits);
-                result
+                (module.type_id, module.minimized, edits)
             };
             if module_type == honeydew_audio::fx_chain::FX_CHAIN && !minimized {
                 self.patcher_rects.insert(id, child_rect);
@@ -4259,10 +4258,10 @@ impl RackPanel {
                 (self.clear_menu, self.clear_ask) = (Some((id, at)), None);
                 self.card_menu = None;
             }
-            if selected == Some(CardAction::ToggleSelection) {
-                if !self.selected_modules.remove(&id) {
-                    self.selected_modules.insert(id);
-                }
+            if selected == Some(CardAction::ToggleSelection)
+                && !self.selected_modules.remove(&id)
+            {
+                self.selected_modules.insert(id);
             }
             if selected == Some(CardAction::SetRange) {
                 // One key-learn at a time: another card's ends.
