@@ -3,6 +3,12 @@ name: CI
 # Manual only: Actions → CI → Run workflow.
 on:
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: Run the high-demand macOS multicore check
+        required: false
+        default: false
+        type: boolean
 
 env:
   CARGO_TERM_COLOR: always
@@ -106,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ inputs.include_macos && fromJSON('["windows-latest","macos-latest"]') || fromJSON('["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
