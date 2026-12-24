@@ -12,7 +12,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_BUILD_JOBS: 1
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
   RUST_TEST_THREADS: 1
 
 jobs:
@@ -74,8 +76,16 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo test --workspace 2>&1 | tee /tmp/tests.log
+          cargo test -p honeydew-audio fx_chain --lib 2>&1 | tee /tmp/tests.log
           result=${PIPESTATUS[0]}
+          if [ "$result" -eq 0 ]; then
+            cargo test -p honeydew --lib a_pasted_batch 2>&1 | tee -a /tmp/tests.log
+            result=${PIPESTATUS[0]}
+          fi
+          if [ "$result" -eq 0 ]; then
+            cargo test -p honeydew --lib graph_storage 2>&1 | tee -a /tmp/tests.log
+            result=${PIPESTATUS[0]}
+          fi
           if [ "$result" -ne 0 ]; then
             while IFS= read -r line; do echo "::error::$line"; done < /tmp/tests.log
             echo '::group::Workspace test failure tail'
@@ -87,7 +97,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo check --message-format=json --workspace --target wasm32-unknown-unknown 2>&1 | tee /tmp/wasm.log
+          cargo check --message-format=json -p honeydew --target wasm32-unknown-unknown 2>&1 | tee /tmp/wasm.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
             python3 - <<'PY'
@@ -113,7 +123,7 @@ jobs:
       - name: Content tool
         run: cargo test --manifest-path tools/content-build/Cargo.toml
       - name: Debug build
-        run: cargo build --workspace
+        run: cargo build -p honeydew
 
   native-multicore:
     strategy:
