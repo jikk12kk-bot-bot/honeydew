@@ -2098,7 +2098,10 @@ impl HoneydewApp {
                 .song
                 .punch
                 .map_or((start, end), |(punch_in, punch_out)| {
-                    (start.max(f64::from(punch_in)), end.min(f64::from(punch_out)))
+                    (
+                        start.max(f64::from(punch_in)),
+                        end.min(f64::from(punch_out)),
+                    )
                 });
             (made && end > start).then_some(LiveTake {
                 channel,
