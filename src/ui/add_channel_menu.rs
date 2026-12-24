@@ -105,6 +105,8 @@ mod tests {
                 (1, 6, "Slicer"),
                 (1, 7, "3x Osc"),
                 (1, 8, "SoundFont Player"),
+                (1, 9, "Wavetable"),
+                (1, 10, "MIDI Out"),
             ]
         );
     }
@@ -132,6 +134,16 @@ mod tests {
             Some(AddChannelPick::Kind(ChannelKind::Synth(
                 SynthKind::ThreeXOsc
             )))
+        );
+        assert_eq!(
+            synth("Wavetable"),
+            Some(AddChannelPick::Kind(ChannelKind::Synth(
+                SynthKind::Wavetable
+            )))
+        );
+        assert_eq!(
+            synth("MIDI Out"),
+            Some(AddChannelPick::Kind(ChannelKind::Synth(SynthKind::MidiOut)))
         );
         assert_eq!(synth("Rack"), Some(AddChannelPick::Kind(ChannelKind::Rack)));
         assert_eq!(synth("Folder"), Some(AddChannelPick::Folder));

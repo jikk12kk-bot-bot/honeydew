@@ -35,7 +35,7 @@
 //! control`, which adds a param it drives ([`add_target`], a final song edit and so an undo step), and a `Clear` for
 //! each ([`clear_target`]): all at its one Amount (0.0.25). Its header shows the targets' names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{
     Align2, Area, Color32, CornerRadius, Event, FontId, Id, Mesh, Order, Painter, Pos2, Rangef,
@@ -144,6 +144,13 @@ const SOUNDFONT_PORTRAIT: f32 = 15.0;
 /// The shorter side of a phone-size window: phones are about 16 U across (U = 1/6 inch), tablets and a 1280 × 800
 /// desktop window 25 U or more.
 const PHONE_SIDE: f32 = 20.0;
+/// The graph strip at the top of an FX Chain card; the held effects' full module cards are stacked below it.
+const PATCHER_GRAPH_U: f32 = 7.0;
+
+fn patcher_graph_u(nodes: usize) -> f32 {
+    let rows = nodes.max(1).div_ceil(3);
+    PATCHER_GRAPH_U + rows.saturating_sub(1) as f32 * 2.0
+}
 
 /// The card height of module type `type_id` in U. `None` for an unknown type.
 pub fn ui_height(type_id: u16) -> Option<f32> {
@@ -183,9 +190,9 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         honeydew_audio::freq_shifter::FREQ_SHIFTER => 6.0,
         honeydew_audio::beat_gate::BEAT_GATE => 11.0,
         honeydew_audio::convolution::CONVOLUTION => 9.0,
-        honeydew_audio::wavetable::WAVETABLE => 9.0,
+        honeydew_audio::wavetable::WAVETABLE => 14.0,
         honeydew_audio::midi_out::MIDI_OUT => 5.0,
-        honeydew_audio::fx_chain::FX_CHAIN => 5.0,
+        honeydew_audio::fx_chain::FX_CHAIN => 15.0,
         _ => return None,
     })
 }
@@ -324,7 +331,10 @@ pub fn flow_sends(
     let gap = card_gap(u);
     let mut y = c.header_bottom - scroll + (gap / 2.0).floor();
     let input = input.then(|| row(&mut y, INPUT_ROW * u, 0.0));
-    let cards: Vec<Rect> = heights.iter().map(|&h| row(&mut y, h * u, gap)).collect();
+    let cards: Vec<Rect> = heights
+        .iter()
+        .map(|&h| row(&mut y, h * u, if h > 0.0 { gap } else { 0.0 }))
+        .collect();
     if cards.is_empty() && input.is_none() {
         y += EMPTY_DROP * u;
     }
@@ -500,12 +510,11 @@ pub fn drag_step(top: f32, finger_y: f32, u: f32, gap: f32) -> Option<CardAction
     }
 }
 
-/// How long (s) after a step a held card does not step again, its new top at `top` and the finger at height
-/// `finger_y` (`u` per U, same unit): 0.3·(1.15 − 0.8·min(1, |finger y − top| / 1.5 U)), 345 ms on the top and 105 ms
-/// 1.5 U from it or more.
+/// How long (s) after a step before another reorder step is allowed; shorter intervals near the next slot boundary
+/// make a held drag track the finger smoothly without skipping intermediate cards.
 pub fn step_interval(top: f32, finger_y: f32, u: f32) -> f64 {
     let far = ((finger_y - top).abs() / (CARD_HEADER * u)).min(1.0);
-    0.3 * (1.15 - 0.8 * f64::from(far))
+    0.18 * (1.1 - 0.7 * f64::from(far))
 }
 
 /// The items of a card's ≡ menu.
@@ -533,6 +542,10 @@ pub enum CardAction {
     ClearMenu,
     /// A DW Sampler's `New from samples…`: the instrument builder ([`builder_item`]).
     NewFromSamples,
+    /// An FX Chain's `Add effect` (0.0.39): the Modules browser adds its pick into the chain, after its last effect.
+    AddToChain,
+    /// Toggle the module's membership in the block-drag selection.
+    ToggleSelection,
     /// `Float`: the module in a floating window of its own, over any view (0.0.25).
     Float,
 }
@@ -596,8 +609,10 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
             rack.modules[index].minimized ^= true;
             Outcome::Minimized
         }
-        CardAction::MoveUp => chain(rack.move_up(instance_id)),
-        CardAction::MoveDown => chain(rack.move_down(instance_id)),
+        // Into and out of FX Chains at their edges, a chain with its effects (`song::fx_chains`).
+        CardAction::MoveUp => chain(rack.step(instance_id, true)),
+        CardAction::MoveDown => chain(rack.step(instance_id, false)),
+        CardAction::AddToChain => Outcome::Browse(InsertAt::Into(instance_id)),
         CardAction::Delete => chain(rack.remove(instance_id).is_some()),
         CardAction::InsertAbove => Outcome::Browse(InsertAt::Above(instance_id)),
         CardAction::InsertBelow => Outcome::Browse(InsertAt::Below(instance_id)),
@@ -609,6 +624,7 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         | CardAction::Modulate
         | CardAction::ClearMenu
         | CardAction::NewFromSamples
+        | CardAction::ToggleSelection
         | CardAction::Float => Outcome::Nothing,
         // The engine reads the key range at build.
         CardAction::SetFullRange => {
@@ -688,7 +704,12 @@ pub(crate) fn load_rack(
     rack.modules.retain(|m| is_instrument(m) && !takes);
     let note =
         |m: &ModuleInstance| module_spec(m.type_id).is_some_and(|s| s.role == Role::NoteEffect);
-    for module in modules.iter().filter(|m| attaches(m, room)) {
+    let mut ids = Vec::with_capacity(modules.len());
+    for module in modules {
+        if !attaches(module, room) {
+            ids.push(None);
+            continue;
+        }
         let here = if is_instrument(module) {
             // Under the instruments there, else under the note effects, above any effect.
             let last = rack.modules.iter().rfind(|m| is_instrument(m));
@@ -701,8 +722,10 @@ pub(crate) fn load_rack(
         } else {
             InsertAt::End
         };
-        paste_module(rack, module, here);
+        ids.push(Some(paste_module(rack, module, here)));
     }
+    // Its FX Chains hold what they held in the preset (0.0.39).
+    rack.hold_batch(modules, &ids);
     (Outcome::ChainChanged, skipped)
 }
 
@@ -827,18 +850,29 @@ fn named(ch: &Channel, auto: &str) -> bool {
 pub fn paste(channel: &mut Channel, clipboard: &[ModuleInstance], at: InsertAt) -> Outcome {
     let notes = takes_instruments(channel);
     let rack = &mut channel.rack;
+    // From `+`, at the bottom, in no FX Chain: the chains as they are hold the same effects after it.
+    let appended = (at == InsertAt::End).then(|| rack.chains_held());
     let mut at = match (at, rack.modules.last()) {
-        (InsertAt::End, Some(last)) => InsertAt::Below(last.instance_id),
+        (InsertAt::End, Some(last)) => InsertAt::After(last.instance_id),
         _ => at,
     };
     let mut outcome = Outcome::Nothing;
+    // Each module's new id, for the FX Chains among them to hold what they held (0.0.39).
+    let mut ids = Vec::with_capacity(clipboard.len());
     for module in clipboard {
         if !attaches(module, notes) {
+            ids.push(None);
             continue;
         }
-        at = InsertAt::Below(paste_module(rack, module, at));
+        let id = paste_module(rack, module, at);
+        ids.push(Some(id));
+        at = InsertAt::After(id);
         outcome = Outcome::ChainChanged;
     }
+    if let Some(held) = appended {
+        rack.rehold(&held);
+    }
+    rack.hold_batch(clipboard, &ids);
     outcome
 }
 
@@ -878,54 +912,18 @@ pub(crate) fn is_instrument_type(type_id: u16) -> bool {
         || own_instrument(type_id)
 }
 
-/// Whether module type `type_id` runs as an audio effect: what an FX Chain counts ([`chained`]).
-fn audio_effect(type_id: u16) -> bool {
-    type_id == crate::song::plugin::PLUGIN_EFFECT
-        || module_spec(type_id).is_some_and(|s| s.role == Role::Effect)
-}
-
-/// The modules an FX Chain holds ([`honeydew_audio::fx_chain`]), as the engine runs them: in each rack (the channel's
-/// own, each drum pad's), the audio effects after a chain, as many as it holds; a chain in a chain is one of them, and
-/// holds no more than is left of its own chain (the engine cuts it there).
+/// The modules an FX Chain holds ([`honeydew_audio::fx_chain`]), as the engine runs them, in each rack (the channel's
+/// own, each drum pad's): a chain in a chain among them ([`Rack::chains_held`]).
 pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
     let mut held = Vec::new();
-    let mut pads: Vec<Option<u32>> = Vec::new();
-    for module in &rack.modules {
-        if !pads.contains(&module.pad) {
-            pads.push(module.pad);
-        }
-    }
-    for pad in pads {
-        let effects: Vec<_> = rack
-            .chain(pad)
-            .filter(|m| audio_effect(m.type_id))
-            .collect();
-        hold(&effects, 0..effects.len(), &mut held);
-    }
-    held
-}
-
-/// The effects `effects[run]` chains hold, into `held`, as the engine runs them (`playback::PlaybackChannel::run`).
-fn hold(effects: &[&ModuleInstance], run: std::ops::Range<usize>, held: &mut Vec<i32>) {
-    let mut at = run.start;
-    while at < run.end {
-        let chain = effects[at];
-        if chain.type_id != honeydew_audio::fx_chain::FX_CHAIN {
-            at += 1;
-            continue;
-        }
-        let span = honeydew_audio::fx_chain::count(
-            (chain.params.get(honeydew_audio::fx_chain::EFFECTS).copied()).unwrap_or(0.0),
-        );
-        let inner = at + 1..(at + 1 + span).min(run.end);
-        for module in &effects[inner.clone()] {
-            if !held.contains(&module.instance_id) {
-                held.push(module.instance_id);
+    for (_, members) in rack.chains_held() {
+        for id in members {
+            if !held.contains(&id) {
+                held.push(id);
             }
         }
-        hold(effects, inner.clone(), held);
-        at = inner.end;
     }
+    held
 }
 
 /// Whether module type `type_id` is one of Honeydew's own instruments (the Wavetable, MIDI Out).
@@ -964,6 +962,10 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
             (!full).then_some((SetFullRange, 0, 5, "Set Full Range")),
         ),
         None if keyed => (Some((Sidechain, 0, 4, "Sidechain")), None),
+        // An FX Chain's effects go in from here, or by a drag onto it (0.0.39).
+        None if type_id == honeydew_audio::fx_chain::FX_CHAIN => {
+            (Some((AddToChain, 0, 4, "Add effect")), None)
+        }
         None => (None, None),
     };
     [
@@ -1702,8 +1704,10 @@ pub struct RackPanel {
     key_drum: Option<i32>,
     /// The sidechain menu's row last tapped: a double tap closes the menu only on that same row.
     key_last: Option<KeyRow>,
-    /// The card held to reorder it. Meanwhile every card shows minimized, a view the song does not hold.
+    /// The card held to reorder it.
     drag: Option<Drag>,
+    /// Modules selected with Shift-click or Command/Ctrl-click for block dragging.
+    selected_modules: HashSet<i32>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -1712,6 +1716,18 @@ pub struct RackPanel {
     channel_id: i32,
     /// The shown channel's drum pads, for the names of the pad sidechains on its own pads ([`key_pads`]).
     own_pads: Vec<(u32, String)>,
+    /// Members of each FX Chain, refreshed from the song before drawing its node canvas.
+    patcher_members: HashMap<i32, Vec<(i32, String)>>,
+    /// Composite heights of chains that contain full nested module cards.
+    patcher_heights: HashMap<i32, f32>,
+    /// This frame's visible FX Chain card rects, including nested chains, for drag-and-drop targets.
+    patcher_rects: HashMap<i32, Rect>,
+    /// First output endpoint picked while drawing a Patcher wire.
+    patcher_pick: Option<i32>,
+    /// The module node currently being moved on the canvas.
+    patcher_drag: Option<i32>,
+    /// Nodes repositioned during this UI session, normalized to the chain canvas.
+    patcher_positions: HashMap<(usize, i32), HashMap<i32, Pos2>>,
     /// Each plugin card's page and editor error, by channel index and instance id.
     plugin_cards: HashMap<(usize, i32), plugin_card::PluginCard>,
     /// Each built-in Lemon plugin's card: its editor's texture and the pointer's state.
@@ -1735,6 +1751,35 @@ pub struct RackPanel {
     /// The rack tab's centre height in points ([`crate::ui::main_screen::rack_tab_pill`]): a side rack's collapse tab
     /// sits there. The host sets it each frame.
     pub tab_y: f32,
+}
+
+fn patcher_height(
+    rack: &Rack,
+    panel: &RackPanel,
+    chain: i32,
+    heights: &mut HashMap<i32, f32>,
+) -> f32 {
+    if let Some(&height) = heights.get(&chain) {
+        return height;
+    }
+    let members = crate::song::fx_chains::graph_members(rack, chain);
+    let mut content = patcher_graph_u(members.len()) + CARD_GAP;
+    for id in &members {
+        let Some(module) = rack.get(*id) else {
+            continue;
+        };
+        let height = if module.minimized {
+            CARD_HEADER
+        } else if module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
+            patcher_height(rack, panel, *id, heights)
+        } else {
+            panel.card_height(module)
+        };
+        content += height + CARD_GAP;
+    }
+    let height = (2.0 + content).max(15.0);
+    heights.insert(chain, height);
+    height
 }
 
 impl RackPanel {
@@ -1833,6 +1878,12 @@ impl RackPanel {
         {
             return h;
         }
+        if module.type_id == honeydew_audio::fx_chain::FX_CHAIN
+            && !module.minimized
+            && let Some(&height) = self.patcher_heights.get(&module.instance_id)
+        {
+            return height;
+        }
         match lemon_plugin(module) {
             Some(b) if !module.minimized && u > 0.0 => {
                 // The body is 4 px narrower than the column and its rect 1 px shorter than its rows ([`content_rect`]).
@@ -1909,6 +1960,8 @@ impl RackPanel {
         self.panels.retain(|&(ch, id, ty), _| {
             ch != index || channel.rack.get(id).is_some_and(|m| m.type_id == ty)
         });
+        self.selected_modules
+            .retain(|id| channel.rack.get(*id).is_some());
 
         // Scrolling first: the content is placed from the new offset, by the editors' law: the controls get the touch
         // first, as they are on top.
@@ -1925,8 +1978,40 @@ impl RackPanel {
                     false => (SOUNDFONT_PHONE, false),
                 }
             });
-        let heights: Vec<f32> = (channel.rack.modules.iter())
-            .map(|m| held.map_or(self.card_height(m), |_| CARD_HEADER))
+        let held_chains = channel.rack.chains_held();
+        self.patcher_members = held_chains
+            .iter()
+            .map(|(chain, _)| {
+                let named = crate::song::fx_chains::graph_members(&channel.rack, *chain)
+                    .into_iter()
+                    .filter_map(|id| {
+                        channel
+                            .rack
+                            .get(id)
+                            .map(|module| (id, module_name(module.type_id).to_owned()))
+                    })
+                    .collect();
+                (*chain, named)
+            })
+            .collect();
+        let mut patcher_heights = HashMap::new();
+        for (chain, _) in &held_chains {
+            patcher_height(&channel.rack, self, *chain, &mut patcher_heights);
+        }
+        self.patcher_heights = patcher_heights;
+        self.patcher_rects.clear();
+        let chained = chained(&channel.rack);
+        let heights: Vec<f32> = channel
+            .rack
+            .modules
+            .iter()
+            .map(|module| {
+                if chained.contains(&module.instance_id) {
+                    0.0
+                } else {
+                    self.card_height(module)
+                }
+            })
             .collect();
         // A drum pad's own rack: its SENDS, its `OUT` row first.
         let slot = (self.shown_pad()).and_then(|id| channel.drum_kit.as_ref()?.slot_by_id(id));
@@ -2002,27 +2087,22 @@ impl RackPanel {
         let top = header_bottom + (card_gap(u) / 2.0).floor();
         ui.set_clip_rect(outer.intersect(rect.with_min_y(top / ppp)));
         let (mut confirmed, mut held_rect) = (None, None);
-        let chained = chained(&channel.rack);
+        let mut patcher_cards = Vec::new();
         // The held card draws last, over a neighbour sliding past it.
         let mut cards: Vec<_> = channel.rack.modules.iter_mut().zip(&f.cards).collect();
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
         for (module, card) in cards {
             let id = module.instance_id;
+            if chained.contains(&id) {
+                continue;
+            }
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
             let card = card.translate(vec2(0.0, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
             if held != Some(id) && !ui.clip_rect().intersects(card) {
                 continue;
             }
-            let edits = self.card(
-                ui,
-                cx,
-                card,
-                module,
-                held.is_some(),
-                ink,
-                if input { 1 } else { 2 },
-            );
+            let edits = self.card(ui, cx, card, module, false, ink, if input { 1 } else { 2 });
             // A module an FX Chain holds has a bar in the channel colour down its left edge.
             if chained.contains(&id) {
                 let corner = m.u(CARD_CORNER);
@@ -2035,9 +2115,28 @@ impl RackPanel {
             // The name label's gestures: a double tap is the menu's `Minimize` / `Maximize`, a long press holds the
             // card, and its release lets go.
             let header = edits.header;
+            let select_modifier =
+                ui.input(|input| input.modifiers.shift || input.modifiers.command);
+            if header.tap && select_modifier {
+                if !self.selected_modules.remove(&id) {
+                    self.selected_modules.insert(id);
+                }
+            }
+            if self.selected_modules.contains(&id) {
+                ui.painter().rect_stroke(
+                    card.shrink(2.0),
+                    m.u(CARD_CORNER),
+                    Stroke::new(2.0, cx.theme.colors.accent.to_color32()),
+                    StrokeKind::Inside,
+                );
+            }
             if edits.double_tap {
                 module.minimized ^= true;
                 actions.minimized = true;
+            }
+            if module.type_id == honeydew_audio::fx_chain::FX_CHAIN && !module.minimized {
+                self.patcher_rects.insert(id, card);
+                patcher_cards.push((id, card));
             }
             if header.long && header.held {
                 let origin = ui.input(|i| i.pointer.press_origin());
@@ -2055,6 +2154,22 @@ impl RackPanel {
                 held_rect = Some(card);
             }
             self.absorb(&mut actions, index, module, edits);
+        }
+        for (chain, rect) in patcher_cards {
+            self.embedded_cards(
+                ui,
+                cx,
+                rect,
+                chain,
+                &mut channel.rack,
+                index,
+                ink,
+                if input { 1 } else { 2 },
+                held,
+                &mut confirmed,
+                &mut held_rect,
+                &mut actions,
+            );
         }
         if let Some(row) = f.input {
             let row = InputRow {
@@ -2106,23 +2221,22 @@ impl RackPanel {
         }
         let view = rack.with_min_y(header_bottom);
         self.step(ui, cx, &f, view, held_rect, &mut channel.rack, &mut actions);
-        // A hold confirmed: every card shows minimized from the next frame on, and the offset moves by the held card's
-        // top shift so that it stays put. Let go: they show as they are again, and the offset follows the held card if
-        // its new top leaves [p, p + 0.9·H].
+        // The held drag keeps cards at their normal size; only their order and smoothly animated positions change.
         let modules = &channel.rack.modules;
         let slot = |id| modules.iter().position(|m| m.instance_id == id);
-        if let Some(i) = confirmed.and_then(slot) {
-            let minimized = vec![CARD_HEADER; modules.len()];
-            let top = flow_sends(rack, at, u, input, &minimized, sends).cards[i].top();
-            self.scroll += (top - f.cards[i].top()) / ppp;
+        if confirmed.and_then(slot).is_some() {
+            let max_scroll = ((f.bottom + self.scroll * ppp - rack.top()) / ppp).max(0.0);
+            self.scroll = self.scroll.clamp(0.0, max_scroll);
         }
         if let (Some(id), None) = (held, self.drag) {
             if let Some(i) = slot(id) {
                 let shown: Vec<f32> = modules.iter().map(|m| self.card_height(m)).collect();
                 let top = flow_sends(rack, at, u, input, &shown, sends).cards[i].top();
-                let y = top - view.top();
-                if y < at || y > at + 0.9 * view.height() {
-                    self.scroll += (top - f.cards[i].top()) / ppp;
+                let y = top / ppp - view.top();
+                if y < m.u(1.0) || y > view.height() - m.u(1.0) {
+                    let max_scroll = ((f.bottom + self.scroll * ppp - rack.top()) / ppp).max(0.0);
+                    self.scroll = (self.scroll + (top - f.cards[i].top()) / ppp)
+                        .clamp(0.0, max_scroll);
                 }
             }
             // Out of the held layout's range springs back (the full layout's range holds it: the spring may find
@@ -2170,6 +2284,23 @@ impl RackPanel {
         let ink = channel_color(channel.hue, cx.theme).to_color32();
         let mut actions = RackActions::default();
         (self.channel, self.channel_id) = (index, channel.id);
+        self.patcher_members = channel
+            .rack
+            .chains_held()
+            .into_iter()
+            .map(|(chain, _)| {
+                let named = crate::song::fx_chains::graph_members(&channel.rack, chain)
+                    .into_iter()
+                    .filter_map(|id| {
+                        channel
+                            .rack
+                            .get(id)
+                            .map(|module| (id, module_name(module.type_id).to_owned()))
+                    })
+                    .collect();
+                (chain, named)
+            })
+            .collect();
         self.floating = true;
         self.column = ((rect.width() * cx.m.ppp()).floor(), cx.m.u_px());
         self.own_pads = match channel.rack.modules.iter().any(|m| m.pad_key().is_some()) {
@@ -2224,7 +2355,40 @@ impl RackPanel {
             let p = &i.pointer;
             (p.primary_down(), cancel, p.latest_pos(), moved, i.time)
         });
+        let drop_target = |pointer: Pos2| {
+            rack.modules.iter().enumerate().find_map(|(i, module)| {
+                let rect = self
+                    .patcher_rects
+                    .get(&module.instance_id)
+                    .copied()
+                    .or_else(|| f.cards.get(i).map(|rect| *rect / cx.m.ppp()));
+                (module.type_id == honeydew_audio::fx_chain::FX_CHAIN
+                    && module.instance_id != drag.id
+                    && rect.is_some_and(|rect| rect.contains(pointer)))
+                .then_some(module.instance_id)
+            })
+        };
         if !down || cancel {
+            if !cancel
+                && drag.started
+                && let Some(pointer) = finger
+                && let Some(chain) = drop_target(pointer)
+            {
+                let ids: Vec<i32> = if self.selected_modules.contains(&drag.id) {
+                    let pad = rack.get(drag.id).and_then(|module| module.pad);
+                    rack.modules
+                        .iter()
+                        .filter(|module| module.pad == pad)
+                        .filter(|module| self.selected_modules.contains(&module.instance_id))
+                        .map(|module| module.instance_id)
+                        .collect()
+                } else {
+                    vec![drag.id]
+                };
+                for id in ids {
+                    actions.replace_song |= rack.move_into_chain(id, chain);
+                }
+            }
             self.drag = None;
             return;
         }
@@ -2242,6 +2406,20 @@ impl RackPanel {
         } else if !moved {
             return;
         }
+        if let Some(target) = drop_target(finger)
+            && let Some(rect) = self
+                .patcher_rects
+                .get(&target)
+                .copied()
+                .or_else(|| rack.index_of(target).map(|i| f.cards[i] / ppp))
+        {
+            ui.painter().rect_stroke(
+                rect,
+                m.u(CARD_CORNER),
+                Stroke::new(3.0 / ppp, cx.theme.colors.accent.to_color32()),
+                StrokeKind::Inside,
+            );
+        }
         if drag.stepped.is_some_and(|(t, d)| now - t < d) {
             return;
         }
@@ -2249,17 +2427,35 @@ impl RackPanel {
         let Some(action) = drag_step(card.top(), finger.y, m.u(1.0), gap) else {
             return;
         };
-        if self.act(rack, drag.id, action) == Outcome::ChainChanged {
-            actions.replace_song = true;
+        let mut ids: Vec<i32> = if self.selected_modules.contains(&drag.id) {
+            let pad = rack.get(drag.id).and_then(|module| module.pad);
+            rack.modules
+                .iter()
+                .filter(|module| module.pad == pad)
+                .filter(|module| self.selected_modules.contains(&module.instance_id))
+                .map(|module| module.instance_id)
+                .collect()
+        } else {
+            vec![drag.id]
+        };
+        ids.sort_by_key(|id| rack.index_of(*id).unwrap_or(usize::MAX));
+        if action == CardAction::MoveDown {
+            ids.reverse();
         }
-        // Held, every card is 1.5 U: the new layout is this pass's, slot for slot.
+        for id in ids {
+            if self.act(rack, id, action) == Outcome::ChainChanged {
+                actions.replace_song = true;
+            }
+        }
+        // The reorder layout preserves full card heights, so the moved card's new slot is still this pass's layout.
         let Some(i) = rack.index_of(drag.id) else {
             return;
         };
         let top = f.cards[i].top();
-        let (p, y) = ((self.scroll * ppp).round(), top - view.top());
-        if y < p || y > p + 0.9 * view.height() {
-            self.scroll += top / ppp - card.top();
+        let y = top / ppp - view.top();
+        if y < m.u(1.0) || y > view.height() - m.u(1.0) {
+            let max_scroll = ((f.bottom + self.scroll * ppp - rack.top()) / ppp).max(0.0);
+            self.scroll = (self.scroll + top / ppp - card.top()).clamp(0.0, max_scroll);
         }
         drag.stepped = Some((now, step_interval(top / ppp, finger.y, m.u(1.0))));
         self.drag = Some(drag);
@@ -2273,13 +2469,12 @@ impl RackPanel {
         let from = rack.index_of(id);
         let outcome = apply(rack, id, action);
         let swap = matches!(action, CardAction::MoveUp | CardAction::MoveDown);
+        // A step into or out of an FX Chain leaves the card where it is.
         if let (true, Outcome::ChainChanged, Some(from), Some(to)) =
             (swap, outcome, from, rack.index_of(id))
+            && from != to
         {
-            let shown = |m: &ModuleInstance| match self.drag {
-                Some(_) => CARD_HEADER,
-                None => self.card_height(m),
-            };
+            let shown = |m: &ModuleInstance| self.card_height(m);
             let (moved, other) = (&rack.modules[to], &rack.modules[from]);
             let toward = if to < from { 1.0 } else { -1.0 };
             let offsets = [
@@ -3294,7 +3489,15 @@ impl RackPanel {
         }
         if shown && ui_height(module.type_id).is_some() {
             let content = content_rect(card * ppp, self.card_height(module), u) / ppp;
-            if plugin {
+            if module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
+                let graph_u = self
+                    .patcher_members
+                    .get(&id)
+                    .map_or(PATCHER_GRAPH_U, |members| patcher_graph_u(members.len()));
+                let graph_bottom = (content.top() + graph_u * u / ppp).min(content.bottom());
+                let graph = content.with_max_y(graph_bottom);
+                self.patcher_canvas(ui, cx, graph, module, &mut edits);
+            } else if plugin {
                 let key = (self.channel, id);
                 let state = self.plugin_cards.entry(key).or_default();
                 let (moved, pressed) =
@@ -3314,6 +3517,390 @@ impl RackPanel {
             }
         }
         edits
+    }
+
+    /// Patcher-style graph editor for an FX Chain: tap one node, then another to add or remove a directed wire.
+    fn patcher_canvas(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        rect: Rect,
+        module: &mut ModuleInstance,
+        edits: &mut CardEdits,
+    ) {
+        use eframe::egui::{Align2, Sense};
+        use honeydew_audio::fx_chain::FxEdge;
+
+        let members = self
+            .patcher_members
+            .get(&module.instance_id)
+            .cloned()
+            .unwrap_or_default();
+        let member_ids: Vec<i32> = members.iter().map(|(id, _)| *id).collect();
+        let mut edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
+        let stale = edges.iter().any(|edge| {
+            (edge.from != 0 && !member_ids.contains(&edge.from))
+                || (edge.to != -1 && !member_ids.contains(&edge.to))
+        });
+        if edges.is_empty() || stale {
+            edges.clear();
+            let mut previous = 0;
+            for &id in &member_ids {
+                edges.push(FxEdge {
+                    from: previous,
+                    to: id,
+                });
+                previous = id;
+            }
+            edges.push(FxEdge {
+                from: previous,
+                to: -1,
+            });
+        }
+        let colors = &cx.theme.colors;
+        let text = colors.text.to_color32();
+        let node_fill = colors.module_fill.to_color32();
+        let muted = colors.text.to_color32().gamma_multiply(0.55);
+        let unit = cx.m.u(1.0);
+        let w = (3.5 * unit).min(rect.width() * 0.24);
+        let h = 1.15 * unit;
+        let top = rect.top() + 1.35 * unit;
+        let travel = vec2((rect.width() - w).max(0.0), (rect.bottom() - top - h).max(0.0));
+        let key = (self.channel, module.instance_id);
+        if !self.patcher_positions.contains_key(&key) {
+            let saved = crate::song::fx_chains::graph_positions(module.file.custom_data.as_deref())
+                .into_iter()
+                .map(|position| (position.instance_id, pos2(position.x, position.y)))
+                .collect();
+            self.patcher_positions.insert(key, saved);
+        }
+        let positions = self.patcher_positions.entry(key).or_default();
+        positions.entry(0).or_insert(pos2(0.015, 0.08));
+        positions.entry(-1).or_insert(pos2(0.8, 0.68));
+        for (i, &(id, _)) in members.iter().enumerate() {
+            let col = i % 2;
+            let row = i / 2;
+            positions
+                .entry(id)
+                .or_insert(pos2(0.27 + col as f32 * 0.28, 0.08 + row as f32 * 0.4));
+        }
+        positions.retain(|id, _| *id == 0 || *id == -1 || member_ids.contains(id));
+        let mut nodes = Vec::with_capacity(members.len() + 2);
+        for id in std::iter::once(0).chain(member_ids.iter().copied()).chain(std::iter::once(-1)) {
+            let normalized = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
+            let normalized = pos2(normalized.x.clamp(0.0, 1.0), normalized.y.clamp(0.0, 1.0));
+            nodes.push((
+                id,
+                Rect::from_min_size(
+                    pos2(rect.left() + normalized.x * travel.x, top + normalized.y * travel.y),
+                    vec2(w, h),
+                ),
+            ));
+        }
+        let port_center = |id: i32, output: bool| {
+            nodes.iter().find(|(node, _)| *node == id).map(|(_, node)| {
+                pos2(
+                    if output { node.right() } else { node.left() },
+                    node.center().y,
+                )
+            })
+        };
+        for edge in &edges {
+            if let (Some(a), Some(b)) = (
+                port_center(edge.from, true),
+                port_center(edge.to, false),
+            ) {
+                let direction = (b - a).normalized();
+                let tip = b - direction * (0.18 * unit);
+                let base = tip - direction * (0.17 * unit);
+                let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
+                ui.painter().line_segment([a, tip], Stroke::new(2.0, muted));
+                ui.painter().add(Shape::convex_polygon(
+                    vec![tip, base + wing, base - wing],
+                    muted,
+                    Stroke::NONE,
+                ));
+            }
+        }
+        ui.painter().text(
+            pos2(rect.left() + 0.35 * unit, rect.top() + 0.55 * unit),
+            Align2::LEFT_CENTER,
+            "Drag an output port to an input port, or tap source then target; repeat to remove",
+            cx.m.font_id(FontSize::Pt10),
+            muted,
+        );
+        let mut requested_wire = None;
+        let card_id = module.instance_id;
+        for (id, node_rect) in nodes.iter().copied() {
+            let selected = self.patcher_pick == Some(id);
+            ui.painter().rect_filled(
+                node_rect,
+                4.0,
+                if selected {
+                    colors.accent.to_color32()
+                } else {
+                    node_fill
+                },
+            );
+            let label = match id {
+                0 => "INPUT".to_owned(),
+                -1 => "OUTPUT".to_owned(),
+                _ => {
+                    let name = members
+                        .iter()
+                        .find(|(node, _)| *node == id)
+                        .map_or("Effect", |(_, name)| name.as_str());
+                    let short: String = name.chars().take(10).collect();
+                    if name.chars().count() > 10 {
+                        format!("{short}…")
+                    } else {
+                        short
+                    }
+                }
+            };
+            ui.painter().text(
+                node_rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                cx.m.font_id(FontSize::Pt12),
+                text,
+            );
+            let in_port = pos2(node_rect.left(), node_rect.center().y);
+            let out_port = pos2(node_rect.right(), node_rect.center().y);
+            let port_radius = 0.28 * unit;
+            if id != 0 {
+                ui.painter().circle_filled(in_port, port_radius, colors.accent.to_color32());
+            }
+            if id != -1 {
+                ui.painter().circle_filled(out_port, port_radius, colors.accent.to_color32());
+            }
+            let body = ui.interact(
+                node_rect,
+                ui.id().with(("fx graph node", card_id, id)),
+                Sense::click_and_drag(),
+            );
+            crate::ui::tooltip::tip(ui, node_rect, "Drag to move · double-tap to edit", None);
+            if body.double_clicked() && id > 0 {
+                self.card_menu = Some((id, node_rect.center()));
+            }
+            if id > 0 && body.drag_started() {
+                self.patcher_drag = Some(id);
+                self.patcher_pick = None;
+            }
+            if id > 0
+                && self.patcher_drag == Some(id)
+                && body.dragged()
+                && let Some(pointer) = body.interact_pointer_pos()
+            {
+                let normalized = pos2(
+                    ((pointer.x - node_rect.width() * 0.5 - rect.left()) / travel.x.max(1.0))
+                        .clamp(0.0, 1.0),
+                    ((pointer.y - node_rect.height() * 0.5 - top) / travel.y.max(1.0))
+                        .clamp(0.0, 1.0),
+                );
+                if let Some(saved) = self.patcher_positions.get_mut(&key) {
+                    saved.insert(id, normalized);
+                }
+                ui.ctx().request_repaint();
+            }
+            if body.drag_stopped() && self.patcher_drag == Some(id) {
+                self.patcher_drag = None;
+                let saved: Vec<_> = self
+                    .patcher_positions
+                    .get(&key)
+                    .into_iter()
+                    .flat_map(|positions| positions.iter())
+                    .filter(|(node, _)| member_ids.contains(*node))
+                    .map(|(&instance_id, position)| crate::song::fx_chains::NodePosition {
+                        instance_id,
+                        x: position.x,
+                        y: position.y,
+                    })
+                    .collect();
+                crate::song::fx_chains::store_graph_positions(
+                    &mut module.file.custom_data,
+                    &saved,
+                );
+                edits.stored = true;
+                edits.cleared = true;
+            }
+            for (is_output, at) in [(false, in_port), (true, out_port)] {
+                if (is_output && id == -1) || (!is_output && id == 0) {
+                    continue;
+                }
+                let port = Rect::from_center_size(at, vec2(2.0 * port_radius, 2.0 * port_radius));
+                let response = ui.interact(
+                    port,
+                    ui.id().with(("fx graph port", card_id, id, is_output)),
+                    Sense::click_and_drag(),
+                );
+                if is_output && response.drag_started() {
+                    self.patcher_pick = Some(id);
+                }
+                if is_output
+                    && response.dragged()
+                    && let (Some(from), Some(pointer)) =
+                        (self.patcher_pick, response.interact_pointer_pos())
+                    && let Some(start) = port_center(from, true)
+                {
+                    ui.painter().line_segment(
+                        [start, pointer],
+                        Stroke::new(2.5, colors.accent.to_color32()),
+                    );
+                    ui.ctx().request_repaint();
+                }
+                if is_output && response.drag_stopped() {
+                    let from = self.patcher_pick.take();
+                    let to = ui.input(|input| input.pointer.interact_pos()).and_then(|pointer| {
+                        nodes
+                            .iter()
+                            .filter(|(node, _)| *node != 0)
+                            .find(|(node, _)| {
+                                port_center(*node, false)
+                                    .is_some_and(|target| target.distance(pointer) <= port_radius * 1.5)
+                            })
+                            .map(|(node, _)| *node)
+                    });
+                    if let (Some(from), Some(to)) = (from, to) {
+                        requested_wire = Some((from, to));
+                    }
+                }
+                if is_output && response.clicked() {
+                    if let Some(from) = self.patcher_pick.take() {
+                        requested_wire = Some((from, id));
+                    } else {
+                        self.patcher_pick = Some(id);
+                    }
+                }
+                if !is_output && response.clicked()
+                    && let Some(from) = self.patcher_pick.take()
+                {
+                    requested_wire = Some((from, id));
+                }
+            }
+        }
+        if let Some((from, to)) = requested_wire
+            && honeydew_audio::fx_chain::toggle_edge(&member_ids, &mut edges, from, to)
+        {
+            crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
+            edits.stored = true;
+            edits.cleared = true;
+        }
+        if members.is_empty() {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Add effects to this chain to create nodes",
+                cx.m.font_id(FontSize::Pt10),
+                muted,
+            );
+        }
+    }
+
+    /// Draws each held effect as a real rack card inside its FX Chain, recursively; the enclosing card's graph is the
+    /// strip above them. The children remain ordinary rack modules, so their presets, menus and automation work.
+    #[allow(clippy::too_many_arguments)]
+    fn embedded_cards(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        parent_rect: Rect,
+        chain: i32,
+        rack: &mut Rack,
+        index: usize,
+        ink: Color32,
+        channel_kind: usize,
+        held: Option<i32>,
+        confirmed: &mut Option<i32>,
+        held_rect: &mut Option<Rect>,
+        actions: &mut RackActions,
+    ) {
+        let (ppp, u) = (cx.m.ppp(), cx.m.u_px());
+        let Some(parent) = rack.get(chain) else {
+            return;
+        };
+        let parent_height = self.card_height(parent);
+        let content = content_rect(parent_rect * ppp, parent_height, u) / ppp;
+        let members = crate::song::fx_chains::graph_members(rack, chain);
+        let mut y = content.top() + (patcher_graph_u(members.len()) * u + card_gap(u)) / ppp;
+        let chained_ids = chained(rack);
+        for id in members {
+            let Some(module) = rack.get(id) else {
+                continue;
+            };
+            let child_height = self.card_height(module);
+            let child_rect = Rect::from_min_size(
+                pos2(content.left(), y),
+                vec2(content.width(), child_height * u / ppp),
+            );
+            let (module_type, minimized, edits) = {
+                let Some(module) = rack.get_mut(id) else {
+                    continue;
+                };
+                let edits = self.card(
+                    ui,
+                    cx,
+                    child_rect,
+                    module,
+                    false,
+                    ink,
+                    channel_kind,
+                );
+                if edits.double_tap {
+                    module.minimized ^= true;
+                    actions.minimized = true;
+                }
+                let result = (module.type_id, module.minimized, edits);
+                result
+            };
+            if module_type == honeydew_audio::fx_chain::FX_CHAIN && !minimized {
+                self.patcher_rects.insert(id, child_rect);
+            }
+            if chained_ids.contains(&id) {
+                let corner = cx.m.u(CARD_CORNER);
+                let bar = Rect::from_min_max(
+                    child_rect.left_top() + vec2(0.0, corner),
+                    child_rect.left_bottom() + vec2(cx.m.u(0.15), -corner),
+                );
+                ui.painter().rect_filled(bar, 0.0, ink);
+            }
+            let header = edits.header;
+            if header.long && header.held {
+                let origin = ui.input(|i| i.pointer.press_origin());
+                self.drag = Some(Drag {
+                    id,
+                    origin: origin.unwrap_or(child_rect.center()),
+                    started: false,
+                    stepped: None,
+                });
+                *confirmed = Some(id);
+            } else if !header.held && self.drag.is_some_and(|drag| drag.id == id) {
+                self.drag = None;
+            }
+            if held == Some(id) {
+                *held_rect = Some(child_rect);
+            }
+            if let Some(module) = rack.get_mut(id) {
+                self.absorb(actions, index, module, edits);
+            }
+            if module_type == honeydew_audio::fx_chain::FX_CHAIN && !minimized {
+                self.embedded_cards(
+                    ui,
+                    cx,
+                    child_rect,
+                    id,
+                    rack,
+                    index,
+                    ink,
+                    channel_kind,
+                    held,
+                    confirmed,
+                    held_rect,
+                    actions,
+                );
+            }
+            y += child_height * u / ppp + card_gap(u) / ppp;
+        }
     }
 
     /// The module panel of built-in module `module` (of the channel [`Self::channel`]) in `content` (points). Adds what
@@ -3604,6 +4191,13 @@ impl RackPanel {
             };
             let keyed = module.takes_key();
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
+            let selecting = self.selected_modules.contains(&id);
+            items.push(PopupItem::new(
+                CardAction::ToggleSelection,
+                1,
+                6,
+                if selecting { "Unselect module" } else { "Select module" },
+            ));
             // A module floats once (0.0.26): its `Float` is dimmed while it has a window, the window's own and the side
             // rack's (0.0.30).
             if self.floating || self.floated.contains(&(channel.id, id)) {
@@ -3660,6 +4254,11 @@ impl RackPanel {
             if selected == Some(CardAction::ClearMenu) {
                 (self.clear_menu, self.clear_ask) = (Some((id, at)), None);
                 self.card_menu = None;
+            }
+            if selected == Some(CardAction::ToggleSelection) {
+                if !self.selected_modules.remove(&id) {
+                    self.selected_modules.insert(id);
+                }
             }
             if selected == Some(CardAction::SetRange) {
                 // One key-learn at a time: another card's ends.

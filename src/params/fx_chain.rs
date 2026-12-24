@@ -1,14 +1,15 @@
-//! FX Chain ([`honeydew_audio::fx_chain`]), Honeydew's own container (0.0.38): its params, in the engine's order.
+//! FX Chain ([`honeydew_audio::fx_chain`]), Honeydew's own container (0.0.38): its params, in the engine's order. Both
+//! counts are nameless, so no control or automation: 0.0.38's `Effects` only an older save's upgrade reads
+//! (`flm::read`), and what the chain holds the rack keeps up to date as effects go in and out (`song::fx_chains`).
 
-use honeydew_audio::fx_chain::{self as f, DEFAULTS, EFFECTS, NAMES, PARAMS};
+use honeydew_audio::fx_chain::{self as f, DEFAULTS, EFFECTS, HOLDS, PARAMS};
 
 use super::{ModuleSpec, ParamSpec as P};
 
-const EFFECT_NAMES: &[&str] = &NAMES;
-
 static PARAM_SPECS: [P; PARAMS] = {
     let mut p = [P::ENABLE; PARAMS];
-    p[EFFECTS] = P::menu("Effects", DEFAULTS[EFFECTS], EFFECT_NAMES);
+    p[EFFECTS] = P::plain("", DEFAULTS[EFFECTS]);
+    p[HOLDS] = P::plain("", DEFAULTS[HOLDS]);
     p
 };
 
@@ -27,12 +28,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_effects_menu_reads_what_the_engine_runs() {
-        let spec = &MODULE.params[EFFECTS];
-        for k in 0..f::MOST {
-            let v = k as f32 / (f::MOST - 1) as f32;
-            assert_eq!(spec.display_text(v), NAMES[f::count(v) - 1]);
-        }
-        assert_eq!(spec.display_text(DEFAULTS[EFFECTS]), "2 effects");
+    fn a_new_chain_holds_nothing_and_its_counts_have_no_control() {
+        assert_eq!(f::holds(MODULE.params[HOLDS].default), 0);
+        assert!(MODULE.params[EFFECTS].name.is_empty() && MODULE.params[HOLDS].name.is_empty());
     }
 }

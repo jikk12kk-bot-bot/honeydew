@@ -660,6 +660,14 @@ fn every_instrument_effect_and_note_effect_renders_twice_to_the_same_bits() {
     assert_eq!(bits(&first), bits(&raw(&song, &samples, cut)));
     // Each instrument sounds, so none is left out of the comparison.
     for channel in 1..=SynthKind::ALL.len() {
+        if song.channels[channel]
+            .rack
+            .modules
+            .iter()
+            .any(|module| module.type_id == honeydew_audio::midi_out::MIDI_OUT)
+        {
+            continue;
+        }
         let stem = RenderSpec {
             solo: Some(channel),
             ..cut
@@ -781,4 +789,39 @@ fn an_export_does_not_wrap_at_the_song_end() {
     let mut engine = engine(&note_song(0, 4.0), &SampleCache::default(), RATE, 0.0).unwrap();
     engine.render(&mut vec![0.0; frames(6.0) * 2], 2);
     assert_eq!(engine.transport_tick(), 6 * u64::from(PPQ));
+}
+
+#[test]
+fn a_freeze_renders_from_the_channels_first_clip_to_its_last_and_its_tail() {
+    // The note's clip starts at beat 8; another channel makes the song 32 beats long.
+    let mut song = note_song(0, 2.0);
+    song.channels[1].lanes[0].clips[0].start_tick = 8 * PPQ;
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    song.channels[2].lanes[0].add_clip(0, 32.0);
+    assert_eq!(
+        channel_span(&song, 1),
+        Some((f64::from(8 * PPQ), f64::from(10 * PPQ)))
+    );
+    let freeze = Freeze::new(&song, &SampleCache::default(), 1, RATE).unwrap();
+    assert_eq!(freeze.start, 8 * PPQ);
+    let audio = freeze.finish().unwrap();
+    let len = audio[0].len();
+    assert!(len >= frames(2.0), "the clip's range at least: {len}");
+    assert!(
+        len < frames(2.0) + 2 * RATE as usize,
+        "no song-long trail: {len}"
+    );
+    assert!(
+        (0..frames(0.5)).any(|i| audible(&audio, i)),
+        "the note plays at the start"
+    );
+}
+
+#[test]
+fn a_channel_span_leaves_out_muted_clips_and_is_none_without_clips() {
+    let mut song = note_song(0, 4.0);
+    song.channels[1].lanes[0].add_clip(16 * PPQ, 4.0).muted = true;
+    assert_eq!(channel_span(&song, 1), Some((0.0, f64::from(4 * PPQ))));
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    assert_eq!(channel_span(&song, 2), None);
 }

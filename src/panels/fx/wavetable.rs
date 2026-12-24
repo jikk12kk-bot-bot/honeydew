@@ -1,4 +1,4 @@
-//! Wavetable (`honeydew_audio::wavetable`), UIHeight 9 U: Honeydew's own instrument panel (0.0.38). Six pages: each
+//! Wavetable (`honeydew_audio::wavetable`), UIHeight 14 U: Honeydew's own instrument panel (0.0.38). Six pages: each
 //! oscillator (its table and position over its tuning and unison), the filter, the two envelopes, the LFO and the
 //! voice settings.
 //! Ids: page · 10000 + row · 100 + the control's place in its row.
@@ -22,13 +22,20 @@ fn osc(page: usize, b: usize) -> Part {
             spinner(id(1, 1), "Table").p(A_TABLE + b).w(Size::U(4.0)),
             knob(id(1, 2), "Position").p(A_POS + b),
             knob(id(1, 3), "Level").p(A_LEVEL + b),
-        ]),
-        hstack([
-            knob(id(2, 1), "Octave").p(A_OCT + b),
-            knob(id(2, 2), "Semi").p(A_SEMI + b),
-            knob(id(2, 3), "Fine").p(A_FINE + b),
-            knob(id(2, 4), "Unison").p(A_UNISON + b),
-            knob(id(2, 5), "Detune").p(A_DETUNE + b),
+        ])
+        .h(Size::U(4.0)),
+        vstack([
+            hstack([
+                knob(id(2, 1), "Octave").p(A_OCT + b),
+                knob(id(2, 2), "Semi").p(A_SEMI + b),
+                knob(id(2, 3), "Fine").p(A_FINE + b),
+            ])
+            .h(Size::U(3.0)),
+            hstack([
+                knob(id(2, 4), "Unison").p(A_UNISON + b),
+                knob(id(2, 5), "Detune").p(A_DETUNE + b),
+            ])
+            .h(Size::U(3.0)),
         ]),
     ])
     .show(Show::Tab(page))
@@ -67,17 +74,17 @@ pub(in crate::panels) fn panel() -> Panel {
             ]),
         ])
         .show(Show::Tab(2)),
-        hstack([
-            a1,
-            a2,
-            a3,
-            a4,
-            separator(40_000).w(Size::U(0.1)),
-            m1,
-            m2,
-            m3,
-            m4,
-            knob(40_300, "Env > Pos").p(ENV_POS),
+        vstack([
+            text(40_001, "Amplitude envelope").h(Size::U(0.75)).ml(0.35),
+            hstack([a1, a2, a3, a4])
+                .h(Size::U(3.0))
+                .margins(0.0, 0.25, 0.0, 0.25),
+            text(40_002, "Modulation envelope")
+                .h(Size::U(0.75))
+                .ml(0.35),
+            hstack([m1, m2, m3, m4, knob(40_300, "Env > Pos").p(ENV_POS)])
+                .h(Size::U(3.0))
+                .margins(0.0, 0.25, 0.0, 0.25),
         ])
         .show(Show::Tab(3)),
         vstack([
@@ -110,4 +117,50 @@ pub(in crate::panels) fn panel() -> Panel {
         ])
         .show(Show::Tab(5)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panels::{PanelState, place};
+    use eframe::egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn envelope_page_uses_even_sized_rows_and_aligned_controls() {
+        let panel = panel();
+        let module = ModuleInstance::new(honeydew_audio::wavetable::WAVETABLE, 1);
+        let state = PanelState {
+            tab: 3,
+            ..PanelState::default()
+        };
+        let placed = place(
+            &panel,
+            &module,
+            &state,
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 799.0)),
+            100.0,
+        );
+        let rect = |id| {
+            placed
+                .iter()
+                .find(|(leaf, _)| leaf.id == id)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("missing Wavetable control {id}"))
+        };
+        assert_eq!(rect(40_001).height(), 75.0);
+        assert_eq!(rect(40_002).height(), 75.0);
+        for id in 40_101..=40_104 {
+            assert_eq!(rect(id).height(), 300.0, "amplitude control {id}");
+            assert_eq!(rect(id).top(), rect(40_101).top(), "amplitude control {id}");
+        }
+        for id in 40_201..=40_204 {
+            assert_eq!(rect(id).height(), 300.0, "modulation control {id}");
+            assert_eq!(
+                rect(id).top(),
+                rect(40_201).top(),
+                "modulation control {id}"
+            );
+        }
+        assert_eq!(rect(40_300).height(), 250.0);
+    }
 }

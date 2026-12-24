@@ -758,6 +758,7 @@ impl AudioEffect {
             (Processor::Convolution(state), Processor::Convolution(theirs)) => {
                 state.take_impulse(theirs)
             }
+            (Processor::FxChain(state), Processor::FxChain(theirs)) => state.take_graph(theirs),
             _ => {}
         }
     }
@@ -766,11 +767,67 @@ impl AudioEffect {
         self.params.get(index).copied()
     }
 
-    /// An FX Chain's effects: the next this many effects of its rack ([`fx_chain::count`]); `None` for any other
+    /// An FX Chain's effects: the next this many effects of its rack ([`fx_chain::holds`]); `None` for any other
     /// module.
+    /// Sets an FX Chain's saved routing graph on the build thread; other effects ignore it.
+    pub fn set_fx_graph(&mut self, members: &[i32], edges: &[fx_chain::FxEdge]) {
+        if let Processor::FxChain(state) = &mut self.processor {
+            state.set_graph(members, edges);
+        }
+    }
+
+    pub fn fx_graph_len(&self) -> usize {
+        match &self.processor {
+            Processor::FxChain(state) => state.graph_len(),
+            _ => 0,
+        }
+    }
+
+    pub fn fx_graph_latency(&self, latencies: &[(i32, usize)]) -> usize {
+        match &self.processor {
+            Processor::FxChain(state) => state.graph_latency(latencies),
+            _ => 0,
+        }
+    }
+
+    pub fn fx_graph_node(&self, index: usize) -> Option<i32> {
+        match &self.processor {
+            Processor::FxChain(state) => state.graph_node(index),
+            _ => None,
+        }
+    }
+
+    pub fn fx_graph_input(&mut self, id: i32, left: &[f32], right: &[f32]) -> bool {
+        match &mut self.processor {
+            Processor::FxChain(state) => state.graph_input(id, [left, right]),
+            _ => false,
+        }
+    }
+
+    pub fn fx_graph_copy_work(&self, left: &mut [f32], right: &mut [f32]) {
+        if let Processor::FxChain(state) = &self.processor {
+            let work = state.graph_work();
+            let frames = left.len().min(work[0].len()).min(right.len());
+            left[..frames].copy_from_slice(&work[0][..frames]);
+            right[..frames].copy_from_slice(&work[1][..frames]);
+        }
+    }
+
+    pub fn fx_graph_store(&mut self, id: i32, left: &[f32], right: &[f32]) {
+        if let Processor::FxChain(state) = &mut self.processor {
+            state.graph_store(id, [left, right]);
+        }
+    }
+
+    pub fn fx_graph_output(&self, left: &mut [f32], right: &mut [f32]) {
+        if let Processor::FxChain(state) = &self.processor {
+            state.graph_output([left, right]);
+        }
+    }
+
     pub fn chain_span(&self) -> Option<usize> {
         matches!(self.processor, Processor::FxChain(_))
-            .then(|| fx_chain::count(self.params.get(fx_chain::EFFECTS).copied().unwrap_or(0.0)))
+            .then(|| fx_chain::holds(self.params.get(fx_chain::HOLDS).copied().unwrap_or(0.0)))
     }
 
     /// An FX Chain takes a block's input before its effects run (`latency`: theirs added, frames). Whether they run:

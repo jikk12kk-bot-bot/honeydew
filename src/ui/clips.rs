@@ -1561,7 +1561,12 @@ impl Clips {
         let (name, items) = match self.page {
             MorePage::Main => (
                 "clip_more",
-                more_items(&clips, playhead, can_combine(app.song, &targets)),
+                more_items(
+                    &clips,
+                    playhead,
+                    can_combine(app.song, &targets),
+                    !take_changes(app.song, first).is_empty(),
+                ),
             ),
             MorePage::Chop => ("clip_chop", chop_items()),
             MorePage::Tempo(bpm) => ("clip_tempo", tempo_items(bpm, app.song.tempo_bpm)),
@@ -2913,19 +2918,28 @@ pub fn loops(clip: &Clip) -> bool {
 /// that overlaps it is muted: the other takes recorded over that time (loop passes land on tracks of their own). Slice
 /// the takes first to pick a part of each. Whether anything changed.
 pub fn use_take(song: &mut Song, r: ClipRef) -> bool {
-    let Some(clip) = find(song, r) else {
-        return false;
+    let changes = take_changes(song, r);
+    for &(lane, id, muted) in &changes {
+        if let Some(c) = find_mut(song, ClipRef { lane, id, ..r }) {
+            c.muted = muted;
+        }
+    }
+    !changes.is_empty()
+}
+
+/// What [`use_take`] on clip `r` changes, as (track, clip id, muted): empty when it would do nothing, which greys
+/// `Use this take` out (0.0.39: picked with no other take over the clip, it did nothing a user could see).
+pub fn take_changes(song: &Song, r: ClipRef) -> Vec<(usize, u32, bool)> {
+    let (Some(clip), Some(channel)) = (find(song, r), song.channels.get(r.channel)) else {
+        return Vec::new();
     };
     let (from, to) = (f64::from(clip.start_tick), end_tick(clip));
-    let Some(channel) = song.channels.get_mut(r.channel) else {
-        return false;
-    };
-    let mut changed = false;
-    for (i, lane) in channel.lanes.iter_mut().enumerate() {
+    let mut changes = Vec::new();
+    for (i, lane) in channel.lanes.iter().enumerate() {
         if lane.kind != LaneKind::Audio {
             continue;
         }
-        for c in &mut lane.clips {
+        for c in &lane.clips {
             let ours = i == r.lane && c.id == r.id;
             let over = f64::from(c.start_tick) < to && from < end_tick(c);
             let muted = match (ours, over && i != r.lane) {
@@ -2933,11 +2947,12 @@ pub fn use_take(song: &mut Song, r: ClipRef) -> bool {
                 (false, true) => true,
                 (false, false) => continue,
             };
-            changed |= c.muted != muted;
-            c.muted = muted;
+            if c.muted != muted {
+                changes.push((i, c.id, muted));
+            }
         }
     }
-    changed
+    changes
 }
 
 /// `Slice`: splits clip `id` at song tick `at`, strictly inside it. The clip ends there and a new clip, whose id
@@ -3335,8 +3350,13 @@ fn match_tempo(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), bpm: f
 /// `Combine` applies ([`can_combine`]). Issue #64: one audio clip with a sample also
 /// lists `Replace sample...` last, which opens the sample picker for every clip playing that sample
 /// ([`crate::ui::views::sample_picker::show_replace`]), then (#91) `Match tempo...` ([`match_tempo`]) and `Chop...`
-/// ([`chop`]).
-pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupItem<MoreOp>> {
+/// ([`chop`]). `take`: `Use this take` changes something ([`take_changes`]).
+pub fn more_items(
+    clips: &[&Clip],
+    playhead: u64,
+    combine: bool,
+    take: bool,
+) -> Vec<PopupItem<MoreOp>> {
     let any = |f: &dyn Fn(&Clip) -> bool| clips.iter().any(|c| f(c));
     let one = (clips.len() == 1).then(|| clips[0]);
     [
@@ -3362,7 +3382,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                     (MoreOp::Chop, "Chop...", true),
                     (MoreOp::ToMidi, "Audio to MIDI", true),
                     (MoreOp::Stems, "Separate stems", cfg!(stem_model)),
-                    (MoreOp::UseTake, "Use this take", true),
+                    (MoreOp::UseTake, "Use this take", take),
                 ]
             }),
     )
@@ -4182,7 +4202,7 @@ mod tests {
 
     #[test]
     fn unlink_loop_refuses_more_than_a_file_can_hold() {
-        let unlink_on = |c: &Clip| !more_items(&[c], 0, false)[1].disabled;
+        let unlink_on = |c: &Clip| !more_items(&[c], 0, false, false)[1].disabled;
         // A crafted visible length: a billion beats of a one-bar loop, past the u32 ticks a content position has.
         let mut hostile = clip(512, 1e9, 4.0, 0.0);
         hostile.events = vec![note(0, 60)];
@@ -4363,6 +4383,11 @@ mod tests {
             lane: a,
             id: ours,
         };
+        assert_eq!(
+            take_changes(&song, r).len(),
+            2,
+            "ours unmuted, the take over it muted"
+        );
         assert!(use_take(&mut song, r));
         let muted = |lane: usize, id: u32| {
             song.channels[1].lanes[lane]
@@ -4377,12 +4402,13 @@ mod tests {
             (false, true, false)
         );
         assert!(!use_take(&mut song, r), "nothing left to change");
+        assert!(take_changes(&song, r).is_empty(), "so it is greyed out");
     }
 
     #[test]
     fn more_enables_slice_inside_unlink_on_a_loop_and_mute_or_unmute_by_the_flag() {
         let enabled = |c: &Clip, playhead| {
-            more_items(&[c], playhead, false)
+            more_items(&[c], playhead, false, false)
                 .iter()
                 .map(|i| (i.label.to_string(), !i.disabled))
                 .take(5)

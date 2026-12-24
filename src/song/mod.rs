@@ -7,6 +7,7 @@ pub mod chords;
 mod drum_kit;
 mod file;
 pub mod folders;
+pub mod fx_chains;
 mod lane;
 pub mod links;
 pub mod meter;
@@ -59,10 +60,12 @@ pub enum SynthKind {
     Slicer,
     ThreeXOsc,
     SoundFontPlayer,
+    Wavetable,
+    MidiOut,
 }
 
 impl SynthKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::MiniSynth,
         Self::DwSampler,
         Self::GmSynth,
@@ -71,6 +74,8 @@ impl SynthKind {
         Self::Slicer,
         Self::ThreeXOsc,
         Self::SoundFontPlayer,
+        Self::Wavetable,
+        Self::MidiOut,
     ];
 
     pub fn label(self) -> &'static str {
@@ -83,6 +88,8 @@ impl SynthKind {
             Self::Slicer => "Slicer",
             Self::ThreeXOsc => "3x Osc",
             Self::SoundFontPlayer => "SoundFont Player",
+            Self::Wavetable => "Wavetable",
+            Self::MidiOut => "MIDI Out",
         }
     }
 
@@ -97,6 +104,8 @@ impl SynthKind {
             Self::Slicer => 33,
             Self::ThreeXOsc => 39,
             Self::SoundFontPlayer => 52,
+            Self::Wavetable => honeydew_audio::wavetable::WAVETABLE,
+            Self::MidiOut => honeydew_audio::midi_out::MIDI_OUT,
         }
     }
 }

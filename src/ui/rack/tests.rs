@@ -92,6 +92,8 @@ fn instruments_take_the_card_heights_of_their_table() {
         (33, "Slicer", 8.5),
         (39, "3x Osc", 10.0),
         (52, "SoundFont Player", 8.5),
+        (honeydew_audio::wavetable::WAVETABLE, "Wavetable", 14.0),
+        (honeydew_audio::midi_out::MIDI_OUT, "MIDI Out", 5.0),
     ];
     for (id, name, height) in table {
         assert_eq!(ui_height(id), Some(height), "{name}");
@@ -105,6 +107,16 @@ fn instruments_take_the_card_heights_of_their_table() {
 // ---- geometry ----
 
 const U: f32 = 32.0;
+
+#[test]
+fn embedded_fx_chain_cards_take_no_extra_outer_rack_rows() {
+    let rack = Rect::from_min_size(pos2(100.0, 50.0), vec2(640.0, 900.0));
+    let nested = flow(rack, 0.0, U, false, &[15.0, 0.0, 0.0, 5.5], true);
+    let flat = flow(rack, 0.0, U, false, &[15.0, 5.5], true);
+    assert_eq!(nested.cards[0], flat.cards[0]);
+    assert_eq!(nested.cards[3], flat.cards[1]);
+    assert_eq!(nested.bottom, flat.bottom);
+}
 
 #[test]
 fn cards_stack_a_card_gap_apart_from_half_a_gap_under_the_header() {
@@ -3899,15 +3911,14 @@ fn next_to_the_held_card_in_the_card_gaps_or_beside_it_nothing_steps() {
 }
 
 #[test]
-fn the_step_interval_is_345_ms_on_the_new_top_and_105_ms_1_5_u_away_or_more() {
+fn drag_step_interval_is_short_enough_to_track_the_finger_without_skipping_cards() {
     let d = |y: f32| step_interval(100.0, y, U);
     let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
-    // 0.3·(1.15 − 0.8·min(1, |fy − y′| / 1.5 U)).
-    assert!(near(d(100.0), 0.345), "{}", d(100.0));
-    assert!(near(d(124.0), 0.225), "{}", d(124.0));
-    assert!(near(d(76.0), 0.225), "{}", d(76.0));
+    assert!(near(d(100.0), 0.198), "{}", d(100.0));
+    assert!(near(d(124.0), 0.114), "{}", d(124.0));
+    assert!(near(d(76.0), 0.114), "{}", d(76.0));
     for y in [148.0, 52.0, 1000.0, -1000.0] {
-        assert!(near(d(y), 0.105), "{y}: {}", d(y));
+        assert!(near(d(y), 0.072), "{y}: {}", d(y));
     }
 }
 
@@ -4721,10 +4732,10 @@ fn a_modulator_adds_targets_and_clears_each_alone() {
 /// them, and only in its own rack: a drum pad's modules are not the channel's.
 #[test]
 fn an_fx_chain_marks_the_effects_it_holds() {
-    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    use honeydew_audio::fx_chain::{FX_CHAIN, HOLDS, holds_value};
     let mut rack = Rack::default();
     let chain = rack.add(FX_CHAIN);
-    rack.get_mut(chain).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    rack.get_mut(chain).unwrap().params[HOLDS] = holds_value(2);
     let first = rack.add(9);
     let synth = rack.add(0);
     let second = rack.add(11);
@@ -4733,19 +4744,19 @@ fn an_fx_chain_marks_the_effects_it_holds() {
     rack.get_mut(pad).unwrap().pad = Some(4);
     assert_eq!(chained(&rack), [first, second]);
     assert!(!chained(&rack).contains(&synth) && !chained(&rack).contains(&third));
-    rack.get_mut(chain).unwrap().params[EFFECTS] = 1.0;
+    rack.get_mut(chain).unwrap().params[HOLDS] = holds_value(3);
     assert_eq!(chained(&rack), [first, second, third]);
 }
 
 /// A chain in a chain is one of its effects, and holds no more than its own chain has left, as the engine runs it.
 #[test]
 fn a_chain_in_a_chain_holds_only_what_is_left_of_the_outer_one() {
-    use honeydew_audio::fx_chain::{EFFECTS, FX_CHAIN};
+    use honeydew_audio::fx_chain::{FX_CHAIN, HOLDS, holds_value};
     let mut rack = Rack::default();
     let outer = rack.add(FX_CHAIN);
-    rack.get_mut(outer).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    rack.get_mut(outer).unwrap().params[HOLDS] = holds_value(2);
     let inner = rack.add(FX_CHAIN);
-    rack.get_mut(inner).unwrap().params[EFFECTS] = 1.0 / 7.0;
+    rack.get_mut(inner).unwrap().params[HOLDS] = holds_value(2);
     let first = rack.add(9);
     let after = rack.add(11);
     // The outer holds the inner and the first effect; the inner, cut there, the first alone.

@@ -41,6 +41,8 @@ pub struct PlaybackChannel {
     /// The sidechain sources its effects read: each one's channel index and its rack output this block
     /// ([`Self::take_key`]).
     keys: Vec<(usize, OwnedStereoBuffer)>,
+    /// Bounded workspaces, one per nesting level, for Patcher graph nodes (never allocated in the callback).
+    graph_work: Vec<[Vec<f32>; 2]>,
 }
 
 pub struct AudioPlayback {
@@ -62,6 +64,7 @@ impl AudioPlayback {
                     effects: Vec::new(),
                     chain: usize::MAX,
                     keys: Vec::new(),
+                    graph_work: Vec::new(),
                 })
                 .collect(),
         }
@@ -82,6 +85,9 @@ impl AudioPlayback {
         }
         if channel.effects.iter().any(|entry| entry.id == instance_id) {
             return Err(PlaybackError::DuplicateInstance);
+        }
+        if effect.fx_graph_len() > 0 {
+            channel.prepare_graph_workspace();
         }
         channel.effects.push(EffectInstance {
             id: instance_id,
@@ -136,6 +142,30 @@ impl AudioPlayback {
             .map(|entry| &mut entry.effect)
     }
 
+    /// Configures saved FX Chain routing and its callback workspaces during engine construction.
+    pub fn set_fx_graph(
+        &mut self,
+        channel: usize,
+        instance_id: i32,
+        members: &[i32],
+        edges: &[crate::fx_chain::FxEdge],
+    ) {
+        let Some(channel) = self.channels.get_mut(channel) else {
+            return;
+        };
+        let Some(entry) = channel
+            .effects
+            .iter_mut()
+            .find(|entry| entry.id == instance_id)
+        else {
+            return;
+        };
+        entry.effect.set_fx_graph(members, edges);
+        if entry.effect.fx_graph_len() > 0 {
+            channel.prepare_graph_workspace();
+        }
+    }
+
     /// Takes over the running effects of `old`'s channel `from` (the playback this one replaces after an edit) for
     /// `channel`: each effect here of the same instance id and type as one there swaps with it, so the running one goes
     /// on here, its state and tail included, with the buffers built here for the new tempo
@@ -166,17 +196,13 @@ impl AudioPlayback {
         }
     }
 
-    /// How late channel `channel`'s own rack makes its sound now, frames: the running effects' latencies added
-    /// (delay compensation, [`crate::mixer::Compensation`]). Its drum pads' own racks are counted apart
-    /// ([`PlaybackChannel::effects_latency`]).
+    /// How late channel `channel`'s own rack makes its sound now, frames: serial effects add their running latency and
+    /// each Patcher graph contributes its longest path (delay compensation, [`crate::mixer::Compensation`]). Its drum
+    /// pads' own racks are counted apart ([`PlaybackChannel::effects_latency`]).
     pub fn channel_latency(&self, channel: usize) -> usize {
-        self.channels.get(channel).map_or(0, |c| {
-            let own = c.chain.min(c.effects.len());
-            c.effects[..own]
-                .iter()
-                .map(|e| e.effect.running_latency())
-                .sum()
-        })
+        self.channels
+            .get(channel)
+            .map_or(0, |c| c.latency_range(0..c.chain.min(c.effects.len())))
     }
 
     /// Frames `channel`'s own rack still delays what its effect `instance_id` puts out: the latencies of the effects
@@ -185,22 +211,14 @@ impl AudioPlayback {
         let c = self.channels.get(channel)?;
         let own = &c.effects[..c.chain.min(c.effects.len())];
         let at = own.iter().position(|e| e.id == instance_id)?;
-        Some(
-            own[at + 1..]
-                .iter()
-                .map(|e| e.effect.running_latency())
-                .sum(),
-        )
+        Some(c.latency_range(at + 1..own.len()))
     }
 
     /// Frames `channel`'s own rack delays what enters it below its first `above` effects (an instrument's sound).
     pub fn latency_below(&self, channel: usize, above: usize) -> usize {
         self.channels.get(channel).map_or(0, |c| {
-            let own = &c.effects[..c.chain.min(c.effects.len())];
-            own.iter()
-                .skip(above)
-                .map(|e| e.effect.running_latency())
-                .sum()
+            let own = c.chain.min(c.effects.len());
+            c.latency_range(above.min(own)..own)
         })
     }
 
@@ -449,6 +467,14 @@ impl PlaybackChannel {
         self.chain
     }
 
+    fn prepare_graph_workspace(&mut self) {
+        if self.graph_work.is_empty() {
+            self.graph_work = (0..32)
+                .map(|_| std::array::from_fn(|_| vec![0.0; 8192]))
+                .collect();
+        }
+    }
+
     /// Channel `source`'s rack output this block, `left` and `right`, into its key buffer if this channel's effects read
     /// it: once the source has run, before its strip (fader, pan, mute) and before this channel runs. Allocates nothing;
     /// a block longer than the key buffer keys nothing.
@@ -465,11 +491,57 @@ impl PlaybackChannel {
         }
     }
 
-    /// How late the running effects at positions `effects` make their sound, frames (delay compensation): a drum
-    /// pad's own rack's.
+    /// How late the running effects at positions `effects` make their sound, frames (nested serial runs and graph paths
+    /// are accounted for): a drum pad's own rack's.
     pub fn effects_latency(&self, effects: std::ops::Range<usize>) -> usize {
-        let run = self.effects.iter().take(effects.end).skip(effects.start);
-        run.map(|entry| entry.effect.running_latency()).sum()
+        self.latency_range(effects)
+    }
+
+    fn latency_range(&self, range: std::ops::Range<usize>) -> usize {
+        Self::latency_inner(&self.effects, range)
+    }
+
+    fn latency_inner(effects: &[EffectInstance], range: std::ops::Range<usize>) -> usize {
+        let end = range.end.min(effects.len());
+        let mut at = range.start.min(end);
+        let mut latency = 0usize;
+        while at < end {
+            if let Some(span) = effects[at].effect.chain_span() {
+                let inner = at + 1..(at + 1 + span).min(end);
+                let nodes = effects[at].effect.fx_graph_len();
+                if nodes == 0 {
+                    latency = latency.saturating_add(Self::latency_inner(effects, inner.clone()));
+                } else {
+                    let mut node_latencies = [(0i32, 0usize); 32];
+                    for (i, entry) in node_latencies.iter_mut().take(nodes).enumerate() {
+                        let id = effects[at]
+                            .effect
+                            .fx_graph_node(i)
+                            .expect("valid graph node");
+                        let node_at = inner.start
+                            + effects[inner.clone()]
+                                .iter()
+                                .position(|module| module.id == id)
+                                .expect("graph member exists");
+                        let node_end = effects[node_at]
+                            .effect
+                            .chain_span()
+                            .map_or(node_at + 1, |count| (node_at + 1 + count).min(inner.end));
+                        *entry = (id, Self::latency_inner(effects, node_at..node_end));
+                    }
+                    latency = latency.saturating_add(
+                        effects[at]
+                            .effect
+                            .fx_graph_latency(&node_latencies[..nodes]),
+                    );
+                }
+                at = inner.end;
+            } else {
+                latency = latency.saturating_add(effects[at].effect.running_latency());
+                at += 1;
+            }
+        }
+        latency
     }
 
     /// The effects at positions `effects` in this channel's rack, a keyed one reading its key ([`Self::take_key`]).
@@ -504,30 +576,110 @@ impl PlaybackChannel {
         right: &mut [f32],
         context: ProcessContext,
     ) -> Result<(), PlaybackError> {
-        let end = effects.end.min(self.effects.len());
-        let mut at = effects.start;
+        Self::run_inner(
+            &mut self.effects,
+            &self.keys,
+            &mut self.graph_work,
+            effects,
+            left,
+            right,
+            context,
+        )
+    }
+
+    fn run_inner(
+        effects: &mut [EffectInstance],
+        keys: &[(usize, OwnedStereoBuffer)],
+        workspaces: &mut [[Vec<f32>; 2]],
+        range: std::ops::Range<usize>,
+        left: &mut [f32],
+        right: &mut [f32],
+        context: ProcessContext,
+    ) -> Result<(), PlaybackError> {
+        let end = range.end.min(effects.len());
+        let mut at = range.start;
         while at < end {
-            let entry = &mut self.effects[at];
-            if entry.effect.sample_rate != context.sample_rate {
+            if effects[at].effect.sample_rate != context.sample_rate {
                 return Err(PlaybackError::Effect(EffectError::InvalidSampleRate));
             }
-            if let Some(span) = entry.effect.chain_span() {
+            if let Some(span) = effects[at].effect.chain_span() {
                 let inner = at + 1..(at + 1 + span).min(end);
-                let latency = self.effects_latency(inner.clone());
-                let chain = &mut self.effects[at].effect;
-                let runs = (chain.chain_begin(left, right, latency, context))
+                let graph_nodes = effects[at].effect.fx_graph_len();
+                let latency = Self::latency_inner(effects, inner.clone());
+                let frames = left.len();
+                let runs = effects[at]
+                    .effect
+                    .chain_begin(left, right, latency, context)
                     .map_err(PlaybackError::Effect)?;
                 if runs {
-                    self.run(inner.clone(), left, right, context)?;
+                    let nodes = graph_nodes;
+                    let valid_graph = nodes > 0
+                        && frames <= 8192
+                        && !workspaces.is_empty()
+                        && (0..nodes).all(|i| {
+                            effects[at].effect.fx_graph_node(i).is_some_and(|id| {
+                                effects[inner.clone()].iter().any(|member| member.id == id)
+                            })
+                        });
+                    if valid_graph {
+                        let (workspace, nested) = workspaces.split_first_mut().expect("checked");
+                        for i in 0..nodes {
+                            let id = effects[at]
+                                .effect
+                                .fx_graph_node(i)
+                                .expect("validated graph node");
+                            if !effects[at].effect.fx_graph_input(id, left, right) {
+                                break;
+                            }
+                            let (left_workspace, right_workspace) = workspace.split_at_mut(1);
+                            let (left_work, right_work) = (
+                                &mut left_workspace[0][..frames],
+                                &mut right_workspace[0][..frames],
+                            );
+                            effects[at].effect.fx_graph_copy_work(left_work, right_work);
+                            let node_at = inner.start
+                                + effects[inner.clone()]
+                                    .iter()
+                                    .position(|member| member.id == id)
+                                    .expect("validated graph node");
+                            let node_end = effects[node_at]
+                                .effect
+                                .chain_span()
+                                .map_or(node_at + 1, |span| (node_at + 1 + span).min(inner.end));
+                            Self::run_inner(
+                                effects,
+                                keys,
+                                nested,
+                                node_at..node_end,
+                                left_work,
+                                right_work,
+                                context,
+                            )?;
+                            effects[at].effect.fx_graph_store(id, left_work, right_work);
+                        }
+                        effects[at].effect.fx_graph_output(left, right);
+                    } else {
+                        Self::run_inner(
+                            effects,
+                            keys,
+                            workspaces,
+                            inner.clone(),
+                            left,
+                            right,
+                            context,
+                        )?;
+                    }
                 }
-                self.effects[at].effect.chain_end(left, right, runs);
+                effects[at].effect.chain_end(left, right, runs);
                 at = inner.end;
                 continue;
             }
             let frames = left.len();
-            let key = (entry.key.and_then(|slot| self.keys.get(slot)))
+            let key = effects[at]
+                .key
+                .and_then(|slot| keys.get(slot))
                 .and_then(|(_, key)| Some((key.left.get(..frames)?, key.right.get(..frames)?)));
-            entry
+            effects[at]
                 .effect
                 .process_keyed(left, right, key, context)
                 .map_err(PlaybackError::Effect)?;

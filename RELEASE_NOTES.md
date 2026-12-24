@@ -1,3 +1,22 @@
+# Honeydew 0.0.39: Patcher-style FX Chains, Wavetable track, stems from just the clip, tighter Freeze, Use this take
+
+## FX Chain Patcher
+- **Patch your effects.** Each FX Chain card contains its held effects as full, movable module cards beneath its Input/effect/Output wiring strip. Long-press and drag a card onto another chain to move it in; drag inside a chain to reorder it. Drag between graph nodes to wire them, or tap source then destination; repeat a pair to remove that wire. Route effects in series or split and recombine parallel paths. Cycles and stale connections fall back safely to the existing serial rack order.
+- **Add and arrange nodes** with the chain's Add effect menu and the rack's normal drag or Move up/Move down actions. The chain still holds up to 32 effects; a newly added effect joins the chain and the canvas returns to a valid serial layout if its membership changes.
+- **Copy and paste keep wiring.** Patcher connections are saved with the chain and remapped when a rack is copied. Older projects with no saved graph continue to run as serial chains.
+
+## Wavetable
+- **Wavetable and MIDI Out are available as Synth tracks** in the Add Channel menu. The Wavetable card groups its amplitude and modulation envelopes separately, with more room for the oscillator controls.
+
+## Stems
+- **Separate stems works on the part of the sample the clip plays**, plus a second either side, not the whole file. A 5-second clip of a 1-minute song separates about twelve times faster, and long files no longer hit the 6-minute limit when the clip is short. The stems' clips start where the clip starts and sound as it did. A clip that loops its audio, plays it reversed or warped, or is cut by the sample's Length still separates the whole sample.
+
+## Freeze Channel
+- **Freeze renders only where the channel plays**: from its first clip to the end of its last clip, plus the tail that rings past it (cut once it goes quiet, 10 seconds at most). The frozen clip starts where the channel's first clip started, not at the song start, so there is no long silent lead-in or a song-long trail. Muted clips don't count.
+
+## Comping
+- **Use this take** is greyed out when it would change nothing. It is for takes recorded on top of each other (loop recording puts each pass on a track of its own): it unmutes the clip you picked and mutes every clip of the same channel on another track that overlaps it, so only that take plays there. Slice the takes first to pick a part of each.
+
 # Honeydew 0.0.38: Wavetable, MIDI Out and MIDI clock, Beat Gate, Frequency Shifter, Convolution Reverb, FX Chain, audio warping and pitch editing, stem separation, Performance mode, Flam, Python scripts and time-signature changes
 
 ## New instrument
