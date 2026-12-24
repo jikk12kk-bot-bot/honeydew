@@ -40,7 +40,10 @@ pub struct FxEdge {
 /// Connects two existing nodes, or removes their wire if it is already present. Multiple outgoing wires are valid;
 /// self-links, invalid endpoints and any edge that would introduce a directed cycle are rejected.
 pub fn toggle_edge(members: &[i32], edges: &mut Vec<FxEdge>, from: i32, to: i32) -> bool {
-    if let Some(at) = edges.iter().position(|edge| edge.from == from && edge.to == to) {
+    if let Some(at) = edges
+        .iter()
+        .position(|edge| edge.from == from && edge.to == to)
+    {
         edges.remove(at);
         return true;
     }

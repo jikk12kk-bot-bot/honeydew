@@ -2454,7 +2454,7 @@ impl RackPanel {
         let top = f.cards[i].top();
         let y = top / ppp - view.top();
         if y < m.u(1.0) || y > view.height() - m.u(1.0) {
-            let max_scroll = ((f.bottom + self.scroll * ppp - rack.top()) / ppp).max(0.0);
+            let max_scroll = ((f.bottom + self.scroll * ppp - view.top()) / ppp).max(0.0);
             self.scroll = (self.scroll + top / ppp - card.top()).clamp(0.0, max_scroll);
         }
         drag.stepped = Some((now, step_interval(top / ppp, finger.y, m.u(1.0))));
