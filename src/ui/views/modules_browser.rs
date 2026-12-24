@@ -95,8 +95,8 @@ pub fn show(
             } else {
                 takes(ch)
             };
-            let action = (state.browser)
-                .show(ui.ctx(), &app.cx, state.group.unwrap_or(browse_takes));
+            let action =
+                (state.browser).show(ui.ctx(), &app.cx, state.group.unwrap_or(browse_takes));
             // Where it is scrolled, for the next opening: kept as it draws, so any close keeps it.
             if let Some(scroll) = state.browser.scroll() {
                 let (first, moved) = state.first.get_or_insert((scroll, false));
