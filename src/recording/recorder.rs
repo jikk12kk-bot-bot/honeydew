@@ -694,7 +694,11 @@ mod tests {
         let path = recorder.takes()[0].path.clone();
         recorder.stop(&mut rig.song).unwrap();
         let file = samples(&path, 1);
-        assert_eq!(file.len(), 19_200, "the raw file holds only the punched part");
+        assert_eq!(
+            file.len(),
+            19_200,
+            "the raw file holds only the punched part"
+        );
         assert!(file.iter().all(|&s| s == pcm(0.25)));
         let [clip] = &rig.song.channels[1].lanes[0].clips[..] else {
             panic!("one clip: {:?}", rig.song.channels[1].lanes[0].clips);
