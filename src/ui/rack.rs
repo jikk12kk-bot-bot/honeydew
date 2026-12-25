@@ -3574,7 +3574,10 @@ impl RackPanel {
             rect.left_top() + vec2(u * 0.45, u * 0.3),
             vec2(5.0 * u, 1.8 * u),
         );
-        if ui.put(back_rect, eframe::egui::Button::new("‹  Rack")).clicked() {
+        if ui
+            .put(back_rect, eframe::egui::Button::new("‹  Rack"))
+            .clicked()
+        {
             self.patcher_page = None;
             self.patcher_pick = None;
             actions.close = true;
