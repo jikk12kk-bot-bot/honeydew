@@ -3639,8 +3639,20 @@ impl RackPanel {
                     pos2(rect.left() + u * 0.6, inspect_top),
                     vec2(rect.width() - u * 1.2, height),
                 );
-                let kind = if channel.kind == ChannelKind::AudioRecord { 1 } else { 2 };
-                let edits = self.card(ui, cx, card, module, false, channel_color(channel.hue, cx.theme).to_color32(), kind);
+                let kind = if channel.kind == ChannelKind::AudioRecord {
+                    1
+                } else {
+                    2
+                };
+                let edits = self.card(
+                    ui,
+                    cx,
+                    card,
+                    module,
+                    false,
+                    channel_color(channel.hue, cx.theme).to_color32(),
+                    kind,
+                );
                 actions.replace_song |= edits.replace_song;
                 self.absorb(&mut actions, index, module, edits);
             }
