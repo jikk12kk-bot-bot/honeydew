@@ -3566,10 +3566,14 @@ impl RackPanel {
         let rect = ui.max_rect();
         let u = cx.m.u(1.0);
         let colors = &cx.theme.colors;
-        ui.painter().rect_filled(rect, 0.0, colors.background.to_color32());
+        ui.painter()
+            .rect_filled(rect, 0.0, colors.background.to_color32());
 
         let header_h = (2.8 * u).min(rect.height() * 0.14).max(1.0);
-        let back_rect = Rect::from_min_size(rect.left_top() + vec2(u * 0.45, u * 0.3), vec2(5.0 * u, 1.8 * u));
+        let back_rect = Rect::from_min_size(
+            rect.left_top() + vec2(u * 0.45, u * 0.3),
+            vec2(5.0 * u, 1.8 * u),
+        );
         if ui.put(back_rect, eframe::egui::Button::new("‹  Rack")).clicked() {
             self.patcher_page = None;
             self.patcher_pick = None;
