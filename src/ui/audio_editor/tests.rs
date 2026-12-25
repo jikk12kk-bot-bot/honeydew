@@ -1619,8 +1619,8 @@ fn a_second_finger_cancels_a_stretch_drag() {
     assert_eq!(rig.ed.handle, fresh.ed.handle);
 }
 
-/// The WARP lane (0.0.38): a tap pins what plays there, a drag on the marker moves it, a double tap removes it; no
-/// envelope point on the way.
+/// The WARP lane (0.0.38): a tap pins what plays there, a drag on the marker moves it, a tap on a marker selects it and
+/// its `Delete marker` button removes it; no envelope point on the way.
 #[test]
 fn the_warp_lane_adds_moves_and_removes_markers() {
     // 1 s at 44.1 kHz and 120 BPM: 2 beats, 256 points from x 50.
@@ -1635,11 +1635,20 @@ fn the_warp_lane_adds_moves_and_removes_markers() {
     assert_eq!(rig.take(), [Action::Warp(vec![(0.5, 0.25)])]);
     assert_eq!(slot(&mut rig.song).file.warp, [(0.5, 0.25)]);
     assert!(points::points(clip(&rig.song), VOL).is_empty());
-    // A double tap on it removes it.
+    // A tap selects it (a double tap no longer removes it): nothing changes until its button is pressed.
     rig.click(pos2(114.0, 200.0));
     rig.click(pos2(114.0, 200.0));
+    assert!(rig.take().is_empty());
+    assert_eq!(slot(&mut rig.song).file.warp, [(0.5, 0.25)]);
+    assert_eq!(rig.ed.warp.selected, Some(0));
+    rig.run(vec![]);
+    let button = rig.ed.warp.delete.expect("the selected marker's button").center();
+    rig.click(button);
     assert_eq!(rig.take(), [Action::Warp(vec![])]);
     assert!(slot(&mut rig.song).file.warp.is_empty());
+    assert_eq!(rig.ed.warp.selected, None);
+    rig.run(vec![]);
+    assert!(rig.ed.warp.delete.is_none(), "no button without a selection");
 }
 
 /// The WARP lane has no envelope: a region pick or points for it change none.

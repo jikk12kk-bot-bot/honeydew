@@ -58,7 +58,8 @@
 //! - **WARP lane** ([`WARP`], 0.0.38): the sample's warp markers ([`honeydew_audio::warp`]) instead of an envelope. A
 //!   marker is a line over the value area in the channel colour, a dot at its top (1 px `menuFill` on the other
 //!   lanes). A tap on the grid pins the source point playing there (snapped), a drag on a marker (0.6 U either side)
-//!   moves where it plays, as far as its neighbours let it, and a double tap removes it: each one [`Action::Warp`]
+//!   moves where it plays, as far as its neighbours let it; a tap selects a marker, and its `Delete marker` button
+//!   removes it: each one [`Action::Warp`]
 //!   on release. The waveform is drawn warped ([`warped_columns`]), as the render plays it; region picks there make
 //!   only their audio part.
 
@@ -66,7 +67,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use eframe::egui::{
-    self, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui, pos2,
+    self, Button, Color32, Id, Mesh, Painter, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui,
+    pos2, vec2,
 };
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::{peaks, speed_ratio};
@@ -98,12 +100,11 @@ pub const LANES: [&str; 4] = ["VOL", "PAN", "SPEED", "WARP"];
 /// The envelope lanes, the first of [`LANES`].
 pub const ENVELOPES: usize = 3;
 /// The warp markers' lane (0.0.38, [`honeydew_audio::warp`]): a tap on the wave pins what plays there with a marker, a
-/// drag on a marker moves what it pins (the audio around it plays faster or slower to fit), a double tap removes it.
+/// drag on a marker moves what it pins (the audio around it plays faster or slower to fit), a tap selects it, and the
+/// selected marker's `Delete marker` button removes it.
 pub const WARP: usize = 3;
 /// A warp marker takes a touch this far either side of its line, U.
 const WARP_HIT: f32 = 0.6;
-/// Two taps on a marker this close, s, are a double tap.
-const DOUBLE_TAP: f64 = 0.4;
 /// Beat marks are never closer than this, in U.
 pub const MARK_GAP: f32 = 2.4;
 /// The waveform colour: `text` mixed this much with the channel colour's rest, at [`WAVE_ALPHA`].
@@ -592,14 +593,18 @@ struct Stretch {
     released: Option<(f64, f32)>,
 }
 
-/// The WARP lane's gesture: the press (where, and the marker it bound), whether it left the calm zone, the markers
-/// it drags to, and the last tap on a marker (which, when) for a double tap.
+/// The WARP lane's gesture: the press (where, and the marker it bound), whether it left the calm zone, and the markers
+/// it drags to. `selected` is the marker a tap picked (its `Delete marker` button removes it), and `delete` where that
+/// button was drawn last frame.
 #[derive(Default)]
 struct WarpGesture {
     press: Option<(Pos2, Option<usize>)>,
     armed: bool,
     preview: Option<Vec<(f32, f32)>>,
-    tapped: Option<(usize, f64)>,
+    selected: Option<usize>,
+    /// Read by the tests, which press the button.
+    #[cfg_attr(not(test), allow(dead_code))]
+    delete: Option<Rect>,
 }
 
 /// The audio clip editor's state (module docs).
@@ -798,13 +803,31 @@ impl AudioEditor {
         let markers = slot.map_or(&[][..], |s| &s.file.warp[..]);
         if warping && let Some(w) = wave {
             let end = w.end() * f64::from(PPQ);
-            if let Some(new) =
-                self.warp_input(ui, &grid, (axis, origin, snap), markers, end, m, now)
-            {
+            if let Some(new) = self.warp_input(ui, &grid, (axis, origin, snap), markers, end, m) {
                 out.push(Action::Warp(new));
             }
         } else {
             (self.warp.press, self.warp.preview) = (None, None);
+        }
+        // The selected marker's `Delete marker` button, over the lane beside the marker's top.
+        self.warp.delete = None;
+        if let Some(w) = wave
+            && warping
+            && let Some(i) = self.warp.selected
+            && let Some(&(_, o)) = markers.get(i)
+        {
+            let x = axis.x(f64::from(o) * w.end() * f64::from(PPQ));
+            let rect = Rect::from_min_size(
+                pos2(x + m.u(0.5), f.value.top() + m.u(0.5)),
+                vec2(m.u(7.5), m.u(2.2)),
+            );
+            self.warp.delete = Some(rect);
+            if ui.put(rect, Button::new("Delete marker")).clicked() {
+                let mut left = markers.to_vec();
+                left.remove(i);
+                self.warp.selected = None;
+                out.push(Action::Warp(left));
+            }
         }
         let shown_warp = self
             .warp
@@ -870,13 +893,15 @@ impl AudioEditor {
         if let Some(w) = wave {
             marker(axis.x(w.end() * f64::from(PPQ)), menu);
             // The warp markers: on the WARP lane in the channel colour with a dot at the top, faint on the others.
-            for &(_, o) in &shown_warp {
+            for (k, &(_, o)) in shown_warp.iter().enumerate() {
                 let x = axis.x(f64::from(o) * w.end() * f64::from(PPQ));
                 if !(f.grid.left() < x && x < f.grid.right()) {
                     continue;
                 }
                 let x = m.floor_px(x);
+                let selected = warping && self.warp.selected == Some(k);
                 let (w_px, fill) = match warping {
+                    true if selected => (LINE_PX * px * 2.5, ink),
                     true => (LINE_PX * px, ink),
                     false => (px, menu),
                 };
@@ -886,8 +911,9 @@ impl AudioEditor {
                     fill,
                 );
                 if warping {
+                    let r = m.u(POINT_R) * if selected { 1.6 } else { 1.0 };
                     let top = pos2(x + w_px / 2.0, f.value.top() + m.u(POINT_R));
-                    gp.circle_filled(top, m.u(POINT_R), ink);
+                    gp.circle_filled(top, r, ink);
                 }
             }
         }
@@ -1321,9 +1347,11 @@ impl AudioEditor {
         markers: &[(f32, f32)],
         end: f64,
         m: &Metrics,
-        now: f64,
     ) -> Option<Vec<(f32, f32)>> {
         use honeydew_audio::warp;
+        if self.warp.selected.is_some_and(|i| i >= markers.len()) {
+            self.warp.selected = None;
+        }
         let down = primary_down_live(ui, grid.id);
         let (pressed, pos, multi) = ui.input(|i| {
             let p = &i.pointer;
@@ -1379,20 +1407,17 @@ impl AudioEditor {
         self.warp.press = None;
         let preview = self.warp.preview.take();
         match (bound, self.warp.armed) {
-            (Some(_), true) => preview.filter(|p| p != markers),
+            (Some(i), true) => {
+                self.warp.selected = Some(i);
+                preview.filter(|p| p != markers)
+            }
+            // A tap on a marker selects it: nothing changes until its Delete marker button is pressed.
             (Some(i), false) => {
-                if (self.warp.tapped).is_some_and(|(j, t)| j == i && now - t < DOUBLE_TAP) {
-                    self.warp.tapped = None;
-                    let mut left = markers.to_vec();
-                    left.remove(i);
-                    Some(left)
-                } else {
-                    self.warp.tapped = Some((i, now));
-                    None
-                }
+                self.warp.selected = Some(i);
+                None
             }
             (None, false) => {
-                self.warp.tapped = None;
+                self.warp.selected = None;
                 warp::add(markers, at_x(at.x))
             }
             (None, true) => None,
