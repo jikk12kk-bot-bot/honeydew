@@ -3903,12 +3903,10 @@ impl RackPanel {
             let out_port = pos2(node_rect.right(), node_rect.center().y);
             let port_radius = 0.28 * unit;
             if id != 0 {
-                painter
-                    .circle_filled(in_port, port_radius, colors.accent.to_color32());
+                painter.circle_filled(in_port, port_radius, colors.accent.to_color32());
             }
             if id != -1 {
-                painter
-                    .circle_filled(out_port, port_radius, colors.accent.to_color32());
+                painter.circle_filled(out_port, port_radius, colors.accent.to_color32());
             }
             let body = ui.interact(
                 node_rect,
