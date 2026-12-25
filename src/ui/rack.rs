@@ -3184,7 +3184,10 @@ impl RackPanel {
         edits: CardEdits,
     ) {
         actions.settings |= edits.stored;
-        actions.open_patcher = edits.open_patcher.then_some(module.instance_id).or(actions.open_patcher);
+        actions.open_patcher = edits
+            .open_patcher
+            .then_some(module.instance_id)
+            .or(actions.open_patcher);
         actions.replace_song |= edits.replace_song;
         actions.touch = edits.touch.or(actions.touch);
         // A setting the engine derives app-thread data from at build rebuilds it once the pointer is up, as a
