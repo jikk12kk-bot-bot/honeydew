@@ -1733,7 +1733,7 @@ pub struct RackPanel {
     /// The single node whose full controls are shown in the Patcher page inspector.
     patcher_inspect: Option<(i32, i32)>,
     /// The open full-page Patcher chain, if any.
-    patcher_page: Option<i32>,
+    pub(crate) patcher_page: Option<i32>,
     /// Nodes repositioned during this UI session, normalized to the chain canvas.
     patcher_positions: HashMap<(usize, i32), HashMap<i32, Pos2>>,
     /// Each plugin card's page and editor error, by channel index and instance id.
