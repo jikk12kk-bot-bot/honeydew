@@ -32,6 +32,8 @@ pub struct State {
     pub floated: Vec<(i32, i32)>,
     /// `Clear Rack` removing a module automation lanes target, held back: the app asks `Delete automation?` first.
     pub(crate) ask_remove: Option<Held>,
+    /// `Clear Rack` picked on a channel (its index): the app asks `Clear this rack?` first.
+    pub(crate) ask_clear: Option<usize>,
     /// The `INPUT` menu opened: the app lists the input devices for it ([`Self::inputs`]).
     pub(crate) list_inputs: bool,
     /// An `INPUT` menu pick: the channel and its input, for the app to keep.
@@ -406,6 +408,9 @@ pub fn show_in(
             after,
             skipped: 0,
         });
+    }
+    if actions.ask_clear {
+        state.ask_clear = Some(channel);
     }
     if let Some(id) = actions.float {
         state.float = Some((channel_id, id));

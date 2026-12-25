@@ -10,6 +10,7 @@ use honeydew_audio::device::AudioCommand;
 use eframe::egui;
 
 use super::HoneydewApp;
+use super::automation::Pending;
 use crate::project_files::{MESSAGE_TAG, PresetSource};
 use crate::sample_cache::SampleKey;
 use crate::smf::{self, import::ImportOpts};
@@ -18,7 +19,7 @@ use crate::song::{
 };
 use crate::ui::clips::ClipRef;
 use crate::ui::preview::ClipKey;
-use crate::ui::rack::PresetTarget;
+use crate::ui::rack::{Held, Outcome, PresetTarget, clear, hold_removal};
 use crate::ui::track_menu::{FolderOp, TrackOp};
 use crate::ui::views::sample_picker::{playing, replace_sample};
 use crate::ui::views::{self, Nav, Overlay, SongEdit, View};
@@ -28,6 +29,9 @@ const DELETE_TRACK_TAG: &str = "delete track";
 /// `Delete Track`'s question for a track with clips.
 const DELETE_TRACK_QUESTION: &str = "Delete this track and its clips?";
 const REPLACE_TAG: &str = "replace sample";
+pub(super) const CLEAR_RACK_TAG: &str = "clear rack";
+/// `Clear Rack`'s question: the effects go, the instrument stays.
+const CLEAR_RACK_QUESTION: &str = "Clear this rack? Its effects go; its instrument stays.";
 /// `Burn Notes to Track`'s loading screen.
 const BURNING: &str = "Burning notes to track...";
 
@@ -46,6 +50,8 @@ pub(super) enum Asked {
         path: PathBuf,
         tempo: Option<f32>,
     },
+    /// `Clear this rack?` for the channel with id `channel`: yes clears its rack (`clear_rack`).
+    ClearRack { channel: i32 },
 }
 
 impl Asked {
@@ -55,6 +61,7 @@ impl Asked {
             Self::DeleteChannel(_) => DELETE_CHANNEL_TAG,
             Self::DeleteTrack { .. } => DELETE_TRACK_TAG,
             Self::ReplaceSample { .. } => REPLACE_TAG,
+            Self::ClearRack { .. } => CLEAR_RACK_TAG,
         }
     }
 }
@@ -846,6 +853,45 @@ impl HoneydewApp {
                 }
             }
             Asked::ReplaceSample { .. } => {}
+            Asked::ClearRack { channel } => {
+                if let Some(channel) = index(channel).filter(|_| yes) {
+                    self.clear_rack(channel, tick);
+                }
+            }
+        }
+    }
+
+    /// `Clear Rack` on channel `channel` (the rack menu's pick): asks `Clear this rack?` (Yes / No) first.
+    pub(super) fn ask_clear_rack(&mut self, channel: usize) {
+        let Some(ch) = self.song.channels.get(channel) else {
+            return;
+        };
+        let asked = Asked::ClearRack { channel: ch.id };
+        self.ask(asked, CLEAR_RACK_TAG, CLEAR_RACK_QUESTION);
+    }
+
+    /// Clears the effects of channel `channel`'s rack (its instrument stays), as the rack's `Clear Rack` always did.
+    /// Modules that automation lanes target make the app ask `Delete automation?` first ([`hold_removal`]). Without
+    /// those, the clear makes no undo step and rebuilds the engine, as before.
+    fn clear_rack(&mut self, channel: usize, tick: u64) {
+        let before = self.song.channels[channel].clone();
+        let ch = &mut self.song.channels[channel];
+        if clear(&mut ch.rack) != Outcome::ChainChanged {
+            return;
+        }
+        match hold_removal(ch, before) {
+            Some(after) => {
+                let before = self.song.channels[channel].clone();
+                let id = before.id;
+                let held = Held {
+                    channel,
+                    after,
+                    skipped: 0,
+                };
+                self.delete_asked = Some((id, Pending::Held(before, held)));
+                self.ask_delete_automation();
+            }
+            None => self.song_edited(SongEdit::Untracked, tick),
         }
     }
 

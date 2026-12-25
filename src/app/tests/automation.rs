@@ -6,6 +6,7 @@ use eframe::egui::{Rect, Shape};
 
 use super::*;
 use crate::app::automation::{DELETE_AUTOMATION_TAG, recent_control};
+use crate::app::tracks::CLEAR_RACK_TAG;
 use crate::song::{AutomationTarget, Event, LaneKind, PPQ};
 use crate::ui::clips::ClipRef;
 use crate::ui::ctrl_menu::RecentControl;
@@ -767,6 +768,7 @@ fn clear_rack_asks_once_for_every_automated_module_and_delete_removes_their_lane
     rig.app.song_edited(SongEdit::Final, 0);
     let undos = rig.undos();
     rack_item(&mut rig, "Clear Rack");
+    answer(&mut rig, "Yes");
     assert_eq!(asking(&rig), Some(DELETE_AUTOMATION_TAG));
     assert_eq!(modules(&rig), [6, 11], "kept until the answer");
     answer(&mut rig, "Delete");
@@ -819,6 +821,7 @@ fn a_rack_preset_load_asks_and_keep_loads_it_and_keeps_the_lanes_with_no_undo_st
 fn a_held_edit_is_dropped_when_an_undo_under_the_question_changed_its_channel() {
     let mut rig = automated_rig();
     rack_item(&mut rig, "Clear Rack");
+    answer(&mut rig, "Yes");
     assert_eq!(asking(&rig), Some(DELETE_AUTOMATION_TAG));
     // The undo takes back the Drive lane; the Chorus, added in that edit, stays (the rack is not covered by undo).
     rig.undo_under_modal();
@@ -840,6 +843,7 @@ fn delete_leaves_a_lane_that_already_targeted_nothing() {
     ch.add_automation_lane(target(99, 1)).add_clip(0, 4.0);
     rig.app.song_edited(SongEdit::Final, 0);
     rack_item(&mut rig, "Clear Rack");
+    answer(&mut rig, "Yes");
     answer(&mut rig, "Delete");
     assert_eq!(drive_lanes(&rig), 0);
     let lanes = rig.app.song.channels[2].lanes.iter();
@@ -856,6 +860,7 @@ fn a_rack_whose_lanes_target_nothing_it_removes_asks_nothing() {
     rig.frame(vec![]);
     let undos = rig.undos();
     rack_item(&mut rig, "Clear Rack");
+    answer(&mut rig, "Yes");
     rig.frame(vec![]);
     rig.frame(vec![]);
     assert_eq!(asking(&rig), None);
@@ -1381,4 +1386,29 @@ fn a_lemon_knobs_create_automation_clip_adds_its_automation_track() {
     assert_eq!(lane.label, "Osc 1 coarse pitch : Lemon Trio");
     assert_eq!(lane.target, Some(coarse));
     assert_eq!(rig.undos(), undos + 1);
+}
+
+#[test]
+fn clear_rack_asks_first_and_cancel_leaves_the_rack_unchanged() {
+    // Regression for "ask before clearing a rack" (P1): No changes nothing, not even the automation.
+    let mut rig = automated_rig();
+    let undos = rig.undos();
+    rack_item(&mut rig, "Clear Rack");
+    assert_eq!(asking(&rig), Some(CLEAR_RACK_TAG));
+    assert_eq!(modules(&rig), [6, 11], "kept until the answer");
+    answer(&mut rig, "No");
+    assert_eq!(asking(&rig), None);
+    assert_eq!(modules(&rig), [6, 11]);
+    assert_eq!(drive_lanes(&rig), 1);
+    assert_eq!(rig.undos(), undos);
+}
+
+#[test]
+fn clear_rack_yes_clears_a_rack_whose_lanes_target_nothing_it_removes() {
+    let mut rig = effects_rig();
+    let before = modules(&rig);
+    assert!(!before.is_empty());
+    rack_item(&mut rig, "Clear Rack");
+    answer(&mut rig, "Yes");
+    assert_eq!(modules(&rig), Vec::<u16>::new());
 }

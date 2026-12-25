@@ -407,6 +407,7 @@ pub fn show(
         main.touch = r.touch.take().or(main.touch.take());
         main.ask_delete = r.ask_delete.take().or(main.ask_delete.take());
         main.ask_remove = r.ask_remove.take().or(main.ask_remove.take());
+        main.ask_clear = r.ask_clear.take().or(main.ask_clear.take());
         main.list_inputs |= std::mem::take(&mut r.list_inputs);
         main.route = r.route.take().or(main.route.take());
         main.step = r.step.take().or(main.step.take());

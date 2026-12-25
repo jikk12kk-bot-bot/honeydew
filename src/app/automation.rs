@@ -399,10 +399,13 @@ impl HoneydewApp {
             self.delete_asked = Some((ch.id, Pending::Held(ch.clone(), held)));
             self.ask_delete_automation();
         }
+        if let Some(channel) = self.slots.rack.ask_clear.take() {
+            self.ask_clear_rack(channel);
+        }
         self.delete_answered(tick);
     }
 
-    fn ask_delete_automation(&mut self) {
+    pub(super) fn ask_delete_automation(&mut self) {
         self.navigate(Nav::Open(Overlay::Message {
             tag: DELETE_AUTOMATION_TAG,
             lines: vec!["Delete automation?".into()],

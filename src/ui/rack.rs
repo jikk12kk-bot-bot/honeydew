@@ -1533,6 +1533,8 @@ pub struct RackActions {
     /// `Clear Rack` removing modules that automation lanes target: the channel as it leaves it, held back
     /// ([`hold_removal`]) for the app to ask `Delete automation?` first.
     pub ask_remove: Option<Channel>,
+    /// `Clear Rack` picked: the app asks `Clear this rack?` first and clears the rack on yes ([`clear_rack`]).
+    pub ask_clear: bool,
     /// `Create FX Channel` in the send-target menu: make a new send channel and point the channel's send at this index
     /// to it, past the last one for a new send ([`create_send`]); a final song edit.
     pub create_send: Option<usize>,
@@ -4524,13 +4526,7 @@ impl RackPanel {
                     }
                     actions.minimized = true;
                 }
-                Some(RackItem::ClearRack) => {
-                    let before = channel.clone();
-                    if clear(&mut channel.rack) == Outcome::ChainChanged {
-                        actions.ask_remove = hold_removal(channel, before);
-                        actions.replace_song |= actions.ask_remove.is_none();
-                    }
-                }
+                Some(RackItem::ClearRack) => actions.ask_clear = true,
                 Some(RackItem::LoadPreset) => actions.picker = Some(PresetTarget::RackReplace),
                 Some(RackItem::LoadDrumset) => actions.picker = Some(PresetTarget::Drumset),
                 Some(RackItem::CopyRack) => {
