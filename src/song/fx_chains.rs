@@ -833,6 +833,27 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_without_saved_wiring_or_with_stale_or_cyclic_wiring_routes_in_series() {
+        use honeydew_audio::fx_chain::{FxEdge, graph_order};
+        // No wiring saved (an older project), or a malformed blob: no edges, so the chain plays in series.
+        assert!(graph(None).is_empty());
+        assert!(graph(Some(&[1, 2, 3])).is_empty());
+        let members = [5, 6];
+        // A wire to a node since removed (stale), and a cycle: neither validates, so the engine falls back to series.
+        let stale = [FxEdge { from: 0, to: 5 }, FxEdge { from: 5, to: 99 }];
+        assert_eq!(graph_order(&members, &stale), None);
+        let cycle = [
+            FxEdge { from: 0, to: 5 },
+            FxEdge { from: 5, to: 6 },
+            FxEdge { from: 6, to: 5 },
+        ];
+        assert_eq!(graph_order(&members, &cycle), None);
+        // A valid wiring of the same members orders them.
+        let valid = [FxEdge { from: 0, to: 6 }, FxEdge { from: 6, to: 5 }];
+        assert_eq!(graph_order(&members, &valid), Some(vec![6, 5]));
+    }
+
+    #[test]
     fn graph_storage_round_trips_without_losing_other_cstm() {
         let edges = [
             honeydew_audio::fx_chain::FxEdge { from: 0, to: 101 },
