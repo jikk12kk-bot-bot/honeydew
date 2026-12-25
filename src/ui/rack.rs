@@ -1740,6 +1740,10 @@ pub struct RackPanel {
     pub(crate) patcher_page: Option<i32>,
     /// Nodes repositioned during this UI session, normalized to the chain canvas.
     patcher_positions: HashMap<(usize, i32), HashMap<i32, Pos2>>,
+    /// Each Patcher canvas's zoom and pan (points), by channel and chain, for this UI session.
+    patcher_views: HashMap<(usize, i32), (f32, eframe::egui::Vec2)>,
+    /// The wire whose long-press menu is open: its from and to node ids.
+    patcher_wire_menu: Option<(i32, i32)>,
     /// Each plugin card's page and editor error, by channel index and instance id.
     plugin_cards: HashMap<(usize, i32), plugin_card::PluginCard>,
     /// Each built-in Lemon plugin's card: its editor's texture and the pointer's state.
@@ -3755,6 +3759,7 @@ impl RackPanel {
                 to: -1,
             });
         }
+        let painter = ui.painter_at(rect);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
         let node_fill = colors.module_fill.to_color32();
@@ -3784,6 +3789,32 @@ impl RackPanel {
                 .or_insert(pos2(0.27 + col as f32 * 0.28, 0.08 + row as f32 * 0.4));
         }
         positions.retain(|id, _| *id == 0 || *id == -1 || all_ids.contains(id));
+        // Zoom and pan: wheel or pinch zooms about the canvas, dragging its empty part pans, and a double tap there
+        // resets the view. The background is added before the nodes, so a node or port takes its own press.
+        let view_key = (self.channel, module.instance_id);
+        let (mut view_zoom, mut view_pan) = self
+            .patcher_views
+            .get(&view_key)
+            .copied()
+            .unwrap_or((1.0, eframe::egui::Vec2::ZERO));
+        let background = ui.interact(
+            rect,
+            ui.id().with(("fx graph background", module.instance_id)),
+            Sense::click_and_drag(),
+        );
+        if background.double_clicked() {
+            (view_zoom, view_pan) = (1.0, eframe::egui::Vec2::ZERO);
+        }
+        if background.hovered() {
+            let pinch = ui.input(|input| input.zoom_delta());
+            if pinch != 1.0 {
+                view_zoom = (view_zoom * pinch).clamp(0.5, 2.5);
+            }
+        }
+        if background.dragged() && self.patcher_drag.is_none() && self.patcher_pick.is_none() {
+            view_pan += background.drag_delta();
+        }
+        self.patcher_views.insert(view_key, (view_zoom, view_pan));
         let mut nodes = Vec::with_capacity(members.len() + 2);
         for id in std::iter::once(0)
             .chain(member_ids.iter().copied())
@@ -3795,10 +3826,10 @@ impl RackPanel {
                 id,
                 Rect::from_min_size(
                     pos2(
-                        rect.left() + normalized.x * travel.x,
-                        top + normalized.y * travel.y,
+                        rect.left() + normalized.x * travel.x * view_zoom + view_pan.x,
+                        top + normalized.y * travel.y * view_zoom + view_pan.y,
                     ),
-                    vec2(w, h),
+                    vec2(w * view_zoom, h * view_zoom),
                 ),
             ));
         }
@@ -3817,15 +3848,15 @@ impl RackPanel {
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
-                ui.painter().line_segment([a, tip], Stroke::new(2.0, muted));
-                ui.painter().add(Shape::convex_polygon(
+                painter.line_segment([a, tip], Stroke::new(2.0, muted));
+                painter.add(Shape::convex_polygon(
                     vec![tip, base + wing, base - wing],
                     muted,
                     Stroke::NONE,
                 ));
             }
         }
-        ui.painter().text(
+        painter.text(
             pos2(rect.left() + 0.35 * unit, rect.top() + 0.55 * unit),
             Align2::LEFT_CENTER,
             "Drag an output port to an input port, or tap source then target; repeat to remove",
@@ -3836,7 +3867,7 @@ impl RackPanel {
         let card_id = module.instance_id;
         for (id, node_rect) in nodes.iter().copied() {
             let selected = self.patcher_pick == Some(id);
-            ui.painter().rect_filled(
+            painter.rect_filled(
                 node_rect,
                 4.0,
                 if selected {
@@ -3861,7 +3892,7 @@ impl RackPanel {
                     }
                 }
             };
-            ui.painter().text(
+            painter.text(
                 node_rect.center(),
                 Align2::CENTER_CENTER,
                 label,
@@ -3872,11 +3903,11 @@ impl RackPanel {
             let out_port = pos2(node_rect.right(), node_rect.center().y);
             let port_radius = 0.28 * unit;
             if id != 0 {
-                ui.painter()
+                painter
                     .circle_filled(in_port, port_radius, colors.accent.to_color32());
             }
             if id != -1 {
-                ui.painter()
+                painter
                     .circle_filled(out_port, port_radius, colors.accent.to_color32());
             }
             let body = ui.interact(
@@ -3903,10 +3934,12 @@ impl RackPanel {
                 && let Some(pointer) = body.interact_pointer_pos()
             {
                 let normalized = pos2(
-                    ((pointer.x - node_rect.width() * 0.5 - rect.left()) / travel.x.max(1.0))
-                        .clamp(0.0, 1.0),
-                    ((pointer.y - node_rect.height() * 0.5 - top) / travel.y.max(1.0))
-                        .clamp(0.0, 1.0),
+                    ((pointer.x - node_rect.width() * 0.5 - rect.left() - view_pan.x)
+                        / (travel.x * view_zoom).max(1.0))
+                    .clamp(0.0, 1.0),
+                    ((pointer.y - node_rect.height() * 0.5 - top - view_pan.y)
+                        / (travel.y * view_zoom).max(1.0))
+                    .clamp(0.0, 1.0),
                 );
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
                     saved.insert(id, normalized);
@@ -3951,7 +3984,7 @@ impl RackPanel {
                         (self.patcher_pick, response.interact_pointer_pos())
                     && let Some(start) = port_center(from, true)
                 {
-                    ui.painter().line_segment(
+                    painter.line_segment(
                         [start, pointer],
                         Stroke::new(2.5, colors.accent.to_color32()),
                     );
@@ -3991,6 +4024,59 @@ impl RackPanel {
                 }
             }
         }
+        // A long press on a wire (within a few points of it) opens its menu.
+        if self.patcher_wire_menu.is_none()
+            && background.is_pointer_button_down_on()
+            && !background.dragged()
+            && let Some(press) = ui.input(|input| input.pointer.press_start_time())
+            && let Some(pointer) = ui.input(|input| input.pointer.interact_pos())
+            && ui.input(|input| input.time) - press >= 0.5
+        {
+            let near = edges.iter().find(|edge| {
+                match (port_center(edge.from, true), port_center(edge.to, false)) {
+                    (Some(a), Some(b)) => {
+                        let (ab, ap) = (b - a, pointer - a);
+                        let t = (ap.dot(ab) / ab.length_sq().max(1.0)).clamp(0.0, 1.0);
+                        (a + ab * t).distance(pointer) <= 8.0
+                    }
+                    _ => false,
+                }
+            });
+            if let Some(edge) = near {
+                self.patcher_wire_menu = Some((edge.from, edge.to));
+            }
+        }
+        if self.patcher_wire_menu.is_some() && background.is_pointer_button_down_on() {
+            ui.ctx().request_repaint();
+        }
+        if let Some((from, to)) = self.patcher_wire_menu
+            && edges.iter().any(|edge| edge.from == from && edge.to == to)
+        {
+            let at = ui
+                .input(|input| input.pointer.interact_pos())
+                .unwrap_or(rect.center());
+            let mut close = false;
+            eframe::egui::Window::new("Wire")
+                .id(ui.id().with(("fx wire menu", module.instance_id)))
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .fixed_pos(at)
+                .show(ui.ctx(), |ui| {
+                    if ui.button("Delete wire").clicked() {
+                        requested_wire = Some((from, to));
+                        close = true;
+                    }
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                });
+            if close {
+                self.patcher_wire_menu = None;
+            }
+        } else {
+            self.patcher_wire_menu = None;
+        }
         if let Some((from, to)) = requested_wire
             && honeydew_audio::fx_chain::toggle_edge(&member_ids, &mut edges, from, to)
         {
@@ -4003,7 +4089,7 @@ impl RackPanel {
             edits.replace_song = true;
         }
         if members.is_empty() {
-            ui.painter().text(
+            painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
                 "Add effects to this chain to create nodes",
