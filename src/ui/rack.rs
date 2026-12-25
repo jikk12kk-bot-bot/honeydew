@@ -3723,16 +3723,8 @@ impl RackPanel {
         let midi_color = Color32::from_rgb(235, 150, 60);
         let members = all_members;
         let member_ids: Vec<i32> = all_ids.clone();
-        let audio_ids: Vec<i32> = all_ids
-            .iter()
-            .copied()
-            .filter(|&id| !is_midi(id))
-            .collect();
-        let midi_node_ids: Vec<i32> = all_ids
-            .iter()
-            .copied()
-            .filter(|&id| is_midi(id))
-            .collect();
+        let audio_ids: Vec<i32> = all_ids.iter().copied().filter(|&id| !is_midi(id)).collect();
+        let midi_node_ids: Vec<i32> = all_ids.iter().copied().filter(|&id| is_midi(id)).collect();
         let mut audio_edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
         let mut midi_edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
         let stale = |edges: &[FxEdge], ids: &[i32]| {
@@ -3761,11 +3753,12 @@ impl RackPanel {
                 to: -1,
             });
         }
-        let mut edges: Vec<FxEdge> = audio_edges
+        let edges: Vec<FxEdge> = audio_edges
             .iter()
             .chain(midi_edges.iter())
             .cloned()
             .collect();
+        let painter = ui.painter_at(rect);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
         let node_fill = colors.module_fill.to_color32();
@@ -3854,7 +3847,11 @@ impl RackPanel {
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
-                let wire = if wire_is_midi(edge.from, edge.to) { midi_color } else { muted };
+                let wire = if wire_is_midi(edge.from, edge.to) {
+                    midi_color
+                } else {
+                    muted
+                };
                 painter.line_segment([a, tip], Stroke::new(2.0, wire));
                 painter.add(Shape::convex_polygon(
                     vec![tip, base + wing, base - wing],
@@ -3909,7 +3906,11 @@ impl RackPanel {
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
             let port_radius = 0.28 * unit;
-            let port_color = if is_midi(id) { midi_color } else { colors.accent.to_color32() };
+            let port_color = if is_midi(id) {
+                midi_color
+            } else {
+                colors.accent.to_color32()
+            };
             if id != 0 {
                 painter.circle_filled(in_port, port_radius, port_color);
             }
