@@ -41,6 +41,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         param: None,
         y_param: None,
         value_text: false,
+        hide_value: false,
         font: None,
         align: Align2::LEFT_CENTER,
         ink: Ink::Channel,
@@ -218,6 +219,11 @@ impl Part {
     /// Turns on the value strip (sliders, "value text") or the `On` / `Off` strip (toggles).
     pub fn value_text(self) -> Self {
         self.with_leaf(|l| l.value_text = true)
+    }
+
+    /// No value strip under a slider (its scale's own labels already read it).
+    pub fn hide_value(self) -> Self {
+        self.with_leaf(|l| l.hide_value = true)
     }
 
     pub fn font(self, font: FontSize) -> Self {

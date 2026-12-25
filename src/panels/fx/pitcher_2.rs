@@ -327,7 +327,7 @@ pub fn panel() -> Option<Panel> {
         hstack([
             spinner(KEY, "Key").items(&NOTES),
             spinner(SCALE, "Scale").items(&SCALES),
-            h_slider(SPEED, "Speed").p(13).w(Size::Flex(2.0)),
+            h_slider(SPEED, "Speed").p(13).hide_value().w(Size::Flex(2.0)),
             toggle(17, "Formants").p(16),
             knob(18, "F-Shift").p(17),
         ])

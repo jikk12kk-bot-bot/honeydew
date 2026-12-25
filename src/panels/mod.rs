@@ -281,6 +281,8 @@ pub struct Leaf {
     pub y_param: Option<usize>,
     /// Sliders: the value readout strip. Toggles: the `On` / `Off` strip.
     pub value_text: bool,
+    /// A slider with no value strip: its scale's own labels already say where it sits (the Pitcher 2's `Speed`).
+    pub hide_value: bool,
     /// The label's font, a text control's, a button's text; `None` is the widget's own: FontSize 1 for labels and text
     /// controls, FontSize 2 for button text, text toggles and right-label toggles.
     pub font: Option<FontSize>,
@@ -736,7 +738,9 @@ pub fn show(
         // Honeydew change: every slider with a value shows it underneath, in its value strip, as `Reference`'s
         // `440 Hz`; a short one's strip narrows so its track keeps room ([`Control::strips`]).
         let has_text = leaf.value_fn.is_some() || pspec.is_some();
-        let strip = has_text && matches!(leaf.widget, Widget::VSlider | Widget::HSlider);
+        let strip = has_text
+            && !leaf.hide_value
+            && matches!(leaf.widget, Widget::VSlider | Widget::HSlider);
         let c = Control {
             label_font: leaf.font.unwrap_or(label_font),
             steps: (!menu.is_empty()).then_some(menu.len()),
@@ -744,7 +748,7 @@ pub fn show(
                 Some(ParamKind::MenuBy { index, .. }) => Some(index),
                 _ => None,
             },
-            value_text: leaf.value_text || strip,
+            value_text: (leaf.value_text || strip) && !leaf.hide_value,
             fit_value: strip,
             disabled: !enabled,
             flat: (!leaf.lit.holds(module, state))
