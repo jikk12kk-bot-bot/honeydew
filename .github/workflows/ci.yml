@@ -47,6 +47,8 @@ jobs:
           cargo fmt -p honeydew -p honeydew-audio --check 2>&1 | tee /tmp/fmt.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
+            # One annotation carrying the whole diff (GitHub keeps only the first 10 annotations per step).
+            python3 -c 'import sys; s = open("/tmp/fmt.log", errors="replace").read(); s = s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); print("::error::cargo fmt --check " + s)'
             while IFS= read -r line; do echo "::error::$line"; done < /tmp/fmt.log
           fi
           exit "$result"
