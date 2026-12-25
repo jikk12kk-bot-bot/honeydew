@@ -62,6 +62,12 @@ Extract the archive and run `honeydew-native`. The AppImage is a single file. Ru
 
 ---
 
+## Quick tips
+
+- **Time-signature changes.** Select a range on the playlist ruler, open its range menu and use the **Time signature** column. It sets the beats per bar from the bar nearest the start of the range (for example 3/4 from bar 9). **Remove change** takes it out again.
+- **Tune to scale.** Select part of an audio clip, open the region menu and pick **Tune to scale**. Notes that sit off the song's scale (set in the keyboard settings) move to the nearest note on it; notes already on the scale, and everything between notes, stay as they are. A selection with no detectable pitch changes nothing.
+- **Punch in/out.** Select a range on the playlist ruler and pick **Punch in/out**; the range shows in red. Recording keeps only what you play inside it, for MIDI and audio alike. Start playback before the range to hear the run-up. **Remove punch** clears the range. A recorded audio file keeps the whole take; the clip plays only the punched part.
+
 ## Opening and saving projects
 
 Open a file from SONGS → Import, with `Ctrl+O`, or by dropping it on the window. Audio files dropped on the playlist become clips.
