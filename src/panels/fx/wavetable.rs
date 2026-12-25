@@ -152,13 +152,24 @@ mod tests {
         // The two rows share the page's height left over under the labels, so the envelope fills the tab rather
         // than leaving it empty below (at least the 3 U rows' height each).
         assert!(rect(40_101).height() >= 300.0);
-        assert!(rect(40_201).bottom() <= 799.0, "the modulation row stays on the page");
+        assert!(
+            rect(40_201).bottom() <= 799.0,
+            "the modulation row stays on the page"
+        );
         for id in 40_101..=40_104 {
-            assert_eq!(rect(id).height(), rect(40_101).height(), "amplitude control {id}");
+            assert_eq!(
+                rect(id).height(),
+                rect(40_101).height(),
+                "amplitude control {id}"
+            );
             assert_eq!(rect(id).top(), rect(40_101).top(), "amplitude control {id}");
         }
         for id in 40_201..=40_204 {
-            assert_eq!(rect(id).height(), rect(40_201).height(), "modulation control {id}");
+            assert_eq!(
+                rect(id).height(),
+                rect(40_201).height(),
+                "modulation control {id}"
+            );
             assert_eq!(
                 rect(id).top(),
                 rect(40_201).top(),
