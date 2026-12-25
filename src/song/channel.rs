@@ -183,6 +183,17 @@ impl Channel {
         at
     }
 
+    /// The tracks `Delete Empty Tracks` removes, in order: every track after the primary one (lane 0, which stays)
+    /// that has no clips. Automation tracks are not clip tracks and are left alone.
+    pub fn empty_tracks(&self) -> Vec<usize> {
+        (1..self.lanes.len())
+            .filter(|&i| {
+                let lane = &self.lanes[i];
+                lane.kind != LaneKind::Automation && lane.clips.is_empty()
+            })
+            .collect()
+    }
+
     /// The master channel: hue 0.6 (green under the default theme).
     pub fn master() -> Self {
         Self::new(

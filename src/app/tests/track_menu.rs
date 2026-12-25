@@ -1900,3 +1900,23 @@ fn a_folder_rows_triangle_opens_and_closes_it_and_its_glyph_the_header_column() 
     assert_eq!(rig.app.main_screen.column.1, 0.0);
     assert!(open(&rig));
 }
+
+#[test]
+fn delete_empty_tracks_removes_only_the_clipless_tracks_in_one_undo_step() {
+    // Regression for "remove every empty playlist track" (P2): tracks with clips stay, and so does the primary
+    // track.
+    let mut rig = three_channels();
+    let drums = &mut rig.app.song.channels[2];
+    drums.add_lane(LaneKind::Drums);
+    let with_clip = drums.add_lane(LaneKind::Drums);
+    drums.lanes[with_clip].add_clip(0, 4.0);
+    drums.add_lane(LaneKind::Drums);
+    assert_eq!(lanes(&rig, 2).len(), 4);
+    rig.app.track_op(2, 0, TrackOp::DeleteEmptyTracks, 0);
+    assert_eq!(lanes(&rig, 2).len(), 2, "the two empty tracks went");
+    let channel = &rig.app.song.channels[2];
+    assert_eq!(channel.lanes[1].clips.len(), 1, "the track with a clip stayed");
+    assert!(!channel.lanes[0].clips.is_empty(), "the primary track stayed");
+    rig.frame(undo());
+    assert_eq!(lanes(&rig, 2).len(), 4, "one undo step brings them back");
+}

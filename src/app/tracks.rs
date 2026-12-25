@@ -287,6 +287,7 @@ impl HoneydewApp {
                 }
                 None => {}
             },
+            TrackOp::DeleteEmptyTracks => self.delete_empty_tracks(channel, tick),
             TrackOp::AddTrack => {
                 let kind = ch.lanes.first().map_or(LaneKind::Notes, |l| l.kind);
                 self.add_track(channel, kind, DrumGrid::Steps, tick);
@@ -761,6 +762,29 @@ impl HoneydewApp {
         }
         ch.lanes.remove(lane);
         self.rekey(&[LaneShift::new(channel, lane, false)]);
+        self.song_edited(SongEdit::Final, tick);
+    }
+
+    /// `Delete Empty Tracks`: every empty track of channel `channel` goes in one undo step, and tracks with clips stay.
+    /// The lanes come out from the highest index down, so each shift (as [`Self::rekey`] applies them in order) names
+    /// the track as it is then.
+    pub(super) fn delete_empty_tracks(&mut self, channel: usize, tick: u64) {
+        let Some(ch) = self.song.channels.get_mut(channel) else {
+            return;
+        };
+        let empty = ch.empty_tracks();
+        if empty.is_empty() {
+            return;
+        }
+        let shifts: Vec<LaneShift> = empty
+            .iter()
+            .rev()
+            .map(|&lane| LaneShift::new(channel, lane, false))
+            .collect();
+        for &lane in empty.iter().rev() {
+            ch.lanes.remove(lane);
+        }
+        self.rekey(&shifts);
         self.song_edited(SongEdit::Final, tick);
     }
 

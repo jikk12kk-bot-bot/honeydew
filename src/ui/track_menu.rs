@@ -15,6 +15,9 @@ pub enum TrackOp {
     InsertChannel,
     /// `Delete Track`: an empty track goes at once; one with clips asks first, then goes with them.
     DeleteTrack,
+    /// `Delete Empty Tracks`: every track with no clips goes, in one undo step; tracks with clips stay
+    /// ([`crate::song::Channel::empty_tracks`]).
+    DeleteEmptyTracks,
     DeleteChannel,
     /// `Import MIDI Tracks`: a MIDI file into the channel, or through the MIDI import dialog.
     ImportMidi,
@@ -203,6 +206,11 @@ pub fn track_menu(song: &Song, channel: usize, lane: usize) -> Vec<PopupItem<Tra
             "Delete Track",
             of_primary > 1 || this.kind != primary,
         )),
+        (!master).then_some((
+            DeleteEmptyTracks,
+            "Delete Empty Tracks",
+            !ch.empty_tracks().is_empty(),
+        )),
         (!master).then_some((DeleteChannel, "Delete Channel", true)),
     ];
     let generator = !matches!(ch.kind, ChannelKind::Master | ChannelKind::EffectTrack);
@@ -289,12 +297,13 @@ mod tests {
         song
     }
 
-    const CHANNEL: [(usize, &str, bool); 6] = [
+    const CHANNEL: [(usize, &str, bool); 7] = [
         (0, "Hide tracks", false),
         (0, "Channel Settings", true),
         (0, "Clone Channel", true),
         (0, "Insert Channel", true),
         (0, "Delete Track", false),
+        (0, "Delete Empty Tracks", false),
         (0, "Delete Channel", true),
     ];
 
