@@ -1726,6 +1726,8 @@ pub struct RackPanel {
     patcher_heights: HashMap<i32, f32>,
     /// This frame's visible FX Chain card rects, including nested chains, for drag-and-drop targets.
     patcher_rects: HashMap<i32, Rect>,
+    /// Each FX Chain's number in its rack, from 1: its card and its Patcher page name it so, `FX Chain 2`.
+    chain_numbers: HashMap<i32, usize>,
     /// First output endpoint picked while drawing a Patcher wire.
     patcher_pick: Option<i32>,
     /// Whether the graph editor currently shows the MIDI/note domain rather than the audio domain.
@@ -2008,6 +2010,11 @@ impl RackPanel {
         }
         self.patcher_heights = patcher_heights;
         self.patcher_rects.clear();
+        self.chain_numbers = (channel.rack.modules.iter())
+            .filter(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+            .enumerate()
+            .map(|(n, m)| (m.instance_id, n + 1))
+            .collect();
         if let Some(chain) = self.patcher_page {
             if channel
                 .rack
@@ -3398,10 +3405,14 @@ impl RackPanel {
             self.dialog = Some((id, icon.center()));
         }
         // Truncated, keeping 5 tail characters.
-        let label = if plugin {
-            module.title()
-        } else {
-            module_name(module.type_id)
+        let numbered = self
+            .chain_numbers
+            .get(&module.instance_id)
+            .map(|n| format!("FX Chain {n}"));
+        let label = match &numbered {
+            Some(name) => name.as_str(),
+            None if plugin => module.title(),
+            None => module_name(module.type_id),
         };
         let (label, font) = (label.to_owned(), m.font_id(FontSize::Pt12));
         // A sidechain's source and a Modulator's target, by name: 10 pt in the channel colour, at the label cell's right
@@ -3595,10 +3606,13 @@ impl RackPanel {
         {
             actions.open_browser = Some(InsertAt::Into(chain));
         }
+        // The chain's own number, so the page says which FX Chain it is.
+        let name = (self.chain_numbers.get(&chain))
+            .map_or_else(|| "FX Chain".to_owned(), |n| format!("FX Chain {n}"));
         ui.painter().text(
             pos2(rect.center().x, rect.top() + header_h * 0.55),
             Align2::CENTER_CENTER,
-            "FX Chain",
+            name,
             cx.m.font_id(FontSize::Pt14),
             colors.text.to_color32(),
         );
