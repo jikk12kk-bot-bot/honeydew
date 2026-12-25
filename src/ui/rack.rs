@@ -3868,7 +3868,12 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
-            crate::ui::tooltip::tip(ui, node_rect, "Tap to inspect · drag to move · connect the round ports", None);
+            crate::ui::tooltip::tip(
+                ui,
+                node_rect,
+                "Tap to inspect · drag to move · connect the round ports",
+                None,
+            );
             if body.clicked() && id > 0 {
                 self.patcher_inspect = Some((card_id, id));
             }
