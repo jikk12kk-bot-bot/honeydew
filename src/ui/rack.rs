@@ -2007,7 +2007,11 @@ impl RackPanel {
         self.patcher_heights = patcher_heights;
         self.patcher_rects.clear();
         if let Some(chain) = self.patcher_page {
-            if channel.rack.get(chain).is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN) {
+            if channel
+                .rack
+                .get(chain)
+                .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+            {
                 return self.show_patcher_page(ui, cx, rack, index, channel, chain);
             }
             self.patcher_page = None;
