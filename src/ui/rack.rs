@@ -1730,8 +1730,6 @@ pub struct RackPanel {
     chain_numbers: HashMap<i32, usize>,
     /// First output endpoint picked while drawing a Patcher wire.
     patcher_pick: Option<i32>,
-    /// Whether the graph editor currently shows the MIDI/note domain rather than the audio domain.
-    patcher_midi: bool,
     /// The module node currently being moved on the canvas.
     patcher_drag: Option<i32>,
     /// The single node whose full controls are shown in the Patcher page inspector.
@@ -3705,23 +3703,7 @@ impl RackPanel {
         use eframe::egui::{Align2, Sense};
         use honeydew_audio::fx_chain::FxEdge;
 
-        let mode_rect = Rect::from_min_size(
-            pos2(
-                rect.right() - 6.0 * cx.m.u(1.0),
-                rect.top() + 0.2 * cx.m.u(1.0),
-            ),
-            vec2(5.6 * cx.m.u(1.0), 1.0 * cx.m.u(1.0)),
-        );
-        if ui
-            .put(
-                mode_rect,
-                eframe::egui::Button::new(if self.patcher_midi { "MIDI" } else { "AUDIO" }),
-            )
-            .clicked()
-        {
-            self.patcher_midi = !self.patcher_midi;
-            self.patcher_pick = None;
-        }
+        use eframe::egui::Color32;
         let all_members = self
             .patcher_members
             .get(&module.instance_id)
@@ -3733,38 +3715,57 @@ impl RackPanel {
             .get(&module.instance_id)
             .cloned()
             .unwrap_or_default();
-        let members: Vec<_> = all_members
-            .into_iter()
-            .filter(|(id, _)| midi_ids.contains(id) == self.patcher_midi)
+        // One canvas holds both kinds: MIDI nodes (note effects, instruments) and audio nodes. A wire's kind is its
+        // node's; the chain's input and output sit at either end of both.
+        let is_midi = |id: i32| midi_ids.contains(&id);
+        let wire_is_midi = |from: i32, to: i32| is_midi(if from == 0 { to } else { from });
+        let cross_kind = |from: i32, to: i32| from != 0 && to != -1 && is_midi(from) != is_midi(to);
+        let midi_color = Color32::from_rgb(235, 150, 60);
+        let members = all_members;
+        let member_ids: Vec<i32> = all_ids.clone();
+        let audio_ids: Vec<i32> = all_ids
+            .iter()
+            .copied()
+            .filter(|&id| !is_midi(id))
             .collect();
-        let member_ids: Vec<i32> = members.iter().map(|(id, _)| *id).collect();
-        let mut edges = if self.patcher_midi {
-            crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref())
-        } else {
-            crate::song::fx_chains::graph(module.file.custom_data.as_deref())
+        let midi_node_ids: Vec<i32> = all_ids
+            .iter()
+            .copied()
+            .filter(|&id| is_midi(id))
+            .collect();
+        let mut audio_edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
+        let mut midi_edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
+        let stale = |edges: &[FxEdge], ids: &[i32]| {
+            edges.iter().any(|edge| {
+                (edge.from != 0 && !ids.contains(&edge.from))
+                    || (edge.to != -1 && !ids.contains(&edge.to))
+            })
         };
-        let stale = edges.iter().any(|edge| {
-            (edge.from != 0 && !member_ids.contains(&edge.from))
-                || (edge.to != -1 && !member_ids.contains(&edge.to))
-        });
-        if stale {
-            edges.clear();
+        if stale(&audio_edges, &audio_ids) {
+            audio_edges.clear();
         }
-        if !self.patcher_midi && edges.is_empty() {
+        if stale(&midi_edges, &midi_node_ids) {
+            midi_edges.clear();
+        }
+        if audio_edges.is_empty() {
             let mut previous = 0;
-            for &id in &member_ids {
-                edges.push(FxEdge {
+            for &id in &audio_ids {
+                audio_edges.push(FxEdge {
                     from: previous,
                     to: id,
                 });
                 previous = id;
             }
-            edges.push(FxEdge {
+            audio_edges.push(FxEdge {
                 from: previous,
                 to: -1,
             });
         }
-        let painter = ui.painter_at(rect);
+        let mut edges: Vec<FxEdge> = audio_edges
+            .iter()
+            .chain(midi_edges.iter())
+            .cloned()
+            .collect();
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
         let node_fill = colors.module_fill.to_color32();
@@ -3853,10 +3854,11 @@ impl RackPanel {
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
-                painter.line_segment([a, tip], Stroke::new(2.0, muted));
+                let wire = if wire_is_midi(edge.from, edge.to) { midi_color } else { muted };
+                painter.line_segment([a, tip], Stroke::new(2.0, wire));
                 painter.add(Shape::convex_polygon(
                     vec![tip, base + wing, base - wing],
-                    muted,
+                    wire,
                     Stroke::NONE,
                 ));
             }
@@ -3864,7 +3866,7 @@ impl RackPanel {
         painter.text(
             pos2(rect.left() + 0.35 * unit, rect.top() + 0.55 * unit),
             Align2::LEFT_CENTER,
-            "Drag an output port to an input port, or tap source then target; repeat to remove",
+            "Drag an output port to a port of its kind (orange: MIDI), or tap source then target. Long-press a wire.",
             cx.m.font_id(FontSize::Pt10),
             muted,
         );
@@ -3907,11 +3909,12 @@ impl RackPanel {
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
             let port_radius = 0.28 * unit;
+            let port_color = if is_midi(id) { midi_color } else { colors.accent.to_color32() };
             if id != 0 {
-                painter.circle_filled(in_port, port_radius, colors.accent.to_color32());
+                painter.circle_filled(in_port, port_radius, port_color);
             }
             if id != -1 {
-                painter.circle_filled(out_port, port_radius, colors.accent.to_color32());
+                painter.circle_filled(out_port, port_radius, port_color);
             }
             let body = ui.interact(
                 node_rect,
@@ -4059,7 +4062,7 @@ impl RackPanel {
                 .input(|input| input.pointer.interact_pos())
                 .unwrap_or(rect.center());
             let mut close = false;
-            let insert = !self.patcher_midi;
+            let insert = !wire_is_midi(from, to);
             eframe::egui::Window::new("Wire")
                 .id(ui.id().with(("fx wire menu", module.instance_id)))
                 .title_bar(false)
@@ -4090,15 +4093,19 @@ impl RackPanel {
             self.patcher_wire_menu = None;
         }
         if let Some((from, to)) = requested_wire
-            && honeydew_audio::fx_chain::toggle_edge(&member_ids, &mut edges, from, to)
+            && !cross_kind(from, to)
         {
-            if self.patcher_midi {
-                crate::song::fx_chains::store_midi_graph(&mut module.file.custom_data, &edges);
+            let changed = if wire_is_midi(from, to) {
+                honeydew_audio::fx_chain::toggle_edge(&midi_node_ids, &mut midi_edges, from, to)
             } else {
-                crate::song::fx_chains::store_graph(&mut module.file.custom_data, &edges);
+                honeydew_audio::fx_chain::toggle_edge(&audio_ids, &mut audio_edges, from, to)
+            };
+            if changed {
+                crate::song::fx_chains::store_graph(&mut module.file.custom_data, &audio_edges);
+                crate::song::fx_chains::store_midi_graph(&mut module.file.custom_data, &midi_edges);
+                edits.stored = true;
+                edits.replace_song = true;
             }
-            edits.stored = true;
-            edits.replace_song = true;
         }
         if members.is_empty() {
             painter.text(
