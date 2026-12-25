@@ -4068,7 +4068,11 @@ impl RackPanel {
                 .fixed_pos(at)
                 .show(ui.ctx(), |ui| {
                     if insert && ui.button("Insert module here").clicked() {
-                        self.patcher_insert = Some(InsertAt::Between { chain: card_id, from, to });
+                        self.patcher_insert = Some(InsertAt::Between {
+                            chain: card_id,
+                            from,
+                            to,
+                        });
                         close = true;
                     }
                     if ui.button("Delete wire").clicked() {

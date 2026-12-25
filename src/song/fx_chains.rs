@@ -152,12 +152,21 @@ pub fn insert_between(
         if edges.is_empty() {
             let mut previous = 0;
             for &id in &members {
-                edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: id });
+                edges.push(honeydew_audio::fx_chain::FxEdge {
+                    from: previous,
+                    to: id,
+                });
                 previous = id;
             }
-            edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: -1 });
+            edges.push(honeydew_audio::fx_chain::FxEdge {
+                from: previous,
+                to: -1,
+            });
         }
-        let Some(at) = edges.iter().position(|edge| edge.from == from && edge.to == to) else {
+        let Some(at) = edges
+            .iter()
+            .position(|edge| edge.from == from && edge.to == to)
+        else {
             return;
         };
         edges.remove(at);
