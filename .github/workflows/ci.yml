@@ -131,6 +131,49 @@ jobs:
         run: cargo test --manifest-path tools/content-build/Cargo.toml
       - name: Debug build
         run: cargo build -p honeydew
+      # Each step's log tail as one annotation: GitHub keeps only the first 10 annotations per step, so a
+      # failure elsewhere in the log would otherwise be invisible from the API.
+      - name: Failure summary
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob
+          for path in sorted(glob.glob('/tmp/*.log')):
+              lines = open(path, errors='replace').read().splitlines()[-120:]
+              text = '\n'.join(lines)[-12000:]
+              text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::error::{path} (tail)%0A{text}')
+          PY
+
+  release-build:
+    # Pre-release check: the same release profile that ships, built but not published (release.yml publishes).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libclang-dev
+      - name: Release build
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release -p honeydew --bin honeydew-native 2>&1 | tee /tmp/release.log
+      - name: Release build failure summary
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob
+          for path in sorted(glob.glob('/tmp/*.log')):
+              lines = open(path, errors='replace').read().splitlines()[-120:]
+              text = '\n'.join(lines)[-12000:]
+              text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::error::{path} (tail)%0A{text}')
+          PY
 
   native-multicore:
     if: ${{ inputs.run_native_multicore }}
