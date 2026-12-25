@@ -3627,8 +3627,9 @@ impl RackPanel {
 
         let inspect_top = graph.bottom() + u * 0.45;
         let selected = self.patcher_inspect.and_then(|(parent, id)| {
-            (parent == chain && crate::song::fx_chains::patcher_nodes(&channel.rack, chain).contains(&id))
-                .then_some(id)
+            (parent == chain
+                && crate::song::fx_chains::patcher_nodes(&channel.rack, chain).contains(&id))
+            .then_some(id)
         });
         if let Some(id) = selected {
             if let Some(module) = channel.rack.get_mut(id) {
