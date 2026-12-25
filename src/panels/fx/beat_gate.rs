@@ -219,7 +219,9 @@ mod tests {
         let (_, after) = pattern(&module.params);
         assert_eq!(after[3], 2, "Repeat 1/2 on step 4");
         assert!(
-            (0..STEPS).filter(|&k| k != 3).all(|k| after[k] == before[k]),
+            (0..STEPS)
+                .filter(|&k| k != 3)
+                .all(|k| after[k] == before[k]),
             "the other steps keep their moves"
         );
         assert_eq!(set, [TIME + 3]);
