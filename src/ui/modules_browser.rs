@@ -474,6 +474,9 @@ pub enum InsertAt {
     /// Below the module with this instance id as a paste's next module goes: it joins only the FX Chains holding that
     /// module, not that module when it is a chain (its own effects come with the paste). [`InsertAt::End`] if gone.
     After(i32),
+    /// A Patcher wire's `Insert module here`: after node `from` (the chain's input `0` puts it at the chain's top),
+    /// in FX Chain `chain`, which then wires `from` to it and it to `to` ([`fx_chains::insert_between`]).
+    Between { chain: i32, from: i32, to: i32 },
 }
 
 impl InsertAt {
@@ -487,6 +490,12 @@ impl InsertAt {
             InsertAt::After(id) => (rack.index_of(id).map(|i| i + 1), Joins::Holding(id)),
             InsertAt::Replace(id) => (rack.index_of(id), Joins::Holding(id)),
             InsertAt::Into(id) => (rack.chain_end(id).map(|i| i + 1), Joins::HoldingOrIn(id)),
+            InsertAt::Between { chain, from: 0, .. } => {
+                (rack.index_of(chain).map(|i| i + 1), Joins::HoldingOrIn(chain))
+            }
+            InsertAt::Between { from, .. } => {
+                (rack.index_of(from).map(|i| i + 1), Joins::Holding(from))
+            }
         }
     }
 }

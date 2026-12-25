@@ -1744,6 +1744,8 @@ pub struct RackPanel {
     patcher_views: HashMap<(usize, i32), (f32, eframe::egui::Vec2)>,
     /// The wire whose long-press menu is open: its from and to node ids.
     patcher_wire_menu: Option<(i32, i32)>,
+    /// A wire's `Insert module here`, which the page hands to the Modules browser.
+    patcher_insert: Option<InsertAt>,
     /// Each plugin card's page and editor error, by channel index and instance id.
     plugin_cards: HashMap<(usize, i32), plugin_card::PluginCard>,
     /// Each built-in Lemon plugin's card: its editor's texture and the pointer's state.
@@ -3639,6 +3641,9 @@ impl RackPanel {
             self.patcher_canvas(ui, cx, graph, module, &mut graph_edits);
             actions.settings |= graph_edits.stored;
             actions.replace_song |= graph_edits.replace_song;
+            if let Some(at) = self.patcher_insert.take() {
+                actions.open_browser = Some(at);
+            }
         } else {
             self.patcher_page = None;
             actions.close = true;
@@ -4054,6 +4059,7 @@ impl RackPanel {
                 .input(|input| input.pointer.interact_pos())
                 .unwrap_or(rect.center());
             let mut close = false;
+            let insert = !self.patcher_midi;
             eframe::egui::Window::new("Wire")
                 .id(ui.id().with(("fx wire menu", module.instance_id)))
                 .title_bar(false)
@@ -4061,6 +4067,10 @@ impl RackPanel {
                 .resizable(false)
                 .fixed_pos(at)
                 .show(ui.ctx(), |ui| {
+                    if insert && ui.button("Insert module here").clicked() {
+                        self.patcher_insert = Some(InsertAt::Between { chain: card_id, from, to });
+                        close = true;
+                    }
                     if ui.button("Delete wire").clicked() {
                         requested_wire = Some((from, to));
                         close = true;

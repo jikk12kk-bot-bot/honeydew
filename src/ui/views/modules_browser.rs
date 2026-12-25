@@ -229,8 +229,18 @@ fn apply(
     let before = app.song.channels.get(channel).cloned();
     let edited = match (action, app.song.channels.get_mut(channel)) {
         (BrowserAction::Pick(type_id), Some(ch)) => {
+            let target = at;
             let at = picker.added.map_or(at, InsertAt::Replace);
             let id = add_module(&mut ch.rack, type_id, at);
+            if let InsertAt::Between { chain, from, to } = target {
+                crate::song::fx_chains::insert_between(
+                    &mut ch.rack,
+                    chain,
+                    (from, to),
+                    id,
+                    picker.added,
+                );
+            }
             picker.added = Some(id);
             // Every new DW Sampler loads Close Grand.
             preset_picker::load_close_grand(picker, app.files, ch.id, id, type_id);

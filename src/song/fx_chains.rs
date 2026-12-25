@@ -120,6 +120,53 @@ pub fn midi_path(edges: &[honeydew_audio::fx_chain::FxEdge], target: i32) -> Opt
     None
 }
 
+/// Wires the audio module `new` in FX Chain `chain`'s graph between `from` and `to`, where a Patcher wire's `Insert module
+/// here` put it. A chain with no saved wiring is first given its serial one, without `new`. `replaced` is the module the
+/// browser's pick replaced (a second pick in the same browser session): its wires go to `new`, which takes its place.
+pub fn insert_between(
+    rack: &mut Rack,
+    chain: i32,
+    (from, to): (i32, i32),
+    new: i32,
+    replaced: Option<i32>,
+) {
+    let members: Vec<i32> = graph_members(rack, chain)
+        .into_iter()
+        .filter(|&id| id != new)
+        .collect();
+    let Some(module) = rack.get_mut(chain) else {
+        return;
+    };
+    let blob = &mut module.file.custom_data;
+    let mut edges = graph(blob.as_deref());
+    if let Some(old) = replaced {
+        for edge in &mut edges {
+            if edge.from == old {
+                edge.from = new;
+            }
+            if edge.to == old {
+                edge.to = new;
+            }
+        }
+    } else {
+        if edges.is_empty() {
+            let mut previous = 0;
+            for &id in &members {
+                edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: id });
+                previous = id;
+            }
+            edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: -1 });
+        }
+        let Some(at) = edges.iter().position(|edge| edge.from == from && edge.to == to) else {
+            return;
+        };
+        edges.remove(at);
+        edges.push(honeydew_audio::fx_chain::FxEdge { from, to: new });
+        edges.push(honeydew_audio::fx_chain::FxEdge { from: new, to });
+    }
+    store_graph(blob, &edges);
+}
+
 /// Reads valid saved node positions; malformed coordinates are ignored.
 pub fn graph_positions(blob: Option<&[u8]>) -> Vec<NodePosition> {
     let Some(bytes) = blob.and_then(|blob| payload(blob, LAYOUT_TAG, 12)) else {
