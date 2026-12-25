@@ -3587,7 +3587,10 @@ impl RackPanel {
             pos2(rect.right() - 7.5 * u, rect.top() + u * 0.3),
             vec2(7.0 * u, 1.8 * u),
         );
-        if ui.put(add_rect, eframe::egui::Button::new("＋  Add node")).clicked() {
+        if ui
+            .put(add_rect, eframe::egui::Button::new("＋  Add node"))
+            .clicked()
+        {
             actions.open_browser = Some(InsertAt::Into(chain));
         }
         ui.painter().text(
