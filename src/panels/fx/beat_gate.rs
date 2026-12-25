@@ -6,10 +6,11 @@
 //! a line marks where the pattern is.
 //!
 //! **Touch.** A press or drag over the bars draws the volumes (near the bottom is silent, near the top full). A tap on
-//! the strip moves that step to the next time move, a long press sets it back to Play. Editing while a preset plays
-//! first makes the preset the drawn steps ([`unfold`]), so the edit starts from what is heard.
+//! the strip opens that step's time-move menu (Play, Repeat step, Repeat 1/2, ... as a dropdown), and a long press
+//! sets the step back to Play. Editing while a preset plays first makes the preset the drawn steps ([`unfold`]), so
+//! the edit starts from what is heard.
 
-use eframe::egui::{Color32, Id, Rect, Sense, Stroke, Ui, pos2};
+use eframe::egui::{Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2};
 use honeydew_audio::analysis;
 use honeydew_audio::beat_gate::{
     LENGTH, MIX, MOVES, PATTERN, SMOOTH, STEPS, TIME, VOLUME, move_value, pattern, unfold,
@@ -18,6 +19,7 @@ use honeydew_audio::beat_gate::{
 use super::live_analysis;
 use crate::panels::build::*;
 use crate::ui::UiCtx;
+use crate::ui::popup::{self, PopupItem};
 
 /// The move strip's share of the grid's height.
 const STRIP: f32 = 0.22;
@@ -62,6 +64,12 @@ fn write(module: &mut ModuleInstance, p: usize, v: f32, set: &mut Vec<usize>) {
     }
 }
 
+/// Sets step `k`'s time move to `MOVES[i]` (the move menu's pick): a preset that plays becomes the drawn steps first.
+fn set_move(module: &mut ModuleInstance, k: usize, i: usize, set: &mut Vec<usize>) {
+    unfold_into(module, set);
+    write(module, TIME + k, move_value(i), set);
+}
+
 /// Before the first edit while a preset plays: the preset becomes the drawn steps.
 fn unfold_into(module: &mut ModuleInstance, set: &mut Vec<usize>) {
     for p in unfold(&mut module.params) {
@@ -86,6 +94,7 @@ fn grid(
     let bars = Rect::from_x_y_ranges(rect.x_range(), rect.top()..=split);
     let strip = Rect::from_x_y_ranges(rect.x_range(), split..=rect.bottom());
     let mut set = Vec::new();
+    let menu_id = id.with("move menu");
 
     // Touch.
     let response = ui.interact(rect, id, Sense::click_and_drag());
@@ -117,17 +126,26 @@ fn grid(
     if let Some(at) = at.filter(|&p| !in_bars && strip.contains(p)) {
         let k = step_at(strip, at.x);
         if response.long_touched() {
-            unfold_into(module, &mut set);
-            write(module, TIME + k, move_value(0), &mut set);
+            set_move(module, k, 0, &mut set);
         } else if response.clicked() {
-            unfold_into(module, &mut set);
-            let (_, kinds) = pattern(&module.params);
-            write(
-                module,
-                TIME + k,
-                move_value((kinds[k] + 1) % MOVES.len()),
-                &mut set,
+            // The move menu opens over the step, and its pick sets the move.
+            let at = pos2(
+                strip.left() + (k as f32 + 0.5) * strip.width() / STEPS as f32,
+                strip.center().y,
             );
+            ui.data_mut(|d| d.insert_temp(menu_id, (k, at)));
+        }
+    }
+    if let Some((k, at)) = ui.data(|d| d.get_temp::<(usize, Pos2)>(menu_id)) {
+        let items: Vec<PopupItem<usize>> = (MOVES.iter().enumerate())
+            .map(|(i, &(_, name, _))| PopupItem::new(i, 0, i, name))
+            .collect();
+        let result = popup::show(ui.ctx(), menu_id, at, ui.ctx().content_rect(), &items, cx);
+        if let Some(i) = result.selected {
+            set_move(module, k, i, &mut set);
+        }
+        if result.close || result.selected.is_some() {
+            ui.data_mut(|d| d.remove::<(usize, Pos2)>(menu_id));
         }
     }
 
@@ -191,6 +209,21 @@ fn grid(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_pick_sets_only_its_step() {
+        let mut module = crate::song::ModuleInstance::new(honeydew_audio::beat_gate::BEAT_GATE, 0);
+        let mut set = Vec::new();
+        let (_, before) = pattern(&module.params);
+        set_move(&mut module, 3, 2, &mut set);
+        let (_, after) = pattern(&module.params);
+        assert_eq!(after[3], 2, "Repeat 1/2 on step 4");
+        assert!(
+            (0..STEPS).filter(|&k| k != 3).all(|k| after[k] == before[k]),
+            "the other steps keep their moves"
+        );
+        assert_eq!(set, [TIME + 3]);
+    }
 
     #[test]
     fn drawn_volumes_snap_at_the_ends_and_steps_cover_the_width() {
