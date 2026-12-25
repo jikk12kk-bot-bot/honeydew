@@ -4940,6 +4940,3 @@ fn common_dialog(
         .inner;
     (changed, false, touch)
 }
-;
-    (changed, false, touch)
-}
