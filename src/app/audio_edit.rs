@@ -239,7 +239,8 @@ impl HoneydewApp {
             .and_then(|(slot, s)| edit_frames(s, slot, tempo, scale, op, range, playhead));
         // Tune to scale moves nothing when every note already sits on the scale (Chromatic has no off-scale
         // note), or none is found: say so, rather than leave the press looking dead.
-        let tune_nothing = matches!(op, RegionOp::TuneToScale) && slot.is_some() && sample.is_some();
+        let tune_nothing =
+            matches!(op, RegionOp::TuneToScale) && slot.is_some() && sample.is_some();
         let (Some(channels), Some(slot), Some(sample)) = (edited, slot, sample) else {
             if tune_nothing {
                 self.files.flash(TUNE_NOTHING);
