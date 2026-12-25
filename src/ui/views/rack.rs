@@ -221,12 +221,11 @@ pub fn show_patcher(
     chain: i32,
     clipboard: &mut Vec<ModuleInstance>,
 ) -> Option<Nav> {
-    if !app
-        .song
-        .channels
-        .get(channel)
-        .is_some_and(|c| c.rack.get(chain).is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN))
-    {
+    if !app.song.channels.get(channel).is_some_and(|c| {
+        c.rack
+            .get(chain)
+            .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+    }) {
         return Some(Nav::Close);
     }
     state.panel.patcher_page = Some(chain);

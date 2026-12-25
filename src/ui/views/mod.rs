@@ -1315,7 +1315,10 @@ pub fn panel_in_front(overlays: &[Overlay]) -> bool {
     let over = |o: &&Overlay| {
         !matches!(
             o,
-            Overlay::Rack(_) | Overlay::Patcher { .. } | Overlay::KeyboardSettings | Overlay::Displayer
+            Overlay::Rack(_)
+                | Overlay::Patcher { .. }
+                | Overlay::KeyboardSettings
+                | Overlay::Displayer
         )
     };
     let picker = |o: &Overlay| {

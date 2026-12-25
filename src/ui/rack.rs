@@ -3609,7 +3609,10 @@ impl RackPanel {
         let graph_h = (rect.height() * 0.52).max(8.0 * u);
         let graph = Rect::from_min_max(
             pos2(rect.left() + u * 0.6, separator + u * 0.45),
-            pos2(rect.right() - u * 0.6, (separator + graph_h).min(rect.bottom() - 4.0 * u)),
+            pos2(
+                rect.right() - u * 0.6,
+                (separator + graph_h).min(rect.bottom() - 4.0 * u),
+            ),
         );
         if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
@@ -4935,5 +4938,8 @@ fn common_dialog(
             (changed, touch)
         })
         .inner;
+    (changed, false, touch)
+}
+;
     (changed, false, touch)
 }
