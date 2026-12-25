@@ -1642,13 +1642,21 @@ fn the_warp_lane_adds_moves_and_removes_markers() {
     assert_eq!(slot(&mut rig.song).file.warp, [(0.5, 0.25)]);
     assert_eq!(rig.ed.warp.selected, Some(0));
     rig.run(vec![]);
-    let button = rig.ed.warp.delete.expect("the selected marker's button").center();
+    let button = rig
+        .ed
+        .warp
+        .delete
+        .expect("the selected marker's button")
+        .center();
     rig.click(button);
     assert_eq!(rig.take(), [Action::Warp(vec![])]);
     assert!(slot(&mut rig.song).file.warp.is_empty());
     assert_eq!(rig.ed.warp.selected, None);
     rig.run(vec![]);
-    assert!(rig.ed.warp.delete.is_none(), "no button without a selection");
+    assert!(
+        rig.ed.warp.delete.is_none(),
+        "no button without a selection"
+    );
 }
 
 /// The WARP lane has no envelope: a region pick or points for it change none.
