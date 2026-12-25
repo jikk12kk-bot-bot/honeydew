@@ -70,8 +70,12 @@ pub struct Take {
     pub lane: usize,
     /// Where the engine started the take, in song ticks.
     pub start_tick: u64,
-    /// Frames written: the latency drop is not among them.
+    /// Frames written: the latency drop is not among them. With a punch range, only the frames played inside it.
     pub frames: u64,
+    /// The engine's start of the take, in song ticks; `start_tick` moves to punch in when the take starts before it.
+    began: u64,
+    /// The song ticks of every frame heard so far, the punched-out ones too: where the playhead is.
+    heard: f64,
     /// The song ticks the playhead ran while they were written: each poll's frames at the engine's tempo of that poll,
     /// so a tempo change mid-take is kept. An ended take's live bar.
     pub ticks: f64,
@@ -239,6 +243,7 @@ impl Recorder {
             return Ok(());
         }
         let (tempo, rate) = (self.tempo, self.rate());
+        let total = frames.len() / width;
         let mut columns = std::mem::take(&mut self.columns);
         for source in 0..self.sources.len() {
             let take = match self.running[source] {
@@ -247,10 +252,20 @@ impl Recorder {
             };
             let ports = &self.sources[source].1;
             let take = &mut self.takes[take];
+            // Like MIDI, a punch range keeps only what is played inside it: the frames whose playhead is in it.
+            let (from, to) = match song.punch {
+                Some(punch) => punched_frames(take, total, tempo, rate, punch),
+                None => (0, total),
+            };
             let room = (self.max_frames - take.frames) as usize;
-            let kept = (frames.len() / width).min(room);
+            let kept = (to - from).min(room);
+            if kept > 0 && take.frames == 0 && from > 0 {
+                let first = take.began as f64 + take.heard;
+                take.start_tick = (first + ticks_at(tempo, rate, from as u64)).ceil() as u64;
+            }
+            take.heard += ticks_at(tempo, rate, total as u64);
             columns.clear();
-            let frames = frames.chunks_exact(width).take(kept);
+            let frames = frames.chunks_exact(width).skip(from).take(kept);
             columns.extend(
                 frames.flat_map(|f| ports.iter().map(|&p| f.get(p).copied().unwrap_or(0.0))),
             );
@@ -283,6 +298,8 @@ impl Recorder {
             lane: channel.map_or(0, |c| pick_lane(c, start, &pending)),
             start_tick: start,
             frames: 0,
+            began: start,
+            heard: 0.0,
             ticks: 0.0,
             path,
             writer: Some(writer),
@@ -409,6 +426,25 @@ fn punch_in_out(lane: &mut crate::song::Lane, id: u32, span: (u64, f64), punch: 
     {
         lane.clips.retain(|c| c.id != tail);
     }
+}
+
+/// The frames `from..to` of a block of `total` that `take` plays inside the punch range `punch`: the frame at each
+/// playhead tick from punch in to punch out. Frame `i` of the block is at `take.began + take.heard + ticks_at(i)`.
+fn punched_frames(
+    take: &Take,
+    total: usize,
+    tempo: f64,
+    rate: u32,
+    punch: (u32, u32),
+) -> (usize, usize) {
+    let base = take.began as f64 + take.heard;
+    // The first frame at or past `tick`, clamped to the block.
+    let at = |tick: f64| {
+        let frame = ((tick - base) * 60.0 * f64::from(rate) / (tempo * f64::from(PPQ))).ceil();
+        frame.clamp(0.0, total as f64) as usize
+    };
+    let from = at(f64::from(punch.0));
+    (from, at(f64::from(punch.1)).max(from))
 }
 
 /// `frames` of input at `rate` Hz in song ticks at `tempo` BPM.
@@ -642,6 +678,28 @@ mod tests {
         let second = samples(&paths[1], 1);
         assert_eq!(second.len(), 28_800);
         assert!(second.iter().all(|&s| s == pcm(-0.5)));
+        rig.done();
+    }
+
+    #[test]
+    fn audio_records_only_what_is_played_inside_the_punch_range() {
+        // A take from tick 0 with punch 320..512: 100 frames a tick, so frames 32 000 to 51 200 are the range.
+        let mut rig = Rig::new("punch records", 1);
+        rig.song.punch = Some((320, 512));
+        let mut recorder = rig.mono();
+        rig.take(0);
+        rig.push(51_200, 0.25);
+        rig.poll(&mut recorder);
+        assert_eq!(takes(&recorder), [(0, 320, 19_200)]);
+        let path = recorder.takes()[0].path.clone();
+        recorder.stop(&mut rig.song).unwrap();
+        let file = samples(&path, 1);
+        assert_eq!(file.len(), 19_200, "the raw file holds only the punched part");
+        assert!(file.iter().all(|&s| s == pcm(0.25)));
+        let [clip] = &rig.song.channels[1].lanes[0].clips[..] else {
+            panic!("one clip: {:?}", rig.song.channels[1].lanes[0].clips);
+        };
+        assert_eq!((clip.start_tick, clip.visible_ticks()), (320, 192.0));
         rig.done();
     }
 
