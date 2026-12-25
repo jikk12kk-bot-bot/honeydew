@@ -5,9 +5,14 @@ on:
   workflow_dispatch:
     inputs:
       include_macos:
-        description: Run the high-demand macOS multicore check
+        description: Include macOS in the native multicore check
         required: false
         default: false
+        type: boolean
+      run_native_multicore:
+        description: Run the Windows/macOS native multicore jobs (disable to run only the main test job)
+        required: false
+        default: true
         type: boolean
 
 env:
@@ -126,6 +131,7 @@ jobs:
         run: cargo build -p honeydew
 
   native-multicore:
+    if: ${{ inputs.run_native_multicore }}
     strategy:
       fail-fast: false
       matrix:
