@@ -687,6 +687,10 @@ impl RangeSelect {
             }
             if !down {
                 self.plus = range.map(|_| *moving);
+                // The options open where the range was let go, so they never depend on the `+` being clickable (it
+                // sits on the ruler's edge, where the tracks can take the click); the `+` reopens them after.
+                let released = pos2(x(*moving), at.strip.bottom() + m.u(PLUS_D) / 2.0);
+                self.menu = range.map(|_| released);
                 self.gesture = Gesture::Idle;
             }
         }
