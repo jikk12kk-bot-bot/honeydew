@@ -58,6 +58,9 @@ const REPLACE: &str = "Replace";
 const CANCEL: &str = "Cancel";
 /// The error message's tag and text.
 const ERROR_TAG: &str = "audio edit error";
+/// The flash when `Tune to scale` changes no note: none is off the song's scale, or none was found.
+pub const TUNE_NOTHING: &str =
+    "Nothing to tune: no note in the selection is off the song's scale.";
 pub const PROCESS_FAILED: &str = "An error occurred while processing the audio sample.";
 /// The loading screen's title.
 pub const PROCESSING: &str = "Processing...";
@@ -236,6 +239,11 @@ impl HoneydewApp {
         let edited = (slot.zip(sample.as_deref()))
             .and_then(|(slot, s)| edit_frames(s, slot, tempo, scale, op, range, playhead));
         let (Some(channels), Some(slot), Some(sample)) = (edited, slot, sample) else {
+            // Tune to scale moves nothing when every note already sits on the scale (Chromatic has no off-scale
+            // note), or none is found: say so, rather than leave the press looking dead.
+            if matches!(op, RegionOp::TuneToScale) && slot.is_some() && sample.is_some() {
+                self.files.flash(TUNE_NOTHING);
+            }
             if audio_editor::apply(&mut self.song, at, &action) {
                 self.song_edited(SongEdit::Final, tick);
             }
