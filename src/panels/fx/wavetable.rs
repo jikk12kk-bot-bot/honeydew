@@ -77,13 +77,13 @@ pub(in crate::panels) fn panel() -> Panel {
         vstack([
             text(40_001, "Amplitude envelope").h(Size::U(0.75)).ml(0.35),
             hstack([a1, a2, a3, a4])
-                .h(Size::U(3.0))
+                .h(Size::Flex(1.0))
                 .margins(0.0, 0.25, 0.0, 0.25),
             text(40_002, "Modulation envelope")
                 .h(Size::U(0.75))
                 .ml(0.35),
             hstack([m1, m2, m3, m4, knob(40_300, "Env > Pos").p(ENV_POS)])
-                .h(Size::U(3.0))
+                .h(Size::Flex(1.0))
                 .margins(0.0, 0.25, 0.0, 0.25),
         ])
         .show(Show::Tab(3)),
@@ -149,18 +149,22 @@ mod tests {
         };
         assert_eq!(rect(40_001).height(), 75.0);
         assert_eq!(rect(40_002).height(), 75.0);
+        // The two rows share the page's height left over under the labels, so the envelope fills the tab rather
+        // than leaving it empty below (at least the 3 U rows' height each).
+        assert!(rect(40_101).height() >= 300.0);
+        assert!(rect(40_201).bottom() <= 799.0, "the modulation row stays on the page");
         for id in 40_101..=40_104 {
-            assert_eq!(rect(id).height(), 300.0, "amplitude control {id}");
+            assert_eq!(rect(id).height(), rect(40_101).height(), "amplitude control {id}");
             assert_eq!(rect(id).top(), rect(40_101).top(), "amplitude control {id}");
         }
         for id in 40_201..=40_204 {
-            assert_eq!(rect(id).height(), 300.0, "modulation control {id}");
+            assert_eq!(rect(id).height(), rect(40_201).height(), "modulation control {id}");
             assert_eq!(
                 rect(id).top(),
                 rect(40_201).top(),
                 "modulation control {id}"
             );
         }
-        assert_eq!(rect(40_300).height(), 250.0);
+        assert!(rect(40_300).height() >= 250.0);
     }
 }
