@@ -1453,7 +1453,8 @@ impl StepSeqView {
 
         // The marquee: a square growing while a touch is held on an empty step, then the box.
         let marquee = match (self.boxing, self.touch) {
-            (Some(marquee), _) if marquee.dragged => Some(l.snapped_steps(marquee.drawn(l.u))),
+            // Drawn free, as the piano roll's box: the steps it overlaps are the selection, not the drawn edges.
+            (Some(marquee), _) if marquee.dragged => Some(marquee.drawn(l.u)),
             (None, Some(t)) if t.on.is_none() => {
                 ui.ctx().request_repaint();
                 hold_square(t.origin, l.u, now - t.since)
@@ -2916,14 +2917,6 @@ impl Layout {
         // The step the right edge is in: a right edge on a step line ends the step before it.
         let last = (((right - self.x0) / self.step_w).ceil() - 1.0).max(0.0) as usize;
         (first, last.max(first))
-    }
-
-    /// `rect` (a marquee drawn free) snapped outward to the step lines it overlaps; its height stays as drawn.
-    pub(crate) fn snapped_steps(&self, rect: Rect) -> Rect {
-        let (first, last) = self.steps_between(rect.left(), rect.right());
-        let left = self.x0 + first as f32 * self.step_w;
-        let right = self.x0 + (last + 1) as f32 * self.step_w;
-        Rect::from_x_y_ranges(left..=right, rect.y_range())
     }
 
     /// The (row, step) under `p`, or nearest to it.

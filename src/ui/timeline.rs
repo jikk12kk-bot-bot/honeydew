@@ -481,9 +481,6 @@ pub struct RangeSelect {
     plus: Option<u32>,
     /// The region menu is open, centred here.
     menu: Option<Pos2>,
-    /// The menu was just opened by a release: drawn from the next frame, as the release of a range is no outside click
-    /// for options already open (it would close the new ones at once).
-    opening: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -690,13 +687,9 @@ impl RangeSelect {
             }
             if !down {
                 self.plus = range.map(|_| *moving);
-                // The options open where the range was let go, so they never depend on the `+` being clickable (it
-                // sits on the ruler's edge, where the tracks can take the click); the `+` reopens them after.
-                // Held on the strip: an auto-scroll that carried the edge off it still opens the options at its side.
-                let at_x = x(*moving).clamp(at.strip.left(), at.strip.right());
-                let released = pos2(at_x, at.strip.bottom() + m.u(PLUS_D) / 2.0);
-                self.menu = range.map(|_| released);
-                self.opening = range.is_some();
+                // A release only leaves the range and its ⋯ button: the options open from that button alone, not on
+                // every release.
+                self.menu = None;
                 self.gesture = Gesture::Idle;
             }
         }
@@ -731,10 +724,6 @@ impl RangeSelect {
         let Some(center) = self.menu else {
             return out;
         };
-        if std::mem::take(&mut self.opening) {
-            ui.ctx().request_repaint();
-            return out;
-        }
         let ctx = ui.ctx();
         let items = items(range, at.playhead);
         let result = popup::show(ctx, id.with("menu"), center, ctx.content_rect(), &items, cx);
