@@ -230,7 +230,10 @@ fn kind_name(kind: ChannelKind) -> &'static str {
         ChannelKind::EffectTrack => "effect",
         ChannelKind::Drums => "drums",
         ChannelKind::AudioClip | ChannelKind::AudioRecord => "audio",
-        ChannelKind::Instrument | ChannelKind::Rack | ChannelKind::Synth(_) => "instrument",
+        ChannelKind::Instrument
+        | ChannelKind::Rack
+        | ChannelKind::Patcher
+        | ChannelKind::Synth(_) => "instrument",
     }
 }
 

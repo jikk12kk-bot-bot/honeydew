@@ -105,6 +105,7 @@ fn names_are_the_menu_labels() {
             "Effect 4",
             "Record 5",
             "Rack",
+            "Patcher",
             "MiniSynth",
             "DW Sampler",
             "GMSynth",
@@ -117,6 +118,19 @@ fn names_are_the_menu_labels() {
             "MIDI Out",
         ]
     );
+}
+
+#[test]
+fn a_patcher_channel_is_a_note_track_that_starts_with_its_own_empty_fx_chain() {
+    let mut song = Song::default();
+    let index = song.insert_channel(song.channels.len(), ChannelKind::Patcher).unwrap();
+    let channel = &song.channels[index];
+    assert_eq!(channel.kind, ChannelKind::Patcher);
+    assert_eq!(channel.lanes.first().map(|l| l.kind), Some(LaneKind::Notes));
+    let modules = &channel.rack.modules;
+    assert_eq!(modules.len(), 1);
+    assert_eq!(modules[0].type_id, honeydew_audio::fx_chain::FX_CHAIN);
+    assert!(modules[0].file.custom_data.is_none());
 }
 
 #[test]

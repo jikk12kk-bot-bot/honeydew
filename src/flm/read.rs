@@ -1637,7 +1637,10 @@ fn channel_kind(file_kind: u32, base_name: &str, channel: &Channel) -> ChannelKi
     let fits = |kind: &ChannelKind| match kind {
         ChannelKind::Drums => main == LaneKind::Drums,
         ChannelKind::AudioClip | ChannelKind::AudioRecord => main == LaneKind::Audio,
-        ChannelKind::Instrument | ChannelKind::Rack | ChannelKind::Synth(_) => {
+        ChannelKind::Instrument
+        | ChannelKind::Rack
+        | ChannelKind::Patcher
+        | ChannelKind::Synth(_) => {
             main == LaneKind::Notes
         }
         ChannelKind::Master | ChannelKind::EffectTrack => false,

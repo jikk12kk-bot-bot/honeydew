@@ -120,18 +120,21 @@ pub enum ChannelKind {
     EffectTrack,
     AudioRecord,
     Rack,
+    /// A track whose instruments and note routing are wired in its own Patcher: an FX Chain card opens the canvas.
+    Patcher,
     Synth(SynthKind),
 }
 
 impl ChannelKind {
     /// The kinds of the add-channel popup's `Channel:` column, in menu order.
-    pub const ADDABLE: [Self; 6] = [
+    pub const ADDABLE: [Self; 7] = [
         Self::Drums,
         Self::Instrument,
         Self::AudioClip,
         Self::EffectTrack,
         Self::AudioRecord,
         Self::Rack,
+        Self::Patcher,
     ];
 
     /// The add-channel menu label, which is also the default channel name.
@@ -144,6 +147,7 @@ impl ChannelKind {
             Self::EffectTrack => "Effect Track (AUX)",
             Self::AudioRecord => "Audio Record",
             Self::Rack => "Rack",
+            Self::Patcher => "Patcher",
             Self::Synth(synth) => synth.label(),
         }
     }
@@ -377,6 +381,10 @@ impl Song {
         }
         if let ChannelKind::Synth(synth) = kind {
             channel.rack.add(synth.type_id());
+        }
+        // A Patcher track starts with its own empty FX Chain, whose canvas wires its instruments.
+        if kind == ChannelKind::Patcher {
+            channel.rack.add(honeydew_audio::fx_chain::FX_CHAIN);
         }
         // Below the master, which stays first.
         let at = at.clamp(1.min(self.channels.len()), self.channels.len());

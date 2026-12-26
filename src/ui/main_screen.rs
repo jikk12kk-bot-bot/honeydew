@@ -357,7 +357,10 @@ pub fn kind_icon(kind: ChannelKind) -> IconId {
     match kind {
         ChannelKind::Master => IconId::Browser,
         ChannelKind::Drums => IconId::StepSeq,
-        ChannelKind::Instrument | ChannelKind::Rack | ChannelKind::Synth(_) => IconId::Piano,
+        ChannelKind::Instrument
+        | ChannelKind::Rack
+        | ChannelKind::Patcher
+        | ChannelKind::Synth(_) => IconId::Piano,
         ChannelKind::AudioClip => IconId::AudioClip,
         ChannelKind::AudioRecord => IconId::AudioRecord,
         ChannelKind::EffectTrack => IconId::Routing,

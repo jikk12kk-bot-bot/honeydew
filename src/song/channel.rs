@@ -162,7 +162,10 @@ impl Channel {
             }
             ChannelKind::Drums => LaneKind::Drums,
             ChannelKind::AudioClip | ChannelKind::AudioRecord => LaneKind::Audio,
-            ChannelKind::Instrument | ChannelKind::Rack | ChannelKind::Synth(_) => LaneKind::Notes,
+            ChannelKind::Instrument
+            | ChannelKind::Rack
+            | ChannelKind::Patcher
+            | ChannelKind::Synth(_) => LaneKind::Notes,
         };
         channel.lanes.push(Lane::new(main));
         channel
