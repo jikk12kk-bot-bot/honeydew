@@ -395,7 +395,7 @@ impl Recorder {
                 empty_new_lanes.push((take.channel_id, at));
             }
         }
-        empty_new_lanes.extend(self.reserved.drain(..));
+        empty_new_lanes.append(&mut self.reserved);
         empty_new_lanes.sort_unstable();
         empty_new_lanes.dedup();
         for (channel_id, lane) in empty_new_lanes.into_iter().rev() {
