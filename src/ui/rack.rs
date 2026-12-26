@@ -3674,7 +3674,7 @@ impl RackPanel {
         // The close X, top left: it closes the page to the rack (the app's logo sits above the page, in the ruler band).
         let close_rect = Rect::from_min_size(
             rect.left_top() + vec2(u * 0.45, u * 0.3),
-            vec2(2.4 * u, 2.4 * u),
+            vec2(1.5 * u, 1.5 * u),
         );
         let close = ui.interact(close_rect, ui.id().with("patcher close"), Sense::click());
         ui.painter().circle_filled(
@@ -3694,16 +3694,6 @@ impl RackPanel {
             self.patcher_pick = None;
             actions.close = true;
             return actions;
-        }
-        let add_rect = Rect::from_min_size(
-            pos2(rect.right() - 7.5 * u, rect.top() + u * 0.3),
-            vec2(7.0 * u, 1.8 * u),
-        );
-        if ui
-            .put(add_rect, eframe::egui::Button::new("＋  Add node"))
-            .clicked()
-        {
-            actions.open_browser = Some(InsertAt::Into(chain));
         }
         // The chain's own number, so the page says which FX Chain it is.
         let name = (self.chain_numbers.get(&chain))
@@ -4126,33 +4116,29 @@ impl RackPanel {
                 toggle_selected(&mut self.patcher_sel, PatchSel::Node(id));
                 self.patcher_inspect = Some((card_id, id));
             }
-            // Only a selected card moves: select it first, so a drag on an unselected card (or on empty canvas) moves
-            // the view and never a card by accident.
+            // A drag moves its card anywhere on the page, and selects it; the empty canvas pans. INPUT and OUTPUT move
+            // by their dots.
             let selected_card = id > 0 && self.patcher_sel.contains(&PatchSel::Node(id));
-            if selected_card && body.drag_started() {
+            if body.drag_started() {
+                if id > 0 && !selected_card {
+                    self.patcher_sel = vec![PatchSel::Node(id)];
+                }
                 self.patcher_drag = Some(id);
                 self.patcher_pick = None;
             }
-            if !selected_card
-                && body.dragged()
-                && self.patcher_drag.is_none()
-                && self.patcher_marquee.is_none()
-            {
-                let delta = body.drag_delta();
-                if let Some(view) = self.patcher_views.get_mut(&view_key) {
-                    view.1 += delta;
-                }
-                ui.ctx().request_repaint();
-            }
-            // The selected cards follow the finger by their own movement, so they stay under it at any zoom and pan.
+            // The moved nodes follow the finger by their own movement, so they stay under it at any zoom and pan.
             if self.patcher_drag == Some(id) && body.dragged() {
                 let step = body.drag_delta() / (travel * view_zoom).max(vec2(1.0, 1.0));
-                let movers: Vec<i32> = (self.patcher_sel.iter())
-                    .filter_map(|item| match item {
-                        PatchSel::Node(node) if *node > 0 => Some(*node),
-                        _ => None,
-                    })
-                    .collect();
+                let movers: Vec<i32> = if id > 0 {
+                    (self.patcher_sel.iter())
+                        .filter_map(|item| match item {
+                            PatchSel::Node(node) if *node > 0 => Some(*node),
+                            _ => None,
+                        })
+                        .collect()
+                } else {
+                    vec![id]
+                };
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
                     for mover in movers {
                         let at = saved.entry(mover).or_insert(pos2(0.5, 0.5));
@@ -4171,7 +4157,7 @@ impl RackPanel {
                     .get(&key)
                     .into_iter()
                     .flat_map(|positions| positions.iter())
-                    .filter(|(node, _)| all_ids.contains(*node))
+                    .filter(|(node, _)| all_ids.contains(*node) || *node <= 0)
                     .map(
                         |(&instance_id, position)| crate::song::fx_chains::NodePosition {
                             instance_id,
@@ -4372,12 +4358,14 @@ impl RackPanel {
         // there is nothing copied to paste.
         let labels: Vec<&str> = if self.patcher_sel.is_empty() {
             match self.patcher_paste {
-                Some(_) if !self.patcher_clip.is_empty() => vec!["Paste"],
-                Some(_) => vec!["Select All"],
+                Some(_) if !self.patcher_clip.is_empty() => {
+                    vec!["Paste", "Select All", "Add module"]
+                }
+                Some(_) => vec!["Select All", "Add module"],
                 _ => Vec::new(),
             }
         } else if only_wires && selected_wires.len() == 1 {
-            vec!["Copy", "Delete", "Duplicate", "Add module in between"]
+            vec!["Copy", "Delete", "Duplicate", "Insert"]
         } else {
             vec!["Copy", "Delete", "Duplicate"]
         };
@@ -4400,14 +4388,8 @@ impl RackPanel {
                     .show(ui, "fx patcher row", sel, view, &labels, cx)
             {
                 match labels[i] {
-                    "Add module in between" => {
-                        if let Some(&(from, to)) = selected_wires.first() {
-                            self.patcher_insert = Some(InsertAt::Between {
-                                chain: card_id,
-                                from,
-                                to,
-                            });
-                        }
+                    "Add module" => {
+                        self.patcher_insert = Some(InsertAt::Into(card_id));
                     }
                     "Select All" => {
                         self.patcher_paste = None;
@@ -4416,6 +4398,15 @@ impl RackPanel {
                             .map(|&id| PatchSel::Node(id))
                             .chain(edges.iter().map(|e| PatchSel::Wire(e.from, e.to)))
                             .collect();
+                    }
+                    "Insert" => {
+                        if let Some(&(from, to)) = selected_wires.first() {
+                            self.patcher_insert = Some(InsertAt::Between {
+                                chain: card_id,
+                                from,
+                                to,
+                            });
+                        }
                     }
                     op => {
                         self.patcher_request = Some(PatchRequest {
