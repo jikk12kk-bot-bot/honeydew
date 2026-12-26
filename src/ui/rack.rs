@@ -3674,8 +3674,10 @@ impl RackPanel {
         );
         let x = close_rect.shrink(close_rect.width() * 0.32);
         let stroke = Stroke::new(2.0, colors.text.to_color32());
-        ui.painter().line_segment([x.left_top(), x.right_bottom()], stroke);
-        ui.painter().line_segment([x.right_top(), x.left_bottom()], stroke);
+        ui.painter()
+            .line_segment([x.left_top(), x.right_bottom()], stroke);
+        ui.painter()
+            .line_segment([x.right_top(), x.left_bottom()], stroke);
         crate::ui::tooltip::tip(ui, close_rect, "Close the Patcher", None);
         if close.clicked() {
             self.patcher_page = None;
@@ -4344,7 +4346,9 @@ impl RackPanel {
             }
             for edge in &edges {
                 let ends = port_center(edge.from, true).zip(port_center(edge.to, false));
-                if let Some((a, b)) = ends && Rect::from_two_pos(a, b).intersects(region) {
+                if let Some((a, b)) = ends
+                    && Rect::from_two_pos(a, b).intersects(region)
+                {
                     picked.push(PatchSel::Wire(edge.from, edge.to));
                 }
             }

@@ -243,7 +243,8 @@ pub fn show_patcher(
     let area = app.regions.area;
     let top = area.top() + app.cx.m.u(crate::ui::timeline::RULER_H);
     let page = Rect::from_min_max(pos2(area.left(), top), area.max);
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
     show_in(
         state,
         ui,
