@@ -1268,7 +1268,7 @@ fn covered_by(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui, windows: b
     }
     overlays.iter().any(|o| match o {
         Overlay::Rack(_) => regions.rack.contains(at),
-        Overlay::Patcher { .. } => regions.area.contains(at),
+        Overlay::Patcher { .. } => rack::patcher_page(ui.ctx()).is_some_and(|r| r.contains(at)),
         Overlay::KeyboardSettings => false,
         // Performance mode's pads cover the content area; the transport and the keys stay the app's.
         Overlay::Perform => regions.area.contains(at),

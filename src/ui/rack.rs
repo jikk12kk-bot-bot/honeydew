@@ -1812,6 +1812,8 @@ pub struct RackPanel {
     patcher_long: bool,
     /// A node's fine-tune button was pressed: its module opens in its own editor (a floating window) this frame.
     patcher_float: Option<i32>,
+    /// The Patcher's area select: a long press on empty canvas, then a slide, from the press to the finger.
+    patcher_marquee: Option<(Pos2, Pos2)>,
     /// The selection action the page runs against the rack after the canvas.
     patcher_request: Option<PatchRequest>,
     /// A wire's `Insert module here`, which the page hands to the Modules browser.
@@ -3659,14 +3661,23 @@ impl RackPanel {
             .rect_filled(rect, 0.0, colors.background.to_color32());
 
         let header_h = (2.8 * u).min(rect.height() * 0.14).max(1.0);
-        let back_rect = Rect::from_min_size(
+        // The close X, top left: it closes the page to the rack (the app's logo sits above the page, in the ruler band).
+        let close_rect = Rect::from_min_size(
             rect.left_top() + vec2(u * 0.45, u * 0.3),
-            vec2(5.0 * u, 1.8 * u),
+            vec2(2.4 * u, 2.4 * u),
         );
-        if ui
-            .put(back_rect, eframe::egui::Button::new("‹  Rack"))
-            .clicked()
-        {
+        let close = ui.interact(close_rect, ui.id().with("patcher close"), Sense::click());
+        ui.painter().circle_filled(
+            close_rect.center(),
+            close_rect.width() * 0.5,
+            colors.module_fill.to_color32(),
+        );
+        let x = close_rect.shrink(close_rect.width() * 0.32);
+        let stroke = Stroke::new(2.0, colors.text.to_color32());
+        ui.painter().line_segment([x.left_top(), x.right_bottom()], stroke);
+        ui.painter().line_segment([x.right_top(), x.left_bottom()], stroke);
+        crate::ui::tooltip::tip(ui, close_rect, "Close the Patcher", None);
+        if close.clicked() {
             self.patcher_page = None;
             self.patcher_pick = None;
             actions.close = true;
@@ -3952,7 +3963,11 @@ impl RackPanel {
             let world = (anchor - origin - view_pan) / old;
             view_pan = anchor - origin - world * view_zoom;
         }
-        if background.dragged() && self.patcher_drag.is_none() && self.patcher_pick.is_none() {
+        if background.dragged()
+            && self.patcher_drag.is_none()
+            && self.patcher_pick.is_none()
+            && self.patcher_marquee.is_none()
+        {
             view_pan += background.drag_delta();
         }
         self.patcher_views.insert(view_key, (view_zoom, view_pan));
@@ -4132,26 +4147,48 @@ impl RackPanel {
             crate::ui::tooltip::tip(
                 ui,
                 node_rect,
-                "Tap to inspect · drag to move · connect the round ports",
+                "Tap to select, then drag to move · drag a port to wire",
                 None,
             );
             if body.clicked() && id > 0 {
                 toggle_selected(&mut self.patcher_sel, PatchSel::Node(id));
                 self.patcher_inspect = Some((card_id, id));
             }
-            if id > 0 && body.drag_started() {
+            // Only a selected card moves: select it first, so a drag on an unselected card (or on empty canvas) moves
+            // the view and never a card by accident.
+            let selected_card = id > 0 && self.patcher_sel.contains(&PatchSel::Node(id));
+            if selected_card && body.drag_started() {
                 self.patcher_drag = Some(id);
                 self.patcher_pick = None;
             }
-            // The card follows the finger by its own movement, so it stays under the finger at any zoom and pan.
-            if id > 0 && self.patcher_drag == Some(id) && body.dragged() {
+            if !selected_card
+                && body.dragged()
+                && self.patcher_drag.is_none()
+                && self.patcher_marquee.is_none()
+            {
+                let delta = body.drag_delta();
+                if let Some(view) = self.patcher_views.get_mut(&view_key) {
+                    view.1 += delta;
+                }
+                ui.ctx().request_repaint();
+            }
+            // The selected cards follow the finger by their own movement, so they stay under it at any zoom and pan.
+            if self.patcher_drag == Some(id) && body.dragged() {
                 let step = body.drag_delta() / (travel * view_zoom).max(vec2(1.0, 1.0));
+                let movers: Vec<i32> = (self.patcher_sel.iter())
+                    .filter_map(|item| match item {
+                        PatchSel::Node(node) if *node > 0 => Some(*node),
+                        _ => None,
+                    })
+                    .collect();
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
-                    let at = saved.entry(id).or_insert(pos2(0.5, 0.5));
-                    *at = pos2(
-                        (at.x + step.x).clamp(0.0, 1.0),
-                        (at.y + step.y).clamp(0.0, 1.0),
-                    );
+                    for mover in movers {
+                        let at = saved.entry(mover).or_insert(pos2(0.5, 0.5));
+                        *at = pos2(
+                            (at.x + step.x).clamp(0.0, 1.0),
+                            (at.y + step.y).clamp(0.0, 1.0),
+                        );
+                    }
                 }
                 ui.ctx().request_repaint();
             }
@@ -4271,8 +4308,10 @@ impl RackPanel {
                 match near_wire(at) {
                     Some(item) => toggle_selected(&mut self.patcher_sel, item),
                     None => {
+                        // A long press on empty canvas starts the area select: a slide boxes what it touches.
                         self.patcher_sel.clear();
-                        self.patcher_paste = Some(at);
+                        self.patcher_paste = None;
+                        self.patcher_marquee = Some((at, at));
                     }
                 }
             }
@@ -4289,6 +4328,35 @@ impl RackPanel {
                         self.patcher_sel.clear();
                         self.patcher_paste = None;
                     }
+                }
+            }
+        }
+        // The area select, live: the nodes and wires its box touches are the selection. Its release with nothing caught
+        // opens `Paste`, the empty canvas's long press as before.
+        if let Some((from, to)) = self.patcher_marquee {
+            let to = if down { pointer.unwrap_or(to) } else { to };
+            let region = Rect::from_two_pos(from, to);
+            let mut picked = Vec::new();
+            for (id, node) in nodes.iter() {
+                if *id > 0 && node.intersects(region) {
+                    picked.push(PatchSel::Node(*id));
+                }
+            }
+            for edge in &edges {
+                let ends = port_center(edge.from, true).zip(port_center(edge.to, false));
+                if let Some((a, b)) = ends && Rect::from_two_pos(a, b).intersects(region) {
+                    picked.push(PatchSel::Wire(edge.from, edge.to));
+                }
+            }
+            self.patcher_sel = picked;
+            self.patcher_marquee = Some((from, to));
+            crate::ui::clips::paint_marquee(&painter, region, cx);
+            if down {
+                ui.ctx().request_repaint();
+            } else {
+                self.patcher_marquee = None;
+                if self.patcher_sel.is_empty() {
+                    self.patcher_paste = Some(to);
                 }
             }
         }

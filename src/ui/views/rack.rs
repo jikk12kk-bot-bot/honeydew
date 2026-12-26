@@ -2,7 +2,15 @@
 //! playable; the view is laid out left of it. It slides in and out ([`State::slide`]). It draws in the background
 //! layer, below the Modules browser's `Order::Middle` backdrop.
 
-use eframe::egui::{self, UiBuilder};
+use eframe::egui::{self, Rect, UiBuilder, pos2};
+
+/// The Patcher page's rect, kept in the frame data for the app's hit tests ([`patcher_page`]).
+const PATCHER_PAGE: &str = "patcher page rect";
+
+/// The Patcher page's rect as drawn last frame, if a Patcher page is open.
+pub fn patcher_page(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|d| d.get_temp(egui::Id::new(PATCHER_PAGE)))
+}
 
 use super::{AppCtx, Nav, Overlay};
 use crate::audio_engine::slicer::write_auto_clip;
@@ -231,6 +239,11 @@ pub fn show_patcher(
         return Some(Nav::Close);
     }
     state.panel.patcher_page = Some(chain);
+    // Below the ruler band: the app's logo and its menu stay in the top corner, out of the page's way.
+    let area = app.regions.area;
+    let top = area.top() + app.cx.m.u(crate::ui::timeline::RULER_H);
+    let page = Rect::from_min_max(pos2(area.left(), top), area.max);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
     show_in(
         state,
         ui,
@@ -239,7 +252,7 @@ pub fn show_patcher(
         clipboard,
         None,
         Place {
-            rect: app.regions.area,
+            rect: page,
             id: egui::Id::new(("patcher", channel, chain)),
             solo: None,
             m: None,
