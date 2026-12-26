@@ -1640,9 +1640,7 @@ fn channel_kind(file_kind: u32, base_name: &str, channel: &Channel) -> ChannelKi
         ChannelKind::Instrument
         | ChannelKind::Rack
         | ChannelKind::Patcher
-        | ChannelKind::Synth(_) => {
-            main == LaneKind::Notes
-        }
+        | ChannelKind::Synth(_) => main == LaneKind::Notes,
         ChannelKind::Master | ChannelKind::EffectTrack => false,
     };
     let label = match base_name.rsplit_once(' ') {
