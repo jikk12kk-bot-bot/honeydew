@@ -4031,10 +4031,8 @@ impl RackPanel {
             if id > 0 {
                 // An effect is a card: a header with its name and the fine-tune button, the body below it.
                 let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
-                let header = Rect::from_min_size(
-                    node_rect.left_top(),
-                    vec2(node_rect.width(), header_h),
-                );
+                let header =
+                    Rect::from_min_size(node_rect.left_top(), vec2(node_rect.width(), header_h));
                 painter.rect_filled(
                     node_rect,
                     corner,
@@ -4104,7 +4102,10 @@ impl RackPanel {
             // The fine-tune button in the header's corner, drawn after the body so it takes its own press.
             if id > 0 {
                 let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
-                let fine_at = pos2(node_rect.right() - header_h * 0.5, node_rect.top() + header_h * 0.5);
+                let fine_at = pos2(
+                    node_rect.right() - header_h * 0.5,
+                    node_rect.top() + header_h * 0.5,
+                );
                 let fine = Rect::from_center_size(fine_at, vec2(header_h * 0.8, header_h * 0.8));
                 let fine_press = ui.interact(
                     fine.expand(header_h * 0.1),
@@ -4147,7 +4148,10 @@ impl RackPanel {
                 let step = body.drag_delta() / (travel * view_zoom).max(vec2(1.0, 1.0));
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
                     let at = saved.entry(id).or_insert(pos2(0.5, 0.5));
-                    *at = pos2((at.x + step.x).clamp(0.0, 1.0), (at.y + step.y).clamp(0.0, 1.0));
+                    *at = pos2(
+                        (at.x + step.x).clamp(0.0, 1.0),
+                        (at.y + step.y).clamp(0.0, 1.0),
+                    );
                 }
                 ui.ctx().request_repaint();
             }
