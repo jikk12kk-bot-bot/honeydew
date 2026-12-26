@@ -168,8 +168,8 @@ pub fn panel() -> Option<Panel> {
                     .colors(PLAY)
                     .h(Size::Flex(0.8))
                     .margins(0.2, 0.0, 0.2, 0.0),
-                // `Warp`: its name and curve are the overlay's.
-                h_slider(5, "").p(6),
+                // Its name and curve are the overlay's: no value strip under it, which read `Warp` a second time.
+                h_slider(5, "").p(6).hide_value(),
             ])
             .w(Size::Flex(0.67)),
             right(6).p(1).show(FREE),
