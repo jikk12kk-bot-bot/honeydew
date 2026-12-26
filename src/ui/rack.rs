@@ -3943,7 +3943,9 @@ impl RackPanel {
         let touch_at = ui
             .input(|input| input.pointer.interact_pos())
             .filter(|p| rect.contains(*p));
-        if pinch != 1.0 && let Some(anchor) = touch_at {
+        if pinch != 1.0
+            && let Some(anchor) = touch_at
+        {
             let origin = pos2(rect.left(), top);
             let old = view_zoom;
             view_zoom = (view_zoom * pinch).clamp(0.5, 2.5);
