@@ -1453,7 +1453,7 @@ impl StepSeqView {
 
         // The marquee: a square growing while a touch is held on an empty step, then the box.
         let marquee = match (self.boxing, self.touch) {
-            (Some(marquee), _) if marquee.dragged => Some(marquee.drawn(l.u)),
+            (Some(marquee), _) if marquee.dragged => Some(l.snapped_steps(marquee.drawn(l.u))),
             (None, Some(t)) if t.on.is_none() => {
                 ui.ctx().request_repaint();
                 hold_square(t.origin, l.u, now - t.since)
@@ -2031,9 +2031,12 @@ impl StepSeqView {
                 true => Rect::from_two_pos(marquee.from, l.grid().clamp(marquee.to)),
                 false => marquee.region(l.grid()),
             };
-            let ((r0, s0), (r1, s1)) = (l.cell_at(region.min), l.cell_at(region.max));
+            // Rows by the cells the box's corners are in; steps by every step the free box overlaps (as the piano
+            // roll's box selects by time).
+            let ((r0, _), (r1, _)) = (l.cell_at(region.min), l.cell_at(region.max));
+            let (first, last) = l.steps_between(region.left(), region.right());
             let cells = (r0.min(r1)..=r0.max(r1))
-                .flat_map(|row| (s0.min(s1)..=s0.max(s1)).map(move |s| (row as u8, s)));
+                .flat_map(|row| (first..=last).map(move |s| (row as u8, s)));
             self.selection = cells.filter(|&c| is_hit(c)).collect();
             self.paste =
                 (!marquee.dragged && !stale && !pinch && clipboard()).then_some(marquee.from);
@@ -2905,6 +2908,22 @@ impl Layout {
             self.span(self.x0, self.step_w, step),
             self.span(self.row_top(), self.pitch, row),
         )
+    }
+
+    /// The first and last step (inclusive) a box from `left` to `right` overlaps; at least one step.
+    pub(crate) fn steps_between(&self, left: f32, right: f32) -> (usize, usize) {
+        let first = ((left - self.x0) / self.step_w).floor().max(0.0) as usize;
+        // The step the right edge is in: a right edge on a step line ends the step before it.
+        let last = (((right - self.x0) / self.step_w).ceil() - 1.0).max(0.0) as usize;
+        (first, last.max(first))
+    }
+
+    /// `rect` (a marquee drawn free) snapped outward to the step lines it overlaps; its height stays as drawn.
+    pub(crate) fn snapped_steps(&self, rect: Rect) -> Rect {
+        let (first, last) = self.steps_between(rect.left(), rect.right());
+        let left = self.x0 + first as f32 * self.step_w;
+        let right = self.x0 + (last + 1) as f32 * self.step_w;
+        Rect::from_x_y_ranges(left..=right, rect.y_range())
     }
 
     /// The (row, step) under `p`, or nearest to it.

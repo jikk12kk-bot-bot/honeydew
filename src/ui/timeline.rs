@@ -714,14 +714,15 @@ impl RangeSelect {
             let center = pos2(x(edge), at.strip.bottom() + d / 2.0);
             let button =
                 filled_circle_button(ui, id.with("plus"), center, d, c.menu_fill.to_color32());
-            let font = m.font_id(FontSize::Pt12);
-            ui.painter().text(
-                center,
-                Align2::CENTER_CENTER,
-                "+",
-                font,
-                c.text.to_color32(),
-            );
+            // Three dots, the usual "more options" mark: the button opens options, it adds nothing.
+            let dot = d * 0.09;
+            for step in [-0.26, 0.0, 0.26] {
+                ui.painter().circle_filled(
+                    center + vec2(step * d, 0.0),
+                    dot,
+                    c.text.to_color32(),
+                );
+            }
             if button.clicked() {
                 self.menu = Some(center);
             }
@@ -1240,9 +1241,25 @@ mod tests {
                 self.tap(at);
             }
 
-            /// The `+` button under the released edge.
+            /// The `…` button under the released edge: three equal dots in a row, its centre the middle one.
             fn plus(&self) -> Option<Pos2> {
-                self.text("+")
+                let dots: Vec<(Pos2, f32)> = (self.shapes.iter())
+                    .filter_map(|s| match &s.shape {
+                        eframe::egui::Shape::Circle(c) => Some((c.center, c.radius)),
+                        _ => None,
+                    })
+                    .collect();
+                dots.iter().find_map(|&(left, r)| {
+                    let centre = |right: Pos2| pos2((left.x + right.x) / 2.0, left.y);
+                    dots.iter()
+                        .filter(|&&(p, q)| q == r && (p.y - left.y).abs() < 0.01 && p.x > left.x)
+                        .map(|&(right, _)| centre(right))
+                        .find(|&mid| {
+                            dots.iter().any(|&(m, q)| {
+                                q == r && (m.x - mid.x).abs() < 0.01 && (m.y - mid.y).abs() < 0.01
+                            })
+                        })
+                })
             }
 
             fn taps(&self) -> Vec<u32> {
