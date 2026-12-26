@@ -221,8 +221,16 @@ pub fn delete_nodes(rack: &mut Rack, chain: i32, nodes: &[i32], wires: &[(i32, i
     let mut edges = audio_edges(rack, chain);
     edges.retain(|edge| !wires.contains(&(edge.from, edge.to)));
     for &node in nodes {
-        let inputs: Vec<i32> = edges.iter().filter(|e| e.to == node).map(|e| e.from).collect();
-        let outputs: Vec<i32> = edges.iter().filter(|e| e.from == node).map(|e| e.to).collect();
+        let inputs: Vec<i32> = edges
+            .iter()
+            .filter(|e| e.to == node)
+            .map(|e| e.from)
+            .collect();
+        let outputs: Vec<i32> = edges
+            .iter()
+            .filter(|e| e.from == node)
+            .map(|e| e.to)
+            .collect();
         edges.retain(|edge| edge.from != node && edge.to != node);
         for &from in &inputs {
             for &to in &outputs {

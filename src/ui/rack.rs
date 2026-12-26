@@ -1660,7 +1660,10 @@ fn paste_chain_end(rack: &mut Rack, chain: i32, modules: &[ModuleInstance]) {
     let mut previous = edges.remove(last).from;
     for module in modules {
         let id = paste_module(rack, module, InsertAt::Into(chain));
-        edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: id });
+        edges.push(honeydew_audio::fx_chain::FxEdge {
+            from: previous,
+            to: id,
+        });
         previous = id;
     }
     edges.push(honeydew_audio::fx_chain::FxEdge {
@@ -3786,8 +3789,10 @@ impl RackPanel {
                 }
                 nodes.retain(|&id| is_audio_effect(rack, id));
                 nodes.sort_by_key(|&id| rack.index_of(id));
-                let copies: Vec<ModuleInstance> =
-                    nodes.iter().filter_map(|&id| rack.get(id).cloned()).collect();
+                let copies: Vec<ModuleInstance> = nodes
+                    .iter()
+                    .filter_map(|&id| rack.get(id).cloned())
+                    .collect();
                 if request.op == "Copy" {
                     self.patcher_clip = copies;
                     false
@@ -3969,7 +3974,10 @@ impl RackPanel {
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
-                let wire = if self.patcher_sel.contains(&PatchSel::Wire(edge.from, edge.to)) {
+                let wire = if self
+                    .patcher_sel
+                    .contains(&PatchSel::Wire(edge.from, edge.to))
+                {
                     colors.accent.to_color32()
                 } else if wire_is_midi(edge.from, edge.to) {
                     midi_color
@@ -4166,14 +4174,16 @@ impl RackPanel {
         let near_wire = |pointer: Pos2| {
             edges
                 .iter()
-                .find(|edge| match (port_center(edge.from, true), port_center(edge.to, false)) {
-                    (Some(a), Some(b)) => {
-                        let (ab, ap) = (b - a, pointer - a);
-                        let t = (ap.dot(ab) / ab.length_sq().max(1.0)).clamp(0.0, 1.0);
-                        (a + ab * t).distance(pointer) <= 8.0
-                    }
-                    _ => false,
-                })
+                .find(
+                    |edge| match (port_center(edge.from, true), port_center(edge.to, false)) {
+                        (Some(a), Some(b)) => {
+                            let (ab, ap) = (b - a, pointer - a);
+                            let t = (ap.dot(ab) / ab.length_sq().max(1.0)).clamp(0.0, 1.0);
+                            (a + ab * t).distance(pointer) <= 8.0
+                        }
+                        _ => false,
+                    },
+                )
                 .map(|edge| PatchSel::Wire(edge.from, edge.to))
         };
         let down = background.is_pointer_button_down_on();
@@ -4242,7 +4252,10 @@ impl RackPanel {
             };
         }
         let only_wires = !self.patcher_sel.is_empty()
-            && self.patcher_sel.iter().all(|item| matches!(item, PatchSel::Wire(..)));
+            && self
+                .patcher_sel
+                .iter()
+                .all(|item| matches!(item, PatchSel::Wire(..)));
         let labels: Vec<&str> = if self.patcher_sel.is_empty() {
             match self.patcher_paste {
                 Some(_) if !self.patcher_clip.is_empty() => vec!["Paste"],
