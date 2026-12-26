@@ -123,7 +123,9 @@ fn names_are_the_menu_labels() {
 #[test]
 fn a_patcher_channel_is_a_note_track_that_starts_with_its_own_empty_fx_chain() {
     let mut song = Song::default();
-    let index = song.insert_channel(song.channels.len(), ChannelKind::Patcher).unwrap();
+    let index = song
+        .insert_channel(song.channels.len(), ChannelKind::Patcher)
+        .unwrap();
     let channel = &song.channels[index];
     assert_eq!(channel.kind, ChannelKind::Patcher);
     assert_eq!(channel.lanes.first().map(|l| l.kind), Some(LaneKind::Notes));
