@@ -3916,7 +3916,9 @@ impl RackPanel {
             // Cards sit in two columns at the canvas's two edges, so a default layout never overlaps.
             let col = i % 2;
             let row = i / 2;
-            positions.entry(id).or_insert(pos2(col as f32, 0.08 + row as f32 * 0.4));
+            positions
+                .entry(id)
+                .or_insert(pos2(col as f32, 0.08 + row as f32 * 0.4));
         }
         positions.retain(|id, _| *id == 0 || *id == -1 || all_ids.contains(id));
         // Zoom and pan: wheel or pinch zooms about the canvas, dragging its empty part pans, and a double tap there
