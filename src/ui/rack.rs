@@ -2506,7 +2506,22 @@ impl RackPanel {
             }
             drag.started = true;
             self.drag = Some(drag);
-        } else if !moved {
+        }
+        // Held in the view's top or bottom band, the rack scrolls toward that edge, whether the finger moves or not.
+        let band = m.u(1.5);
+        let push = if finger.y < view.top() + band {
+            finger.y - (view.top() + band)
+        } else if finger.y > view.bottom() - band {
+            finger.y - (view.bottom() - band)
+        } else {
+            0.0
+        };
+        if push != 0.0 {
+            let max_scroll = ((f.bottom + self.scroll * ppp - view.top()) / ppp).max(0.0);
+            self.scroll = (self.scroll + push.clamp(-14.0, 14.0) * 0.2).clamp(0.0, max_scroll);
+            ui.ctx().request_repaint();
+        }
+        if !moved {
             return;
         }
         if let Some(target) = drop_target(finger)
@@ -2555,11 +2570,6 @@ impl RackPanel {
             return;
         };
         let top = f.cards[i].top();
-        let y = top / ppp - view.top();
-        if y < m.u(1.0) || y > view.height() - m.u(1.0) {
-            let max_scroll = ((f.bottom + self.scroll * ppp - view.top()) / ppp).max(0.0);
-            self.scroll = (self.scroll + top / ppp - card.top()).clamp(0.0, max_scroll);
-        }
         drag.stepped = Some((now, step_interval(top / ppp, finger.y, m.u(1.0))));
         self.drag = Some(drag);
         ui.ctx().request_repaint();
@@ -3649,7 +3659,7 @@ impl RackPanel {
         ui: &mut Ui,
         cx: &UiCtx,
         _rack_px: Rect,
-        index: usize,
+        _index: usize,
         channel: &mut Channel,
         chain: i32,
     ) -> RackActions {
@@ -3711,7 +3721,8 @@ impl RackPanel {
             Stroke::new(1.0, colors.text.to_color32().gamma_multiply(0.2)),
         );
 
-        let graph_h = (rect.height() * 0.52).max(8.0 * u);
+        // The canvas takes the whole page below the header: a node is edited with its fine-tune button, not inline.
+        let graph_h = rect.height();
         let graph = Rect::from_min_max(
             pos2(rect.left() + u * 0.6, separator + u * 0.45),
             pos2(
@@ -3742,46 +3753,6 @@ impl RackPanel {
             actions.replace_song = true;
         }
 
-        let inspect_top = graph.bottom() + u * 0.45;
-        let selected = self.patcher_inspect.and_then(|(parent, id)| {
-            (parent == chain
-                && crate::song::fx_chains::patcher_nodes(&channel.rack, chain).contains(&id))
-            .then_some(id)
-        });
-        if let Some(id) = selected {
-            if let Some(module) = channel.rack.get_mut(id) {
-                let available = (rect.bottom() - inspect_top - u * 0.5).max(u * 2.0);
-                let height = (self.card_height(module) * u).min(available);
-                let card = Rect::from_min_size(
-                    pos2(rect.left() + u * 0.6, inspect_top),
-                    vec2(rect.width() - u * 1.2, height),
-                );
-                let kind = if channel.kind == ChannelKind::AudioRecord {
-                    1
-                } else {
-                    2
-                };
-                let edits = self.card(
-                    ui,
-                    cx,
-                    card,
-                    module,
-                    false,
-                    channel_color(channel.hue, cx.theme).to_color32(),
-                    kind,
-                );
-                actions.replace_song |= edits.replace_song;
-                self.absorb(&mut actions, index, module, edits);
-            }
-        } else {
-            ui.painter().text(
-                pos2(rect.center().x, inspect_top + u),
-                Align2::CENTER_CENTER,
-                "Tap a node to inspect it · connect the round ports to patch the signal",
-                cx.m.font_id(FontSize::Pt12),
-                colors.text.to_color32().gamma_multiply(0.72),
-            );
-        }
         actions
     }
 
@@ -4091,9 +4062,8 @@ impl RackPanel {
                     muted,
                 );
             } else {
-                // INPUT and OUTPUT: a dot, labelled under it.
+                // INPUT and OUTPUT: their port is the dot (drawn below), labelled under it.
                 let dot = node_rect.center();
-                painter.circle_filled(dot, node_rect.width() * 0.5, accent);
                 painter.text(
                     pos2(dot.x, node_rect.bottom() + 0.5 * unit),
                     Align2::CENTER_CENTER,

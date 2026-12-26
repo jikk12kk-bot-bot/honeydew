@@ -3627,6 +3627,12 @@ pub(crate) fn place_row(
             inside.min(view.bottom() - b).max(view.top())
         }
     };
+    // A selection partly out of the view (dragged to its edge, over the keys) keeps its row, pinned inside the view.
+    let top = if s.intersects(view) {
+        top.clamp(view.top(), (view.bottom() - b).max(view.top()))
+    } else {
+        top
+    };
     if top < view.top() || top + b > view.bottom() {
         return None;
     }
