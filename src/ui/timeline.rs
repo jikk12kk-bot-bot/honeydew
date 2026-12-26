@@ -716,12 +716,9 @@ impl RangeSelect {
                 filled_circle_button(ui, id.with("plus"), center, d, c.menu_fill.to_color32());
             // Three dots, the usual "more options" mark: the button opens options, it adds nothing.
             let dot = d * 0.09;
+            let painter = ui.painter();
             for step in [-0.26, 0.0, 0.26] {
-                ui.painter().circle_filled(
-                    center + vec2(step * d, 0.0),
-                    dot,
-                    c.text.to_color32(),
-                );
+                painter.circle_filled(center + vec2(step * d, 0.0), dot, c.text.to_color32());
             }
             if button.clicked() {
                 self.menu = Some(center);
