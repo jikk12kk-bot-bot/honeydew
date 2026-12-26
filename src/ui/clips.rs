@@ -783,7 +783,10 @@ impl Clips {
             }
             if down && !multi && !stale {
                 self.marquee = Some(marquee);
-            } else if !down && caught && let Some(p) = pos {
+            } else if !down
+                && caught
+                && let Some(p) = pos
+            {
                 // Its release shows the floating row over what it caught, whatever showed before (as the piano roll's).
                 self.row.boxed(p);
             }
