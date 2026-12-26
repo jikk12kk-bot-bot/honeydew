@@ -2582,10 +2582,14 @@ impl HoneydewApp {
                 let screen = ui.max_rect();
                 // The hand resize before the layout, so the panel follows the finger in this frame. The rack never
                 // covers the bar; any other overlay but the strip covers everything.
+                // The Patcher page is over the content area only: the transport and the keys stay in view under it.
                 let over = |o: &Overlay| {
                     !matches!(
                         o,
-                        Overlay::Rack(_) | Overlay::KeyboardSettings | Overlay::Displayer
+                        Overlay::Rack(_)
+                            | Overlay::Patcher { .. }
+                            | Overlay::KeyboardSettings
+                            | Overlay::Displayer
                     )
                 };
                 // The pickers leave the keyboard panel in front, live (Settings `Keyboard in front of pickers`).

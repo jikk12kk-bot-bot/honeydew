@@ -4398,9 +4398,12 @@ impl RackPanel {
                 .patcher_sel
                 .iter()
                 .all(|item| matches!(item, PatchSel::Wire(..)));
+        // A long press on empty canvas (or an area select that caught nothing) opens `Paste`, or `Select All` when
+        // there is nothing copied to paste.
         let labels: Vec<&str> = if self.patcher_sel.is_empty() {
             match self.patcher_paste {
                 Some(_) if !self.patcher_clip.is_empty() => vec!["Paste"],
+                Some(_) => vec!["Select All"],
                 _ => Vec::new(),
             }
         } else if only_wires && selected_wires.len() == 1 {
@@ -4435,6 +4438,14 @@ impl RackPanel {
                                 to,
                             });
                         }
+                    }
+                    "Select All" => {
+                        self.patcher_paste = None;
+                        self.patcher_sel = member_ids
+                            .iter()
+                            .map(|&id| PatchSel::Node(id))
+                            .chain(edges.iter().map(|e| PatchSel::Wire(e.from, e.to)))
+                            .collect();
                     }
                     op => {
                         self.patcher_request = Some(PatchRequest {
