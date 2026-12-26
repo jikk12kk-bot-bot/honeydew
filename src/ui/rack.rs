@@ -1810,6 +1810,8 @@ pub struct RackPanel {
     patcher_paste: Option<Pos2>,
     /// A long press on the canvas is being held, so it is not also a tap.
     patcher_long: bool,
+    /// A node's fine-tune button was pressed: its module opens in its own editor (a floating window) this frame.
+    patcher_float: Option<i32>,
     /// The selection action the page runs against the rack after the canvas.
     patcher_request: Option<PatchRequest>,
     /// A wire's `Insert module here`, which the page hands to the Modules browser.
@@ -3712,6 +3714,8 @@ impl RackPanel {
             if let Some(at) = self.patcher_insert.take() {
                 actions.open_browser = Some(at);
             }
+            // A fine-tune press opens the module in its own editor, the card's `Float`.
+            actions.float = self.patcher_float.take().or(actions.float);
         } else {
             self.patcher_page = None;
             actions.close = true;
@@ -3891,8 +3895,9 @@ impl RackPanel {
         let node_fill = colors.module_fill.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
-        let w = (5.5 * unit).min(rect.width() * 0.3);
-        let h = 2.0 * unit;
+        // An effect is a full card; INPUT and OUTPUT are dots (their rects below).
+        let w = (6.0 * unit).min(rect.width() * 0.45);
+        let h = 3.4 * unit;
         let top = rect.top() + 1.35 * unit;
         let travel = vec2(
             (rect.width() - w).max(0.0),
@@ -3908,11 +3913,10 @@ impl RackPanel {
         positions.entry(0).or_insert(pos2(0.015, 0.08));
         positions.entry(-1).or_insert(pos2(0.8, 0.68));
         for (i, &(id, _)) in members.iter().enumerate() {
+            // Cards sit in two columns at the canvas's two edges, so a default layout never overlaps.
             let col = i % 2;
             let row = i / 2;
-            positions
-                .entry(id)
-                .or_insert(pos2(0.27 + col as f32 * 0.28, 0.08 + row as f32 * 0.4));
+            positions.entry(id).or_insert(pos2(col as f32, 0.08 + row as f32 * 0.4));
         }
         positions.retain(|id, _| *id == 0 || *id == -1 || all_ids.contains(id));
         // Zoom and pan: wheel or pinch zooms about the canvas, dragging its empty part pans, and a double tap there
@@ -3931,11 +3935,18 @@ impl RackPanel {
         if background.double_clicked() {
             (view_zoom, view_pan) = (1.0, eframe::egui::Vec2::ZERO);
         }
-        if background.hovered() {
-            let pinch = ui.input(|input| input.zoom_delta());
-            if pinch != 1.0 {
-                view_zoom = (view_zoom * pinch).clamp(0.5, 2.5);
-            }
+        // A pinch zooms about the finger (or the pointer), which stays over the same point of the canvas. The check
+        // is the touch's position, not the hover: a touch screen has none.
+        let pinch = ui.input(|input| input.zoom_delta());
+        let touch_at = ui
+            .input(|input| input.pointer.interact_pos())
+            .filter(|p| rect.contains(*p));
+        if pinch != 1.0 && let Some(anchor) = touch_at {
+            let origin = pos2(rect.left(), top);
+            let old = view_zoom;
+            view_zoom = (view_zoom * pinch).clamp(0.5, 2.5);
+            let world = (anchor - origin - view_pan) / old;
+            view_pan = anchor - origin - world * view_zoom;
         }
         if background.dragged() && self.patcher_drag.is_none() && self.patcher_pick.is_none() {
             view_pan += background.drag_delta();
@@ -3948,6 +3959,12 @@ impl RackPanel {
         {
             let normalized = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
             let normalized = pos2(normalized.x.clamp(0.0, 1.0), normalized.y.clamp(0.0, 1.0));
+            // INPUT and OUTPUT are dots of 1.6 U; an effect is a card of w × h.
+            let size = if id <= 0 {
+                vec2(1.6 * unit, 1.6 * unit)
+            } else {
+                vec2(w, h)
+            };
             nodes.push((
                 id,
                 Rect::from_min_size(
@@ -3955,7 +3972,7 @@ impl RackPanel {
                         rect.left() + normalized.x * travel.x * view_zoom + view_pan.x,
                         top + normalized.y * travel.y * view_zoom + view_pan.y,
                     ),
-                    vec2(w * view_zoom, h * view_zoom),
+                    size * view_zoom,
                 ),
             ));
         }
@@ -4004,46 +4021,71 @@ impl RackPanel {
         for (id, node_rect) in nodes.iter().copied() {
             let selected =
                 self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
-            painter.rect_filled(
-                node_rect,
-                4.0,
-                if selected {
-                    colors.accent.to_color32()
-                } else {
-                    node_fill
-                },
-            );
-            let label = match id {
-                0 => "INPUT".to_owned(),
-                -1 => "OUTPUT".to_owned(),
-                _ => {
-                    let name = members
-                        .iter()
-                        .find(|(node, _)| *node == id)
-                        .map_or("Effect", |(_, name)| name.as_str());
-                    let short: String = name.chars().take(10).collect();
-                    if name.chars().count() > 10 {
-                        format!("{short}…")
+            let accent = colors.accent.to_color32();
+            let corner = 6.0 * unit * view_zoom;
+            let port_radius = 0.36 * unit;
+            if id > 0 {
+                // An effect is a card: a header with its name and the fine-tune button, the body below it.
+                let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
+                let header = Rect::from_min_size(
+                    node_rect.left_top(),
+                    vec2(node_rect.width(), header_h),
+                );
+                painter.rect_filled(
+                    node_rect,
+                    corner,
+                    if selected {
+                        accent.gamma_multiply(0.3)
                     } else {
-                        short
-                    }
-                }
-            };
-            painter.text(
-                node_rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                cx.m.font_id(FontSize::Pt12),
-                text,
-            );
+                        node_fill
+                    },
+                );
+                painter.rect_stroke(
+                    node_rect,
+                    corner,
+                    Stroke::new(1.0, if selected { accent } else { muted }),
+                    StrokeKind::Inside,
+                );
+                painter.rect_filled(header, corner, accent.gamma_multiply(0.22));
+                let name = members
+                    .iter()
+                    .find(|(node, _)| *node == id)
+                    .map_or("Effect", |(_, name)| name.as_str());
+                let short: String = name.chars().take(14).collect();
+                let label = if name.chars().count() > 14 {
+                    format!("{short}…")
+                } else {
+                    short
+                };
+                painter.text(
+                    pos2(header.left() + 0.5 * unit, header.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    cx.m.font_id(FontSize::Pt10),
+                    text,
+                );
+                painter.text(
+                    pos2(node_rect.center().x, node_rect.bottom() - 0.6 * unit),
+                    Align2::CENTER_CENTER,
+                    "Tap to select · drag to move",
+                    cx.m.font_id(FontSize::Pt8),
+                    muted,
+                );
+            } else {
+                // INPUT and OUTPUT: a dot, labelled under it.
+                let dot = node_rect.center();
+                painter.circle_filled(dot, node_rect.width() * 0.5, accent);
+                painter.text(
+                    pos2(dot.x, node_rect.bottom() + 0.5 * unit),
+                    Align2::CENTER_CENTER,
+                    if id == 0 { "INPUT" } else { "OUTPUT" },
+                    cx.m.font_id(FontSize::Pt10),
+                    text,
+                );
+            }
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
-            let port_radius = 0.28 * unit;
-            let port_color = if is_midi(id) {
-                midi_color
-            } else {
-                colors.accent.to_color32()
-            };
+            let port_color = if is_midi(id) { midi_color } else { accent };
             if id != 0 {
                 painter.circle_filled(in_port, port_radius, port_color);
             }
@@ -4055,6 +4097,33 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
+            // The fine-tune button in the header's corner, drawn after the body so it takes its own press.
+            if id > 0 {
+                let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
+                let fine_at = pos2(node_rect.right() - header_h * 0.5, node_rect.top() + header_h * 0.5);
+                let fine = Rect::from_center_size(fine_at, vec2(header_h * 0.8, header_h * 0.8));
+                let fine_press = ui.interact(
+                    fine.expand(header_h * 0.1),
+                    ui.id().with(("fx graph fine tune", card_id, id)),
+                    Sense::click(),
+                );
+                let r = fine.shrink(fine.width() * 0.22);
+                let arm = r.width() * 0.4;
+                let stroke = Stroke::new(1.5, text);
+                for (c, sx, sy) in [
+                    (r.left_top(), 1.0, 1.0),
+                    (r.right_top(), -1.0, 1.0),
+                    (r.left_bottom(), 1.0, -1.0),
+                    (r.right_bottom(), -1.0, -1.0),
+                ] {
+                    painter.line_segment([c, c + vec2(sx * arm, 0.0)], stroke);
+                    painter.line_segment([c, c + vec2(0.0, sy * arm)], stroke);
+                }
+                if fine_press.clicked() {
+                    self.patcher_float = Some(id);
+                }
+                crate::ui::tooltip::tip(ui, fine, "Fine-tune: open this module's editor", None);
+            }
             crate::ui::tooltip::tip(
                 ui,
                 node_rect,
@@ -4069,21 +4138,12 @@ impl RackPanel {
                 self.patcher_drag = Some(id);
                 self.patcher_pick = None;
             }
-            if id > 0
-                && self.patcher_drag == Some(id)
-                && body.dragged()
-                && let Some(pointer) = body.interact_pointer_pos()
-            {
-                let normalized = pos2(
-                    ((pointer.x - node_rect.width() * 0.5 - rect.left() - view_pan.x)
-                        / (travel.x * view_zoom).max(1.0))
-                    .clamp(0.0, 1.0),
-                    ((pointer.y - node_rect.height() * 0.5 - top - view_pan.y)
-                        / (travel.y * view_zoom).max(1.0))
-                    .clamp(0.0, 1.0),
-                );
+            // The card follows the finger by its own movement, so it stays under the finger at any zoom and pan.
+            if id > 0 && self.patcher_drag == Some(id) && body.dragged() {
+                let step = body.drag_delta() / (travel * view_zoom).max(vec2(1.0, 1.0));
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
-                    saved.insert(id, normalized);
+                    let at = saved.entry(id).or_insert(pos2(0.5, 0.5));
+                    *at = pos2((at.x + step.x).clamp(0.0, 1.0), (at.y + step.y).clamp(0.0, 1.0));
                 }
                 ui.ctx().request_repaint();
             }
@@ -4110,7 +4170,9 @@ impl RackPanel {
                 if (is_output && id == -1) || (!is_output && id == 0) {
                     continue;
                 }
-                let port = Rect::from_center_size(at, vec2(2.0 * port_radius, 2.0 * port_radius));
+                // A port's touch target is wider than its dot, so a finger lands on it.
+                let hit = (2.5 * port_radius).max(1.2 * unit);
+                let port = Rect::from_center_size(at, vec2(hit, hit));
                 let response = ui.interact(
                     port,
                     ui.id().with(("fx graph port", card_id, id, is_output)),
