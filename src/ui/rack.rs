@@ -4157,7 +4157,7 @@ impl RackPanel {
                     .get(&key)
                     .into_iter()
                     .flat_map(|positions| positions.iter())
-                    .filter(|(node, _)| all_ids.contains(*node) || *node <= 0)
+                    .filter(|(node, _)| all_ids.contains(*node) || **node <= 0)
                     .map(
                         |(&instance_id, position)| crate::song::fx_chains::NodePosition {
                             instance_id,
