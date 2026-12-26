@@ -271,33 +271,18 @@ fn notes(
             (!edges.is_empty()).then_some(edges)
         });
     if let Some(edges) = midi_edges {
-        for &(instrument_id, _) in instruments {
-            let Some(path) = crate::song::fx_chains::midi_path(&edges, instrument_id) else {
-                continue;
-            };
-            let effects = song.channels[channel]
-                .rack
-                .chain(None)
-                .filter(|module| {
-                    (47..=51).contains(&module.type_id) && path.contains(&module.instance_id)
-                })
-                .map(|module| note_effect(song, channel, module, end_beat))
-                .collect::<Result<Vec<_>, _>>()?;
-            let rack = note_rack(song, effects, sample_rate)?;
-            let mut traced = Vec::new();
-            let events = rack
-                .process_events_traced(0.0, end_beat, f64::from(tempo_bpm), &input, &mut traced)
-                .map_err(EngineError::Notes)?;
-            add_traces(traces, channel, traced);
-            note_actions(
-                &events,
-                instrument_id,
-                channel,
-                sample_rate,
-                tempo_bpm,
-                actions,
-            )?;
-        }
+        route_midi(
+            song,
+            channel,
+            &edges,
+            instruments,
+            &input,
+            end_beat,
+            sample_rate,
+            tempo_bpm,
+            actions,
+            traces,
+        )?;
         return Ok(());
     }
     let mut effects = Vec::new();
@@ -329,6 +314,92 @@ fn notes(
             tempo_bpm,
             actions,
         )?;
+    }
+    Ok(())
+}
+
+/// Routes the notes of a MIDI graph (`edges`, from the source `0`) through its note effects and into its instruments. A
+/// node's notes are the merge of all its inputs' notes, so several wires may feed one node; a note effect runs on its
+/// merged notes and passes its result on, and an instrument plays its merged notes. Nodes are visited in wire order
+/// (each only after all its inputs), so the effects run in the order they are wired. Nodes the source does not reach,
+/// or that sit on a cycle, get no notes.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the song's timing and both outputs"
+)]
+fn route_midi(
+    song: &Song,
+    channel: usize,
+    edges: &[honeydew_audio::fx_chain::FxEdge],
+    instruments: &[(i32, InstrumentModule)],
+    input: &[InputNoteEvent],
+    end_beat: f64,
+    sample_rate: f32,
+    tempo_bpm: f32,
+    actions: &mut Vec<ScheduledAction>,
+    traces: &mut Vec<(usize, NoteEffectTrace)>,
+) -> Result<(), EngineError> {
+    // The nodes the source reaches.
+    let mut reached = HashSet::from([0]);
+    let mut frontier = vec![0];
+    while let Some(node) = frontier.pop() {
+        for edge in edges.iter().filter(|edge| edge.from == node) {
+            if reached.insert(edge.to) {
+                frontier.push(edge.to);
+            }
+        }
+    }
+    // Wire order: a node joins once every reached input of it has joined.
+    let mut order: Vec<i32> = Vec::new();
+    let mut done = HashSet::from([0]);
+    loop {
+        let ready = reached
+            .iter()
+            .copied()
+            .filter(|&node| {
+                !done.contains(&node)
+                    && edges.iter().all(|edge| {
+                        let waiting = reached.contains(&edge.from) && !done.contains(&edge.from);
+                        edge.to != node || !waiting
+                    })
+            })
+            .min();
+        let Some(node) = ready else { break };
+        done.insert(node);
+        order.push(node);
+    }
+    let mut streams: HashMap<i32, Vec<InputNoteEvent>> = HashMap::from([(0, input.to_vec())]);
+    for node in order {
+        let mut notes: Vec<InputNoteEvent> = edges
+            .iter()
+            .filter(|edge| edge.to == node)
+            .filter_map(|edge| streams.get(&edge.from))
+            .flatten()
+            .copied()
+            .collect();
+        notes.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+        if instruments.iter().any(|(id, _)| *id == node) {
+            note_actions(&notes, node, channel, sample_rate, tempo_bpm, actions)?;
+            continue;
+        }
+        let Some(module) = song.channels[channel]
+            .rack
+            .get(node)
+            .filter(|module| (47..=51).contains(&module.type_id))
+        else {
+            continue;
+        };
+        let rack = note_rack(
+            song,
+            vec![note_effect(song, channel, module, end_beat)?],
+            sample_rate,
+        )?;
+        let mut traced = Vec::new();
+        let events = rack
+            .process_events_traced(0.0, end_beat, f64::from(tempo_bpm), &notes, &mut traced)
+            .map_err(EngineError::Notes)?;
+        add_traces(traces, channel, traced);
+        streams.insert(node, events);
     }
     Ok(())
 }
