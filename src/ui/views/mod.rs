@@ -733,7 +733,9 @@ impl Slots {
         let mut navs = Vec::new();
         let n = overlays.len();
         // A Patcher page covers the content area, rack included: the rack it opened from is not drawn under it.
-        let patcher_open = overlays.iter().any(|o| matches!(o, Overlay::Patcher { .. }));
+        let patcher_open = overlays
+            .iter()
+            .any(|o| matches!(o, Overlay::Patcher { .. }));
         // The corner buttons, then the floating module windows (0.0.28): in front of the views, the racks and the
         // corner buttons, behind every other overlay (the main menu's file browser, a dialog), drawn after them in the
         // same layer, as behind the browsers and pickers, which are layers above. The overlays they open go on top.
