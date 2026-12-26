@@ -765,7 +765,9 @@ impl Clips {
             marquee.follow(pos, m.u(1.0));
             let region = marquee.region(grid);
             let touched = (blocks.iter()).filter(|(_, rect)| rect.intersects(region));
-            self.set_selection(touched.map(|&(r, _)| r).collect());
+            let picked: Vec<ClipRef> = touched.map(|&(r, _)| r).collect();
+            let caught = !picked.is_empty();
+            self.set_selection(picked);
             if marquee.dragged {
                 paint_marquee(&painter, marquee.drawn(m.u(1.0)), &app.cx);
             }
@@ -781,6 +783,9 @@ impl Clips {
             }
             if down && !multi && !stale {
                 self.marquee = Some(marquee);
+            } else if !down && caught && let Some(p) = pos {
+                // Its release shows the floating row over what it caught, whatever showed before (as the piano roll's).
+                self.row.boxed(p);
             }
         }
         // The floating row over the selected clip or the group, also one scrolled out sideways (the row waits at the
