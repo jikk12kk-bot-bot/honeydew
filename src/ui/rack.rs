@@ -4280,9 +4280,9 @@ impl RackPanel {
                 grid: rect,
                 map: [0.0, 0.0, 1.0, 1.0],
             };
-            if let Some((i, _)) = self
-                .patcher_row
-                .show(ui, "fx patcher row", sel, view, &labels, cx)
+            if let Some((i, _)) =
+                self.patcher_row
+                    .show(ui, "fx patcher row", sel, view, &labels, cx)
             {
                 match labels[i] {
                     "Add module in between" => {
