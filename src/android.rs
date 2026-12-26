@@ -1,5 +1,6 @@
 //! Android's NativeActivity entry point and access to app-private storage and APK assets.
 
+use std::collections::VecDeque;
 use std::ffi::CString;
 use std::io::Read;
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use android_activity::{AndroidApp, ndk::asset::Asset};
 
 use crate::audio_engine::RecordTap;
+use crate::media_notice::{Command, Notice};
 use crate::recording::input::{InputRing, Mic};
 
 static ACTIVITY: Mutex<Option<AndroidApp>> = Mutex::new(None);
@@ -242,6 +244,54 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewService_onStopPressed(
     STOP.store(true, Ordering::Release);
     crate::app::stop_in_background();
     KEEP_OTHER.load(Ordering::Acquire).into()
+}
+
+/// The notification's Play, Pause, seek and Stop, not yet taken by the app ([`take_media_commands`]).
+static MEDIA: Mutex<VecDeque<Command>> = Mutex::new(VecDeque::new());
+
+/// The notification's requests since the last call, in the order they were pressed.
+pub fn take_media_commands() -> Vec<Command> {
+    let mut queue = MEDIA.lock().unwrap_or_else(|p| p.into_inner());
+    queue.drain(..).collect()
+}
+
+/// The notification's button or slider was used: `code` and `value` as [`Command::from_code`] reads them.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewService_onMediaCommand(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    code: jni::sys::jint,
+    value: jni::sys::jlong,
+) {
+    if let Some(command) = Command::from_code(code, value) {
+        MEDIA
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back(command);
+    }
+}
+
+/// Shows `notice` in the background notification (the Activity hands it to the service, which runs only while the
+/// song plays or an export renders in the background). A failure is only logged.
+pub fn show_notice(notice: &Notice) {
+    let asked = with_activity(|env, activity| {
+        let title = env.new_string(notice.title.as_str())?;
+        env.call_method(
+            activity,
+            "updateMedia",
+            "(ZJJLjava/lang/String;)V",
+            &[
+                notice.playing.into(),
+                i64::try_from(notice.position_ms).unwrap_or(i64::MAX).into(),
+                i64::try_from(notice.duration_ms).unwrap_or(i64::MAX).into(),
+                jni::objects::JValue::Object(title.as_ref()),
+            ],
+        )
+        .map(drop)
+    });
+    if let Err(err) = asked {
+        eprintln!("media notification not updated: {err}");
+    }
 }
 
 /// The screen's keep-on flag as last asked: 0 off, 1 on, 2 not asked yet.

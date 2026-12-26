@@ -19,6 +19,7 @@ pub mod icons;
 #[cfg(target_os = "ios")]
 pub mod ios;
 pub mod keymap;
+pub mod media_notice;
 pub mod metrics;
 pub mod midi;
 pub mod panels;

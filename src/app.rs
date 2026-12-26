@@ -42,6 +42,8 @@ pub(crate) mod auto_record;
 pub(crate) mod automation;
 #[cfg(not(target_arch = "wasm32"))]
 mod control;
+#[cfg(target_os = "android")]
+mod media;
 /// MCP's address for SETTINGS ([`control::mcp_url`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub use control::mcp_url;
@@ -2322,15 +2324,16 @@ impl eframe::App for HoneydewApp {
 }
 
 impl HoneydewApp {
-    /// The background notification's Stop was pressed (`android::take_stop`): the transport stops as a frame's Stop
-    /// does. Each frame's start runs it, and the notification itself while no frame runs
-    /// ([`control::stop_in_background`]).
+    /// The background notification's requests and Stop (`android::take_stop`): the transport stops as a frame's Stop
+    /// does, and the playhead is kept for the project's next open. Each frame's start runs it, and the notification
+    /// itself while no frame runs ([`control::stop_in_background`]). Then the notification shows the transport.
     #[cfg(target_os = "android")]
     fn notification_stop(&mut self) {
-        if crate::android::take_stop() && self.main_screen.playing {
-            self.main_screen.playing = false;
-            self.audio.send(AudioCommand::Stop);
+        self.media_start();
+        if crate::android::take_stop() {
+            self.media_stop();
         }
+        self.media_show();
     }
 
     /// [`eframe::App::on_exit`].
@@ -2921,6 +2924,8 @@ impl HoneydewApp {
         // As drawn: the channel indices the bound controls' touches name.
         let add_automation = self.take_touches();
         let tick = snapshot.as_ref().map_or(0, |s| s.transport_tick);
+        #[cfg(target_os = "android")]
+        self.media_track(tick);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(at) = self.control_frame(tick) {
             actions.seek = Some(at);

@@ -225,6 +225,12 @@ public final class HoneydewActivity extends NativeActivity {
         onInterrupted();
     }
 
+    // The transport for the background media notification (`android::show_notice`): HoneydewService shows it while it
+    // runs, which is while the song plays or an export renders in the background.
+    public void updateMedia(boolean playing, long position, long duration, String title) {
+        HoneydewService.update(playing, position, duration, title);
+    }
+
     // HoneydewService was started by the last onPause.
     private boolean inBackground;
 
