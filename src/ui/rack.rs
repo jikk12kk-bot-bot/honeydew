@@ -1613,6 +1613,63 @@ struct Drag {
 /// How many frames a kept rack scroll waits for the rack to grow to it ([`RackPanel::restore`]).
 const RESTORE_FRAMES: u8 = 10;
 
+/// One item of the Patcher's selection: an effect, or a wire from one node to another (`0` the input, `-1` the output).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PatchSel {
+    Node(i32),
+    Wire(i32, i32),
+}
+
+/// A Patcher selection action for the page to run: `op` is the floating row's label, `nodes` the selected effects and
+/// `wires` the selected wires.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PatchRequest {
+    pub op: &'static str,
+    pub nodes: Vec<i32>,
+    pub wires: Vec<(i32, i32)>,
+}
+
+/// Toggles `item` in the Patcher's selection.
+fn toggle_selected(selection: &mut Vec<PatchSel>, item: PatchSel) {
+    match selection.iter().position(|s| *s == item) {
+        Some(at) => {
+            selection.remove(at);
+        }
+        None => selection.push(item),
+    }
+}
+
+/// Whether node `id` of `rack` is an audio effect a Patcher copies: not a nested FX Chain.
+fn is_audio_effect(rack: &Rack, id: i32) -> bool {
+    rack.get(id).is_some_and(|module| {
+        module.type_id != honeydew_audio::fx_chain::FX_CHAIN
+            && crate::song::fx_chains::audio_effect(module.type_id)
+    })
+}
+
+/// Pastes `modules` in series at the end of FX Chain `chain`, before its output: the chain's last wire is bridged to
+/// them, in order.
+fn paste_chain_end(rack: &mut Rack, chain: i32, modules: &[ModuleInstance]) {
+    if modules.is_empty() {
+        return;
+    }
+    let mut edges = crate::song::fx_chains::audio_edges(rack, chain);
+    let Some(last) = edges.iter().position(|edge| edge.to == -1) else {
+        return;
+    };
+    let mut previous = edges.remove(last).from;
+    for module in modules {
+        let id = paste_module(rack, module, InsertAt::Into(chain));
+        edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: id });
+        previous = id;
+    }
+    edges.push(honeydew_audio::fx_chain::FxEdge {
+        from: previous,
+        to: -1,
+    });
+    crate::song::fx_chains::set_audio_edges(rack, chain, &edges);
+}
+
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
 #[derive(Debug, Default)]
 pub struct RackPanel {
@@ -1740,8 +1797,18 @@ pub struct RackPanel {
     patcher_positions: HashMap<(usize, i32), HashMap<i32, Pos2>>,
     /// Each Patcher canvas's zoom and pan (points), by channel and chain, for this UI session.
     patcher_views: HashMap<(usize, i32), (f32, eframe::egui::Vec2)>,
-    /// The wire whose long-press menu is open: its from and to node ids.
-    patcher_wire_menu: Option<(i32, i32)>,
+    /// The Patcher's selection: the effects and wires a tap or long press picked, which the floating row acts on.
+    patcher_sel: Vec<PatchSel>,
+    /// The Patcher's floating row over its selection, the piano roll's `Copy · Delete · Duplicate` row.
+    patcher_row: crate::ui::clips::FloatingRow,
+    /// The copied effects, in order, for `Paste`.
+    patcher_clip: Vec<ModuleInstance>,
+    /// Where a long press on empty canvas opened `Paste`.
+    patcher_paste: Option<Pos2>,
+    /// A long press on the canvas is being held, so it is not also a tap.
+    patcher_long: bool,
+    /// The selection action the page runs against the rack after the canvas.
+    patcher_request: Option<PatchRequest>,
     /// A wire's `Insert module here`, which the page hands to the Modules browser.
     patcher_insert: Option<InsertAt>,
     /// Each plugin card's page and editor error, by channel index and instance id.
@@ -3648,6 +3715,13 @@ impl RackPanel {
             return actions;
         }
 
+        if let Some(request) = self.patcher_request.take()
+            && self.run_patch_request(channel, chain, request)
+        {
+            actions.settings = true;
+            actions.replace_song = true;
+        }
+
         let inspect_top = graph.bottom() + u * 0.45;
         let selected = self.patcher_inspect.and_then(|(parent, id)| {
             (parent == chain
@@ -3689,6 +3763,54 @@ impl RackPanel {
             );
         }
         actions
+    }
+
+    /// Runs a Patcher selection action on FX Chain `chain` of `channel`'s rack: `Copy` keeps the effects, `Delete` removes
+    /// them and their wires, `Duplicate` and `Paste` add copies in series before the output. True when the rack changed.
+    fn run_patch_request(
+        &mut self,
+        channel: &mut Channel,
+        chain: i32,
+        request: PatchRequest,
+    ) -> bool {
+        let rack = &mut channel.rack;
+        match request.op {
+            "Copy" | "Duplicate" => {
+                let mut nodes = request.nodes.clone();
+                for &(from, to) in &request.wires {
+                    for id in [from, to] {
+                        if id > 0 && !nodes.contains(&id) {
+                            nodes.push(id);
+                        }
+                    }
+                }
+                nodes.retain(|&id| is_audio_effect(rack, id));
+                nodes.sort_by_key(|&id| rack.index_of(id));
+                let copies: Vec<ModuleInstance> =
+                    nodes.iter().filter_map(|&id| rack.get(id).cloned()).collect();
+                if request.op == "Copy" {
+                    self.patcher_clip = copies;
+                    false
+                } else {
+                    paste_chain_end(rack, chain, &copies);
+                    self.patcher_sel.clear();
+                    true
+                }
+            }
+            "Delete" => {
+                crate::song::fx_chains::delete_nodes(rack, chain, &request.nodes, &request.wires);
+                self.patcher_sel.clear();
+                true
+            }
+            "Paste" => {
+                let copies = self.patcher_clip.clone();
+                paste_chain_end(rack, chain, &copies);
+                self.patcher_paste = None;
+                self.patcher_sel.clear();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Patcher-style graph editor for an FX Chain: drag wires between ports or tap output then input.
@@ -3847,7 +3969,9 @@ impl RackPanel {
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
-                let wire = if wire_is_midi(edge.from, edge.to) {
+                let wire = if self.patcher_sel.contains(&PatchSel::Wire(edge.from, edge.to)) {
+                    colors.accent.to_color32()
+                } else if wire_is_midi(edge.from, edge.to) {
                     midi_color
                 } else {
                     muted
@@ -3870,7 +3994,8 @@ impl RackPanel {
         let mut requested_wire = None;
         let card_id = module.instance_id;
         for (id, node_rect) in nodes.iter().copied() {
-            let selected = self.patcher_pick == Some(id);
+            let selected =
+                self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
             painter.rect_filled(
                 node_rect,
                 4.0,
@@ -3929,6 +4054,7 @@ impl RackPanel {
                 None,
             );
             if body.clicked() && id > 0 {
+                toggle_selected(&mut self.patcher_sel, PatchSel::Node(id));
                 self.patcher_inspect = Some((card_id, id));
             }
             if id > 0 && body.drag_started() {
@@ -4031,67 +4157,139 @@ impl RackPanel {
                 }
             }
         }
-        // A long press on a wire (within a few points of it) opens its menu.
-        if self.patcher_wire_menu.is_none()
-            && background.is_pointer_button_down_on()
-            && !background.dragged()
-            && let Some(press) = ui.input(|input| input.pointer.press_start_time())
-            && let Some(pointer) = ui.input(|input| input.pointer.interact_pos())
-            && ui.input(|input| input.time) - press >= 0.5
-        {
-            let near = edges.iter().find(|edge| {
-                match (port_center(edge.from, true), port_center(edge.to, false)) {
+        // The selection, as the piano roll's: a tap toggles a wire or effect in it and a tap on empty canvas clears it. A
+        // long press does the same for a wire, or on empty canvas opens `Paste`. The floating row acts on it.
+        self.patcher_sel.retain(|item| match item {
+            PatchSel::Node(id) => all_ids.contains(id),
+            PatchSel::Wire(from, to) => edges.iter().any(|e| e.from == *from && e.to == *to),
+        });
+        let near_wire = |pointer: Pos2| {
+            edges
+                .iter()
+                .find(|edge| match (port_center(edge.from, true), port_center(edge.to, false)) {
                     (Some(a), Some(b)) => {
                         let (ab, ap) = (b - a, pointer - a);
                         let t = (ap.dot(ab) / ab.length_sq().max(1.0)).clamp(0.0, 1.0);
                         (a + ab * t).distance(pointer) <= 8.0
                     }
                     _ => false,
-                }
-            });
-            if let Some(edge) = near {
-                self.patcher_wire_menu = Some((edge.from, edge.to));
-            }
-        }
-        if self.patcher_wire_menu.is_some() && background.is_pointer_button_down_on() {
-            ui.ctx().request_repaint();
-        }
-        if let Some((from, to)) = self.patcher_wire_menu
-            && edges.iter().any(|edge| edge.from == from && edge.to == to)
+                })
+                .map(|edge| PatchSel::Wire(edge.from, edge.to))
+        };
+        let down = background.is_pointer_button_down_on();
+        let pointer = ui.input(|input| input.pointer.interact_pos());
+        if down
+            && !background.dragged()
+            && let Some(press) = ui.input(|input| input.pointer.press_start_time())
+            && ui.input(|input| input.time) - press >= 0.5
         {
-            let at = ui
-                .input(|input| input.pointer.interact_pos())
-                .unwrap_or(rect.center());
-            let mut close = false;
-            let insert = !wire_is_midi(from, to);
-            eframe::egui::Window::new("Wire")
-                .id(ui.id().with(("fx wire menu", module.instance_id)))
-                .title_bar(false)
-                .collapsible(false)
-                .resizable(false)
-                .fixed_pos(at)
-                .show(ui.ctx(), |ui| {
-                    if insert && ui.button("Insert module here").clicked() {
-                        self.patcher_insert = Some(InsertAt::Between {
-                            chain: card_id,
-                            from,
-                            to,
-                        });
-                        close = true;
+            ui.ctx().request_repaint();
+            if !self.patcher_long
+                && let Some(at) = pointer
+            {
+                self.patcher_long = true;
+                match near_wire(at) {
+                    Some(item) => toggle_selected(&mut self.patcher_sel, item),
+                    None => {
+                        self.patcher_sel.clear();
+                        self.patcher_paste = Some(at);
                     }
-                    if ui.button("Delete wire").clicked() {
-                        requested_wire = Some((from, to));
-                        close = true;
-                    }
-                    if ui.button("Close").clicked() {
-                        close = true;
-                    }
-                });
-            if close {
-                self.patcher_wire_menu = None;
+                }
             }
+        }
+        if !down {
+            let long = std::mem::take(&mut self.patcher_long);
+            if background.clicked()
+                && !long
+                && let Some(at) = pointer
+            {
+                match near_wire(at) {
+                    Some(item) => toggle_selected(&mut self.patcher_sel, item),
+                    None => {
+                        self.patcher_sel.clear();
+                        self.patcher_paste = None;
+                    }
+                }
+            }
+        }
+        let selected_nodes: Vec<i32> = (self.patcher_sel.iter())
+            .filter_map(|item| match item {
+                PatchSel::Node(id) => Some(*id),
+                PatchSel::Wire(..) => None,
+            })
+            .collect();
+        let selected_wires: Vec<(i32, i32)> = (self.patcher_sel.iter())
+            .filter_map(|item| match item {
+                PatchSel::Wire(from, to) => Some((*from, *to)),
+                PatchSel::Node(_) => None,
+            })
+            .collect();
+        let mut bounds: Option<Rect> = None;
+        for item in &self.patcher_sel {
+            let around = match *item {
+                PatchSel::Node(id) => nodes.iter().find(|(n, _)| *n == id).map(|(_, r)| *r),
+                PatchSel::Wire(from, to) => {
+                    match (port_center(from, true), port_center(to, false)) {
+                        (Some(a), Some(b)) => Some(Rect::from_two_pos(a, b).expand(4.0)),
+                        _ => None,
+                    }
+                }
+            };
+            bounds = match (bounds, around) {
+                (Some(x), Some(y)) => Some(x.union(y)),
+                (None, y) => y,
+                (x, None) => x,
+            };
+        }
+        let only_wires = !self.patcher_sel.is_empty()
+            && self.patcher_sel.iter().all(|item| matches!(item, PatchSel::Wire(..)));
+        let labels: Vec<&str> = if self.patcher_sel.is_empty() {
+            match self.patcher_paste {
+                Some(_) if !self.patcher_clip.is_empty() => vec!["Paste"],
+                _ => Vec::new(),
+            }
+        } else if only_wires && selected_wires.len() == 1 {
+            vec!["Copy", "Delete", "Duplicate", "Add module in between"]
         } else {
-            self.patcher_wire_menu = None;
+            vec!["Copy", "Delete", "Duplicate"]
+        };
+        if !labels.is_empty() {
+            let anchor = bounds.or_else(|| {
+                self.patcher_paste
+                    .map(|at| Rect::from_min_size(at, vec2(1.0, 1.0)))
+            });
+            let sel = anchor.map(|rect| crate::ui::clips::Selection {
+                rect,
+                one_row: false,
+                handles: &[],
+            });
+            let view = crate::ui::clips::GridView {
+                grid: rect,
+                map: [0.0, 0.0, 1.0, 1.0],
+            };
+            if let Some((i, _)) = self
+                .patcher_row
+                .show(ui, "fx patcher row", sel, view, &labels, cx)
+            {
+                match labels[i] {
+                    "Add module in between" => {
+                        if let Some(&(from, to)) = selected_wires.first() {
+                            self.patcher_insert = Some(InsertAt::Between {
+                                chain: card_id,
+                                from,
+                                to,
+                            });
+                        }
+                    }
+                    op => {
+                        self.patcher_request = Some(PatchRequest {
+                            op,
+                            nodes: selected_nodes,
+                            wires: selected_wires,
+                        });
+                    }
+                }
+            }
         }
         if let Some((from, to)) = requested_wire
             && !cross_kind(from, to)

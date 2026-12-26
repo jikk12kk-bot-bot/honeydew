@@ -176,6 +176,68 @@ pub fn insert_between(
     store_graph(blob, &edges);
 }
 
+/// The serial wiring of `members`: the input, each in rack order, then the output.
+fn serial_edges(members: &[i32]) -> Vec<honeydew_audio::fx_chain::FxEdge> {
+    let mut edges = Vec::with_capacity(members.len() + 1);
+    let mut previous = 0;
+    for &id in members {
+        edges.push(honeydew_audio::fx_chain::FxEdge {
+            from: previous,
+            to: id,
+        });
+        previous = id;
+    }
+    edges.push(honeydew_audio::fx_chain::FxEdge {
+        from: previous,
+        to: -1,
+    });
+    edges
+}
+
+/// The audio wiring of FX Chain `chain`: its saved graph, or its serial one when none is saved or it is stale.
+pub fn audio_edges(rack: &Rack, chain: i32) -> Vec<honeydew_audio::fx_chain::FxEdge> {
+    let members = graph_members(rack, chain);
+    let edges = graph(rack.get(chain).and_then(|m| m.file.custom_data.as_deref()));
+    let valid = edges.iter().all(|edge| {
+        (edge.from == 0 || members.contains(&edge.from))
+            && (edge.to == -1 || members.contains(&edge.to))
+    });
+    if edges.is_empty() || !valid {
+        return serial_edges(&members);
+    }
+    edges
+}
+
+/// Saves `edges` as FX Chain `chain`'s audio wiring, keeping its MIDI wiring.
+pub fn set_audio_edges(rack: &mut Rack, chain: i32, edges: &[honeydew_audio::fx_chain::FxEdge]) {
+    if let Some(module) = rack.get_mut(chain) {
+        store_graph(&mut module.file.custom_data, edges);
+    }
+}
+
+/// Deletes the audio nodes `nodes` and the wires `wires` of FX Chain `chain`. A deleted node's input and output wires
+/// are bridged, so the signal passes it by.
+pub fn delete_nodes(rack: &mut Rack, chain: i32, nodes: &[i32], wires: &[(i32, i32)]) {
+    let mut edges = audio_edges(rack, chain);
+    edges.retain(|edge| !wires.contains(&(edge.from, edge.to)));
+    for &node in nodes {
+        let inputs: Vec<i32> = edges.iter().filter(|e| e.to == node).map(|e| e.from).collect();
+        let outputs: Vec<i32> = edges.iter().filter(|e| e.from == node).map(|e| e.to).collect();
+        edges.retain(|edge| edge.from != node && edge.to != node);
+        for &from in &inputs {
+            for &to in &outputs {
+                if !edges.iter().any(|edge| edge.from == from && edge.to == to) {
+                    edges.push(honeydew_audio::fx_chain::FxEdge { from, to });
+                }
+            }
+        }
+    }
+    for &node in nodes {
+        rack.remove(node);
+    }
+    set_audio_edges(rack, chain, &edges);
+}
+
 /// Reads valid saved node positions; malformed coordinates are ignored.
 pub fn graph_positions(blob: Option<&[u8]>) -> Vec<NodePosition> {
     let Some(bytes) = blob.and_then(|blob| payload(blob, LAYOUT_TAG, 12)) else {
