@@ -1791,6 +1791,7 @@ impl HoneydewApp {
         if recording && !retapped {
             let tempo = self.audio.engine_tempo(&self.song);
             let polled = recorder.poll(&self.song, tempo);
+            recorder.reserve_lanes(&mut self.song);
             if !recorder.full() {
                 return self.record_error(polled);
             }

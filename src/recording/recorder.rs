@@ -115,6 +115,8 @@ pub struct Recorder {
     start: Option<u64>,
     /// A source's ports of the frames written, reused.
     columns: Vec<f32>,
+    /// The lanes [`Self::reserve_lanes`] added for the takes, each with its channel id: stop removes those left empty.
+    reserved: Vec<(i32, usize)>,
 }
 
 impl Recorder {
@@ -147,6 +149,7 @@ impl Recorder {
             full: false,
             start: None,
             columns: Vec::new(),
+            reserved: Vec::new(),
         }
     }
 
@@ -309,6 +312,20 @@ impl Recorder {
         closed
     }
 
+    /// Adds the audio lanes the takes record on that the song does not have yet, as a MIDI take makes its track when it
+    /// starts: each take shows on its track while it records. Stop keeps the lanes that get a clip and removes the rest.
+    pub fn reserve_lanes(&mut self, song: &mut Song) {
+        for take in &self.takes {
+            let Some(channel) = song.channels.iter_mut().find(|c| c.id == take.channel_id) else {
+                continue;
+            };
+            while channel.new_lane_index() <= take.lane {
+                let at = channel.add_lane(LaneKind::Audio);
+                self.reserved.push((take.channel_id, at));
+            }
+        }
+    }
+
     /// Stops: disarms the tap, takes what it holds, closes every file and adds each take's clip to `song`, in take
     /// order, on the lane picked again with the song as it is now. The clip starts at the take's start; its sample is
     /// The file, named after it; its length is frames·tempo/(rate·60·pitch ratio) at the song's tempo now, which a
@@ -378,6 +395,7 @@ impl Recorder {
                 empty_new_lanes.push((take.channel_id, at));
             }
         }
+        empty_new_lanes.extend(self.reserved.drain(..));
         empty_new_lanes.sort_unstable();
         empty_new_lanes.dedup();
         for (channel_id, lane) in empty_new_lanes.into_iter().rev() {
@@ -426,7 +444,10 @@ fn ticks_at(tempo: f64, rate: u32, frames: u64) -> f64 {
 /// A new audio lane, the first after the channel's last lane that is no automation lane. `pending`: the takes not in
 /// The song yet, as (lane, start, end ticks); they keep their lanes busy as clips do, new lanes included.
 fn pick_lane(channel: &Channel, start: u64, pending: &[(usize, u64, f64)]) -> usize {
-    let covers = |from: f64, to: f64| from <= start as f64 && (start as f64) < to;
+    // A take starting within a beat before another ends is a continuation of it, not an overlap: a take starts where
+    // the last one stopped, and a clip's end is rounded by its frames.
+    let slack = f64::from(PPQ);
+    let covers = |from: f64, to: f64| from <= start as f64 && (start as f64) < to - slack;
     let first_new = channel.new_lane_index();
     let usable = |i: usize| match channel.lanes.get(i).filter(|_| i < first_new) {
         Some(lane) => {
@@ -770,10 +791,12 @@ mod tests {
         // Lane 0 is busy at 256 and free from 512 on; lane 1 is free.
         assert_eq!(pick_lane(&channel, 256, &[]), 1);
         assert_eq!(pick_lane(&channel, 512, &[]), 0);
+        // A start within a beat of lane 0's end continues it, so lane 0 is still free there.
+        assert_eq!(pick_lane(&channel, 400, &[]), 0);
         // A take not in the song yet keeps its lane busy, and a new lane goes before the automation lane.
-        assert_eq!(pick_lane(&channel, 256, &[(1, 100, 300.0)]), 2);
+        assert_eq!(pick_lane(&channel, 256, &[(1, 100, 500.0)]), 2);
         assert_eq!(
-            pick_lane(&channel, 256, &[(1, 100, 300.0), (2, 256, 257.0)]),
+            pick_lane(&channel, 256, &[(1, 100, 500.0), (2, 256, 600.0)]),
             3
         );
         assert_eq!(pick_lane(&channel, 300, &[(1, 100, 300.0)]), 1);
