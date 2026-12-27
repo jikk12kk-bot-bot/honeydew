@@ -364,7 +364,10 @@ impl Navigation {
     pub fn apply_from(&mut self, index: usize, nav: Nav, song: &Song) {
         // One Patcher at a time: a request to open another while one is open is dropped.
         if let Nav::Open(Overlay::Patcher { .. }) = nav
-            && self.overlays.iter().any(|o| matches!(o, Overlay::Patcher { .. }))
+            && self
+                .overlays
+                .iter()
+                .any(|o| matches!(o, Overlay::Patcher { .. }))
         {
             return;
         }
