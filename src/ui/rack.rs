@@ -4009,10 +4009,9 @@ impl RackPanel {
         let w = (6.0 * unit).min(rect.width() * 0.45);
         let h = 3.4 * unit;
         let top = rect.top() + 1.35 * unit;
-        let travel = vec2(
-            (rect.width() - w).max(0.0),
-            (rect.bottom() - top - h).max(0.0),
-        );
+        // A fixed canvas, anchored at the top left like the playlist: the nodes do not move when the view resizes (the
+        // keyboard opening or closing), and zoom and pan move over them.
+        let travel = vec2(40.0 * unit, 26.0 * unit);
         let key = (self.channel, module.instance_id);
         let positions = self.patcher_positions.entry(key).or_insert_with(|| {
             crate::song::fx_chains::graph_positions(module.file.custom_data.as_deref())

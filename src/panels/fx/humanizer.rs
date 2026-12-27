@@ -50,6 +50,7 @@ pub fn panel() -> Option<Panel> {
                 button(NEW, "New seed", false)
                     .p(NEW_SEED)
                     .momentary()
+                    .no_menu()
                     .h(Size::U(1.25)),
                 toggle(18, "Vary each loop").p(16).value_text(),
             ])

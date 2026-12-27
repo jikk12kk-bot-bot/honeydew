@@ -42,6 +42,7 @@ fn control(id: u32, widget: Widget, label: &'static str) -> Part {
         y_param: None,
         value_text: false,
         hide_value: false,
+        no_menu: false,
         font: None,
         align: Align2::LEFT_CENTER,
         ink: Ink::Channel,
@@ -224,6 +225,11 @@ impl Part {
     /// No value strip under a slider (its scale's own labels already read it).
     pub fn hide_value(self) -> Self {
         self.with_leaf(|l| l.hide_value = true)
+    }
+
+    /// No parameter menu: a long press does nothing on it.
+    pub fn no_menu(self) -> Self {
+        self.with_leaf(|l| l.no_menu = true)
     }
 
     pub fn font(self, font: FontSize) -> Self {

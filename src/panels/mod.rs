@@ -283,6 +283,8 @@ pub struct Leaf {
     pub value_text: bool,
     /// A slider with no value strip: its scale's own labels already say where it sits (the Pitcher 2's `Speed`).
     pub hide_value: bool,
+    /// No parameter menu at all, so a long press does nothing (a momentary button whose release is its action).
+    pub no_menu: bool,
     /// The label's font, a text control's, a button's text; `None` is the widget's own: FontSize 1 for labels and text
     /// controls, FontSize 2 for button text, text toggles and right-label toggles.
     pub font: Option<FontSize>,
@@ -756,9 +758,12 @@ pub fn show(
             bipolar: is_bipolar(leaf, pspec),
             column_len: leaf.column_len,
             disabled_items: leaf.disabled_items,
-            menu: match leaf.param.filter(|_| bound) {
-                Some(p) => ParamMenu::bound(links::has(&linked, module.instance_id, p as i32)),
-                None => ParamMenu::Unbound,
+            menu: match (leaf.no_menu, leaf.param.filter(|_| bound)) {
+                (true, _) => ParamMenu::Off,
+                (false, Some(p)) => {
+                    ParamMenu::bound(links::has(&linked, module.instance_id, p as i32))
+                }
+                (false, None) => ParamMenu::Unbound,
             },
             fine_tune: bound && pspec.is_some_and(fine_tune::module_param),
             ..Control::new(id, rect, &label, ink, reset)
