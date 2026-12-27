@@ -3966,7 +3966,6 @@ impl RackPanel {
             .chain(std::iter::once(-1))
         {
             let normalized = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
-            let normalized = pos2(normalized.x.clamp(0.0, 1.0), normalized.y.clamp(0.0, 1.0));
             // INPUT and OUTPUT are dots of 1.6 U; an effect is a card of w × h.
             let size = if id <= 0 {
                 vec2(1.6 * unit, 1.6 * unit)
@@ -4182,10 +4181,7 @@ impl RackPanel {
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
                     for mover in movers {
                         let at = saved.entry(mover).or_insert(pos2(0.5, 0.5));
-                        *at = pos2(
-                            (at.x + step.x).clamp(0.0, 1.0),
-                            (at.y + step.y).clamp(0.0, 1.0),
-                        );
+                        *at = pos2(at.x + step.x, at.y + step.y);
                     }
                 }
                 ui.ctx().request_repaint();
