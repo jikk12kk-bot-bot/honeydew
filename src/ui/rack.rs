@@ -3828,14 +3828,7 @@ impl RackPanel {
     /// Swipe-select: a swipe right on a card's header (before its long press, so the reorder is not touched) selects the
     /// card; with the finger still down, the cards its finger passes are selected too, and held in the view's top or
     /// bottom band the rack scrolls toward that edge (the further in, the faster, as the reorder does).
-    fn swipe_select(
-        &mut self,
-        ui: &Ui,
-        m: &Metrics,
-        id: i32,
-        card: Rect,
-        header: gesture::Press,
-    ) {
+    fn swipe_select(&mut self, ui: &Ui, m: &Metrics, id: i32, card: Rect, header: gesture::Press) {
         let (origin, pos, down) = ui.input(|i| {
             (
                 i.pointer.press_origin(),
