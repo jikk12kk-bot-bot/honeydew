@@ -469,6 +469,29 @@ pub fn collapse_tab(rack: Rect, u: f32, tab_y: f32) -> Rect {
     )
 }
 
+/// What a patcher port carries: MIDI (a triangle), audio (a square), or either (a circle: the chain's INPUT and OUTPUT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PortKind {
+    Midi,
+    Audio,
+    Either,
+}
+
+/// Draws a port of `kind` at `at`, radius `r`: a triangle pointing right (into the node on an input, out of it on an
+/// output), a square, or a circle.
+fn draw_port(painter: &Painter, at: Pos2, r: f32, kind: PortKind, color: Color32) {
+    match kind {
+        PortKind::Either => painter.circle_filled(at, r, color),
+        PortKind::Audio => {
+            painter.rect_filled(Rect::from_center_size(at, vec2(r, r) * 1.8), 0.0, color)
+        }
+        PortKind::Midi => {
+            let points = vec![at + vec2(-r, -r), at + vec2(-r, r), at + vec2(r, 0.0)];
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+    }
+}
+
 /// The y range of `rack` (px) in points.
 fn rect_y(rack: Rect, ppp: f32) -> Rangef {
     Rangef::new(rack.top() / ppp, rack.bottom() / ppp)
@@ -4029,10 +4052,7 @@ impl RackPanel {
             // Small, so the dots read as ports (0.24 U radius, 0.48 U across).
             let port_radius = 0.24 * unit;
             if id > 0 {
-                // An effect is a card: a header with its name and the fine-tune button, the body below it.
-                let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
-                let header =
-                    Rect::from_min_size(node_rect.left_top(), vec2(node_rect.width(), header_h));
+                // A plain box with its name in the middle; its ports sit on its edges, and the fine-tune button is its corner.
                 painter.rect_filled(
                     node_rect,
                     corner,
@@ -4048,7 +4068,6 @@ impl RackPanel {
                     Stroke::new(1.0, if selected { accent } else { muted }),
                     StrokeKind::Inside,
                 );
-                painter.rect_filled(header, corner, accent.gamma_multiply(0.22));
                 let name = members
                     .iter()
                     .find(|(node, _)| *node == id)
@@ -4060,28 +4079,34 @@ impl RackPanel {
                     short
                 };
                 painter.text(
-                    pos2(header.left() + 0.5 * unit, header.center().y),
-                    Align2::LEFT_CENTER,
+                    node_rect.center(),
+                    Align2::CENTER_CENTER,
                     label,
                     cx.m.font_id(FontSize::Pt10),
                     text,
-                );
-                painter.text(
-                    pos2(node_rect.center().x, node_rect.bottom() - 0.6 * unit),
-                    Align2::CENTER_CENTER,
-                    "Tap to select · drag to move",
-                    cx.m.font_id(FontSize::Pt8),
-                    muted,
                 );
             }
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
             let port_color = if is_midi(id) { midi_color } else { accent };
+            // The ports' kinds: a triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT). A
+            // node's output is MIDI when it feeds a MIDI node.
+            let feeds_midi = midi_edges.iter().any(|e| e.from == id && e.to > 0 && is_midi(e.to));
+            let in_kind = match id {
+                -1 => PortKind::Either,
+                _ if is_midi(id) => PortKind::Midi,
+                _ => PortKind::Audio,
+            };
+            let out_kind = match id {
+                0 => PortKind::Either,
+                _ if is_midi(id) && feeds_midi => PortKind::Midi,
+                _ => PortKind::Audio,
+            };
             if id != 0 {
-                painter.circle_filled(in_port, port_radius, port_color);
+                draw_port(&painter, in_port, port_radius, in_kind, port_color);
             }
             if id != -1 {
-                painter.circle_filled(out_port, port_radius, port_color);
+                draw_port(&painter, out_port, port_radius, out_kind, port_color);
             }
             // INPUT and OUTPUT are only their dot, labelled beside it: `Input ○` and `○ Output`.
             let label_gap = 0.4 * unit;

@@ -2028,8 +2028,10 @@ impl StepSeqView {
             marquee.follow(pos, l.u);
             // Its touch-down unclamped: an edge scroll ([`Self::box_edge_scroll`]) may have taken it off the grid,
             // and the steps it started on stay in the box.
+            // Not clamped to the grid: a box dragged past the visible rows or steps still takes them (the rows and steps
+            // it reaches, out of view too).
             let region = match marquee.dragged {
-                true => Rect::from_two_pos(marquee.from, l.grid().clamp(marquee.to)),
+                true => Rect::from_two_pos(marquee.from, marquee.to),
                 false => marquee.region(l.grid()),
             };
             // Rows by the cells the box's corners are in; steps by every step the free box overlaps (as the piano
