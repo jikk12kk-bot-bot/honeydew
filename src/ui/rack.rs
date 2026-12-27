@@ -481,9 +481,11 @@ enum PortKind {
 /// output), a square, or a circle.
 fn draw_port(painter: &Painter, at: Pos2, r: f32, kind: PortKind, color: Color32) {
     match kind {
-        PortKind::Either => painter.circle_filled(at, r, color),
+        PortKind::Either => {
+            painter.circle_filled(at, r, color);
+        }
         PortKind::Audio => {
-            painter.rect_filled(Rect::from_center_size(at, vec2(r, r) * 1.8), 0.0, color)
+            painter.rect_filled(Rect::from_center_size(at, vec2(r, r) * 1.8), 0.0, color);
         }
         PortKind::Midi => {
             let points = vec![at + vec2(-r, -r), at + vec2(-r, r), at + vec2(r, 0.0)];
