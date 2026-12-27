@@ -3707,7 +3707,10 @@ impl RackPanel {
     }
 
     /// The standalone Patcher page: app-themed navigation, a spacious graph, and a single selected-node inspector.
-    #[allow(dead_code, reason = "the Patcher is drawn in the editor slot by its overlay")]
+    #[allow(
+        dead_code,
+        reason = "the Patcher is drawn in the editor slot by its overlay"
+    )]
     fn show_patcher_page(
         &mut self,
         ui: &mut Ui,
