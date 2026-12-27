@@ -4566,7 +4566,11 @@ impl RackPanel {
                 honeydew_audio::fx_chain::toggle_edge(&midi_node_ids, &mut midi_edges, from, to)
             } else {
                 // An instrument's audio is what the chain takes in (INPUT), so its audio wire is stored from INPUT.
-                let from = if instrument_ids.contains(&from) { 0 } else { from };
+                let from = if instrument_ids.contains(&from) {
+                    0
+                } else {
+                    from
+                };
                 honeydew_audio::fx_chain::toggle_edge(&audio_graph_ids, &mut audio_edges, from, to)
             };
             if changed {
