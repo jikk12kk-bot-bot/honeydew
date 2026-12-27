@@ -511,4 +511,35 @@ mod tests {
         chain.begin(&input, &input, 3);
         assert_eq!(chain.dry(0).0, 6.0);
     }
+
+    /// A node whose output reaches no OUTPUT is silent in it: the signal flows only along paths to OUTPUT, so a
+    /// dead-end branch (a module nothing wires on to the output) adds nothing, and what runs below it gets nothing.
+    #[test]
+    fn a_dead_end_branch_adds_nothing_to_the_output() {
+        let mut chain = ChainState::new();
+        // Input -> 10 -> OUTPUT, and 10 -> 20, which goes nowhere. 20 doubles what it is given.
+        let edges = [
+            FxEdge { from: 0, to: 10 },
+            FxEdge { from: 10, to: -1 },
+            FxEdge { from: 10, to: 20 },
+        ];
+        chain.set_graph(&[10, 20], &edges);
+        let (left, right) = (vec![1.0f32; 4], vec![1.0f32; 4]);
+        for id in chain.graph_members().to_vec() {
+            let gain = if id == 20 { 2.0 } else { 1.0 };
+            chain.graph_input(id, [&left[..], &right[..]]);
+            for side in chain.graph_work_mut() {
+                side[..4].iter_mut().for_each(|s| *s *= gain);
+            }
+            let [work_left, work_right] = {
+                let work = chain.graph_work();
+                [work[0][..4].to_vec(), work[1][..4].to_vec()]
+            };
+            chain.graph_store(id, [&work_left[..], &work_right[..]]);
+        }
+        let (mut out_left, mut out_right) = (vec![0.0f32; 4], vec![0.0f32; 4]);
+        chain.graph_output([&mut out_left[..], &mut out_right[..]]);
+        assert_eq!(out_left, [1.0; 4]);
+        assert_eq!(out_right, [1.0; 4]);
+    }
 }

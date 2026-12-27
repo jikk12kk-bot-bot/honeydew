@@ -213,7 +213,16 @@ pub fn copy_steps(clip: &mut Clip, cells: &[(u8, usize)], sig: TimeSig) -> Vec<(
     let (Some(first), Some(last)) = (steps.clone().min(), steps.max()) else {
         return Vec::new();
     };
-    let shift = last - first + 1;
+    copy_steps_by(clip, cells, last - first + 1, sig)
+}
+
+/// [`copy_steps`] with the copies `shift` steps on from their originals (a boxed selection's width).
+pub fn copy_steps_by(
+    clip: &mut Clip,
+    cells: &[(u8, usize)],
+    shift: usize,
+    sig: TimeSig,
+) -> Vec<(u8, usize)> {
     let copies: Vec<Event> = (clip.events.iter())
         .filter_map(|&e| Some((e, cell_of(&e, sig)?)))
         // ponytail: copies past MAX_STEPS are dropped, a 32-bar ceiling; lift it when the grid's loop may outgrow it.

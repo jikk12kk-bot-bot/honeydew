@@ -487,6 +487,9 @@ pub struct StepSeqView {
     graph_lock: Option<Pos2>,
     /// The selected steps, as (pad, step) cells that hold a hit.
     selection: BTreeSet<(u8, usize)>,
+    /// The box a marquee drew, as the steps and rows it covers (its first and last row, its first step and the step
+    /// after its last), with the selection it made: its frame and Duplicate's width, while the selection is that one.
+    box_span: Option<(BTreeSet<(u8, usize)>, (usize, usize, usize, usize))>,
     /// The marquee, from its long press: its selection is live.
     boxing: Option<Marquee>,
     /// A touch on the grid until it is decided.
@@ -1377,9 +1380,14 @@ impl StepSeqView {
             ui.ctx().request_repaint();
         }
         // The selected steps' box pulses over them (a box's live catch and a drag's hits too), as in the other editors.
-        let frame = (self.selection.iter())
-            .map(|&(pad, step)| l.cell(usize::from(pad), step))
-            .reduce(Rect::union);
+        let frame = match &self.box_span {
+            Some((cells, (r0, r1, s0, s1))) if *cells == self.selection => {
+                Some(l.cell(*r0, *s0).union(l.cell(*r1, *s1 - 1)))
+            }
+            _ => (self.selection.iter())
+                .map(|&(pad, step)| l.cell(usize::from(pad), step))
+                .reduce(Rect::union),
+        };
         paint_pulse(&cells, cx, frame, 0.0, &mut self.pulse);
         // The playhead line at the folded playhead, playing or stopped, from the grid top to the last row's bottom. It
         // lies under the header column, which hides what lies left of its right edge: at beat 0 its left half shows in
@@ -2038,6 +2046,7 @@ impl StepSeqView {
             // roll's box selects by time).
             let ((r0, _), (r1, _)) = (l.cell_at(region.min), l.cell_at(region.max));
             let (first, last) = l.steps_between(region.left(), region.right());
+            let dragged = marquee.dragged;
             let cells = (r0.min(r1)..=r0.max(r1))
                 .flat_map(|row| (first..=last).map(move |s| (row as u8, s)));
             self.selection = cells.filter(|&c| is_hit(c)).collect();
@@ -2045,6 +2054,10 @@ impl StepSeqView {
                 (!marquee.dragged && !stale && !pinch && clipboard()).then_some(marquee.from);
             if !down {
                 self.boxing = None;
+                self.box_span = dragged.then(|| {
+                    let span = (r0.min(r1), r0.max(r1), first, last + 1);
+                    (self.selection.clone(), span)
+                });
                 // Its release shows the floating row over what it caught, whatever showed before.
                 if let Some(p) = pos.filter(|_| !self.selection.is_empty()) {
                     self.row.boxed(p);
@@ -2220,7 +2233,21 @@ impl StepSeqView {
             &StepAction::Clear { pad } => edit::clear(clip, pad),
             &StepAction::Rotate { pad, right } => edit::rotate(clip, pad, right, swing),
             StepAction::CopySteps { cells } => {
-                self.selection = edit::copy_steps(clip, cells, sig).into_iter().collect();
+                // The box's width while the selection is the box's; else the cells' own extent.
+                let span = self
+                    .box_span
+                    .as_ref()
+                    .filter(|(set, _)| set.iter().eq(cells.iter()))
+                    .map(|(_, span)| *span);
+                let copied = match span {
+                    Some((_, _, s0, s1)) => edit::copy_steps_by(clip, cells, s1 - s0, sig),
+                    None => edit::copy_steps(clip, cells, sig),
+                };
+                self.selection = copied.into_iter().collect();
+                self.box_span = span.map(|(r0, r1, s0, s1)| {
+                    let shift = s1 - s0;
+                    (self.selection.clone(), (r0, r1, s0 + shift, s1 + shift))
+                });
                 self.remember_lone(&clip.events, sig);
             }
             &StepAction::Region {

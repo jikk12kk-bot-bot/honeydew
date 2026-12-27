@@ -38,8 +38,8 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{
-    Align2, Area, Color32, CornerRadius, Event, FontId, Id, Mesh, Order, Painter, Pos2, Rangef,
-    Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Area, Color32, CornerRadius, FontId, Id, Mesh, Order, Painter, Pos2, Rangef, Rect,
+    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use honeydew_audio::MeterSnapshot;
 use honeydew_audio::device::{AudioCommand, ModuleKey, ModuleMeter};
@@ -956,6 +956,16 @@ pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
     let mut held = Vec::new();
     for (_, members) in rack.chains_held() {
         for id in members {
+            if !held.contains(&id) {
+                held.push(id);
+            }
+        }
+    }
+    // The MIDI nodes a Patcher wires (its instruments and note effects) are its own, not the rack's.
+    let chains = rack.modules.iter().filter(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN);
+    for module in chains {
+        let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
+        for id in edges.iter().flat_map(|e| [e.from, e.to]).filter(|id| *id > 0) {
             if !held.contains(&id) {
                 held.push(id);
             }
@@ -2492,46 +2502,12 @@ impl RackPanel {
         let Some(mut drag) = self.drag else {
             return;
         };
-        let (down, cancel, finger, moved, now) = ui.input(|i| {
-            let moved = (i.events.iter()).any(|e| matches!(e, Event::PointerMoved(_)));
+        let (down, cancel, finger, now) = ui.input(|i| {
             let cancel = focus_lost(i) || i.multi_touch().is_some();
             let p = &i.pointer;
-            (p.primary_down(), cancel, p.latest_pos(), moved, i.time)
+            (p.primary_down(), cancel, p.latest_pos(), i.time)
         });
-        let drop_target = |pointer: Pos2| {
-            rack.modules.iter().enumerate().find_map(|(i, module)| {
-                let rect = self
-                    .patcher_rects
-                    .get(&module.instance_id)
-                    .copied()
-                    .or_else(|| f.cards.get(i).map(|rect| *rect / cx.m.ppp()));
-                (module.type_id == honeydew_audio::fx_chain::FX_CHAIN
-                    && module.instance_id != drag.id
-                    && rect.is_some_and(|rect| rect.contains(pointer)))
-                .then_some(module.instance_id)
-            })
-        };
         if !down || cancel {
-            if !cancel
-                && drag.started
-                && let Some(pointer) = finger
-                && let Some(chain) = drop_target(pointer)
-            {
-                let ids: Vec<i32> = if self.selected_modules.contains(&drag.id) {
-                    let pad = rack.get(drag.id).and_then(|module| module.pad);
-                    rack.modules
-                        .iter()
-                        .filter(|module| module.pad == pad)
-                        .filter(|module| self.selected_modules.contains(&module.instance_id))
-                        .map(|module| module.instance_id)
-                        .collect()
-                } else {
-                    vec![drag.id]
-                };
-                for id in ids {
-                    actions.replace_song |= rack.move_into_chain(id, chain);
-                }
-            }
             self.drag = None;
             return;
         }
@@ -2564,21 +2540,6 @@ impl RackPanel {
             // The further the finger is into the band, the faster the scroll: 0.3 of its distance per frame, up to 40 points.
             self.scroll = (self.scroll + push.clamp(-40.0, 40.0) * 0.3).clamp(0.0, max_scroll);
             ui.ctx().request_repaint();
-        }
-        if moved
-            && let Some(target) = drop_target(finger)
-            && let Some(rect) = self
-                .patcher_rects
-                .get(&target)
-                .copied()
-                .or_else(|| rack.index_of(target).map(|i| f.cards[i] / ppp))
-        {
-            ui.painter().rect_stroke(
-                rect,
-                m.u(CARD_CORNER),
-                Stroke::new(3.0 / ppp, cx.theme.colors.accent.to_color32()),
-                StrokeKind::Inside,
-            );
         }
         if drag.stepped.is_some_and(|(t, d)| now - t < d) {
             return;
