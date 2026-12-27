@@ -2,7 +2,7 @@
 //! playable; the view is laid out left of it. It slides in and out ([`State::slide`]). It draws in the background
 //! layer, below the Modules browser's `Order::Middle` backdrop.
 
-use eframe::egui::{self, Rect, UiBuilder, pos2};
+use eframe::egui::{self, Rect, UiBuilder};
 
 /// The Patcher page's rect, kept in the frame data for the app's hit tests ([`patcher_page`]).
 const PATCHER_PAGE: &str = "patcher page rect";
@@ -243,10 +243,9 @@ pub fn show_patcher(
         state.panel.patcher_full = None;
     }
     state.panel.patcher_page = Some(chain);
-    // Below the ruler band: the app's logo and its menu stay in the top corner, out of the page's way.
-    let area = app.regions.area;
-    let top = area.top() + app.cx.m.u(crate::ui::timeline::RULER_H);
-    let page = Rect::from_min_max(pos2(area.left(), top), area.max);
+    // The content slot the editors use (left of the rack, above the transport and keys), so the Patcher reads as one of
+    // them, and the rack beside it stays as it is.
+    let page = app.regions.editor;
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
     show_in(
