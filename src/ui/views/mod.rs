@@ -753,7 +753,6 @@ impl Slots {
                 true => covered(&overlays[i + 1..], &app.regions, ui),
                 false => covered_above(&overlays[i + 1..], &app.regions, ui),
             };
-            }
             let overlay = &mut overlays[i];
             if i == top && escape {
                 crate::ui::hand_close(ui.ctx());
