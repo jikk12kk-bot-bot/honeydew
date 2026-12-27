@@ -72,14 +72,23 @@ fn seed_text(
 ) -> Vec<usize> {
     let m = cx.m;
     let label = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + m.u(1.0)));
-    widgets::text_label(ui, cx, label, "Seed", FontSize::Pt10, Align2::CENTER_CENTER, ink);
+    widgets::text_label(
+        ui,
+        cx,
+        label,
+        "Seed",
+        FontSize::Pt10,
+        Align2::CENTER_CENTER,
+        ink,
+    );
     let field = Rect::from_center_size(
         pos2(rect.center().x, rect.bottom() - m.u(0.7)),
         vec2(rect.width() - m.u(1.0), m.u(1.25)),
     );
     let value = module.params.get(SEED).copied().unwrap_or(0.0);
     let mut seed = u64::from(honeydew_audio::note_effects::humanizer::seed(value));
-    if !seed_field(ui, cx, id.with("seed"), field, &mut seed, u64::from(MAX_SEED) + 1) {
+    let seeds = u64::from(MAX_SEED) + 1;
+    if !seed_field(ui, cx, id.with("seed"), field, &mut seed, seeds) {
         return Vec::new();
     }
     if let Some(param) = module.params.get_mut(SEED) {
