@@ -366,7 +366,7 @@ fn rows(ui: &mut Ui, cx: &UiCtx, id: Id, column: Rect, ink: Color32, panel: &mut
 }
 
 /// The seed's text field in its row `r`: after the label, up to `New seed` at the right.
-pub(super) fn seed_rect(r: Rect, m: &Metrics) -> Rect {
+pub(crate) fn seed_rect(r: Rect, m: &Metrics) -> Rect {
     let left = r.left() + m.u(LABEL_W);
     let right = (r.right() - m.u(BUTTON[0] + MARGIN)).max(left + m.u(1.0));
     let h = m.u(BUTTON[1]);
@@ -378,7 +378,7 @@ pub(super) fn seed_rect(r: Rect, m: &Metrics) -> Rect {
 
 /// A seed's number in a text field at `rect`, which a tap types into (Android's text editor on a phone): a number
 /// typed (digits only, kept below `seeds`) is the seed. Whether it changed.
-pub(super) fn seed_field(
+pub(crate) fn seed_field(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,

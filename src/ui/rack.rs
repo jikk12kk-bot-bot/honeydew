@@ -1871,7 +1871,7 @@ pub struct RackPanel {
     patcher_float: Option<i32>,
     /// The node whose fine-tune is open full size on the Patcher page, its card in place of the canvas; the page's X
     /// goes back to the canvas first.
-    patcher_full: Option<i32>,
+    pub(crate) patcher_full: Option<i32>,
     /// The Patcher's area select: a long press on empty canvas, then a slide, from the press to the finger.
     patcher_marquee: Option<(Pos2, Pos2)>,
     /// The selection action the page runs against the rack after the canvas.

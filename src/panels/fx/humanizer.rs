@@ -6,9 +6,12 @@
 //!
 //! The params past the file's seven are `honeydew_audio::note_effects::humanizer`'s.
 
-use honeydew_audio::note_effects::humanizer::{NEW_SEED, SEED};
+use eframe::egui::{Color32, Id, Rect, Ui, pos2, vec2};
+use honeydew_audio::note_effects::humanizer::{MAX_SEED, NEW_SEED, SEED};
 
 use crate::panels::build::*;
+use crate::ui::piano_roll::generate::seed_field;
+use crate::ui::{UiCtx, widgets};
 
 /// The tab strip.
 const TABS: u32 = 1;
@@ -43,7 +46,7 @@ pub fn panel() -> Option<Panel> {
             ])
             .show(Show::Tab(2)),
             hstack([
-                knob(16, "Seed").p(SEED),
+                display(16).draw(seed_text),
                 button(NEW, "New seed", false)
                     .p(NEW_SEED)
                     .momentary()
@@ -54,6 +57,35 @@ pub fn panel() -> Option<Panel> {
         ]))
         .hook(new_seed),
     )
+}
+
+/// `Seed`: the seed in a text field (a tap types its number, the way the piano roll's generator does); it is the
+/// param's value, the same as the knob it replaced.
+fn seed_text(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let m = cx.m;
+    let label = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + m.u(1.0)));
+    widgets::text_label(ui, cx, label, "Seed", FontSize::Pt10, Align2::CENTER_CENTER, ink);
+    let field = Rect::from_center_size(
+        pos2(rect.center().x, rect.bottom() - m.u(0.7)),
+        vec2(rect.width() - m.u(1.0), m.u(1.25)),
+    );
+    let value = module.params.get(SEED).copied().unwrap_or(0.0);
+    let mut seed = u64::from(honeydew_audio::note_effects::humanizer::seed(value));
+    if !seed_field(ui, cx, id.with("seed"), field, &mut seed, u64::from(MAX_SEED) + 1) {
+        return Vec::new();
+    }
+    if let Some(param) = module.params.get_mut(SEED) {
+        *param = honeydew_audio::note_effects::humanizer::seed_value(seed as u32);
+    }
+    vec![SEED]
 }
 
 /// The pages' tabs.
@@ -121,7 +153,7 @@ pub const REFERENCE: Reference = Reference {
             tab: 3,
             rows: &[
                 TAB_ROW,
-                row(16, Widget::Knob, "Seed", [0.0, 1.25, 7.0, 2.74]).p(15),
+                row(16, Widget::Display, "", [0.0, 1.25, 7.0, 2.74]),
                 row(
                     17,
                     Widget::Button { round: false },

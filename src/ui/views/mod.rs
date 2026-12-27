@@ -362,14 +362,10 @@ impl Navigation {
     /// Applies `nav` returned by the overlay at `index` in [`Self::overlays`]: its `Close` closes that overlay, and its
     /// `Swap` too before it opens the other.
     pub fn apply_from(&mut self, index: usize, nav: Nav, song: &Song) {
-        // One Patcher at a time: a request to open another while one is open is dropped.
-        if let Nav::Open(Overlay::Patcher { .. }) = nav
-            && self
-                .overlays
-                .iter()
-                .any(|o| matches!(o, Overlay::Patcher { .. }))
-        {
-            return;
+        // One Patcher at a time: a request to open another closes the open one first.
+        if let Nav::Open(Overlay::Patcher { .. }) = nav {
+            self.overlays
+                .retain(|o| !matches!(o, Overlay::Patcher { .. }));
         }
         if matches!(nav, Nav::Close | Nav::Swap(_)) && index < self.overlays.len() {
             self.overlays.remove(index);
@@ -1612,6 +1608,21 @@ mod tests {
         // From a view: the topmost goes.
         nav.apply(Nav::Swap(KeyboardSettings), &song());
         assert_eq!(nav.overlays, [Rack(1), CtrlMenu, KeyboardSettings]);
+    }
+
+    #[test]
+    fn a_second_patcher_replaces_the_open_one() {
+        let first = Overlay::Patcher {
+            channel: 1,
+            chain: 4,
+        };
+        let second = Overlay::Patcher {
+            channel: 1,
+            chain: 9,
+        };
+        let mut nav = with(View::Playlist, &[Rack(1), first]);
+        nav.apply_from(0, Nav::Open(second.clone()), &song());
+        assert_eq!(nav.overlays, [Rack(1), second]);
     }
 
     fn ask(tag: &'static str) -> Nav {

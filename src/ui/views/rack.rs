@@ -238,6 +238,10 @@ pub fn show_patcher(
     }) {
         return Some(Nav::Close);
     }
+    // A different FX Chain's Patcher starts with no card full size.
+    if state.panel.patcher_page != Some(chain) {
+        state.panel.patcher_full = None;
+    }
     state.panel.patcher_page = Some(chain);
     // Below the ruler band: the app's logo and its menu stay in the top corner, out of the page's way.
     let area = app.regions.area;
