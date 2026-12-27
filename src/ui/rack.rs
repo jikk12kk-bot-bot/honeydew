@@ -3828,7 +3828,6 @@ impl RackPanel {
         use eframe::egui::{Align2, Sense};
         use honeydew_audio::fx_chain::FxEdge;
 
-        use eframe::egui::Color32;
         let all_members = self
             .patcher_members
             .get(&module.instance_id)
