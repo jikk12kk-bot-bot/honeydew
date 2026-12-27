@@ -4093,7 +4093,9 @@ impl RackPanel {
             let port_color = if is_midi(id) { midi_color } else { accent };
             // The ports' kinds: a triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT). A
             // node's output is MIDI when it feeds a MIDI node.
-            let feeds_midi = midi_edges.iter().any(|e| e.from == id && e.to > 0 && is_midi(e.to));
+            let feeds_midi = midi_edges
+                .iter()
+                .any(|e| e.from == id && e.to > 0 && is_midi(e.to));
             let in_kind = match id {
                 -1 => PortKind::Either,
                 _ if is_midi(id) => PortKind::Midi,
