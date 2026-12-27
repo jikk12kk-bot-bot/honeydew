@@ -432,6 +432,10 @@ impl Default for RowView {
 type ViewKey = (usize, usize, Option<u32>);
 
 /// State of the step view.
+/// A marquee's box as the step view keeps it: the selection it made, and the box's first and last row, its first
+/// step and the step after its last ([`StepSeqView::box_span`]).
+type BoxSpan = (BTreeSet<(u8, usize)>, (usize, usize, usize, usize));
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StepSeqView {
     /// The edited drum lane of the channel, and the clip in it, by id (`None`, or a clip that is gone: none, and the
@@ -489,7 +493,7 @@ pub struct StepSeqView {
     selection: BTreeSet<(u8, usize)>,
     /// The box a marquee drew, as the steps and rows it covers (its first and last row, its first step and the step
     /// after its last), with the selection it made: its frame and Duplicate's width, while the selection is that one.
-    box_span: Option<(BTreeSet<(u8, usize)>, (usize, usize, usize, usize))>,
+    box_span: Option<BoxSpan>,
     /// The marquee, from its long press: its selection is live.
     boxing: Option<Marquee>,
     /// A touch on the grid until it is decided.
