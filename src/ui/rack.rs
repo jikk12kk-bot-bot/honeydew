@@ -2194,14 +2194,8 @@ impl RackPanel {
             .enumerate()
             .map(|(n, m)| (m.instance_id, n + 1))
             .collect();
-        if let Some(chain) = self.patcher_page {
-            if channel
-                .rack
-                .get(chain)
-                .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
-            {
-                return self.show_patcher_page(ui, cx, rack, index, channel, chain);
-            }
+        // The Patcher is drawn in the editor slot by its overlay, not inline in the rack.
+        if self.patcher_page.is_some() {
             self.patcher_page = None;
         }
         let chained = chained(&channel.rack);
@@ -3713,6 +3707,7 @@ impl RackPanel {
     }
 
     /// The standalone Patcher page: app-themed navigation, a spacious graph, and a single selected-node inspector.
+    #[allow(dead_code, reason = "the Patcher is drawn in the editor slot by its overlay")]
     fn show_patcher_page(
         &mut self,
         ui: &mut Ui,
@@ -3886,8 +3881,8 @@ impl RackPanel {
             None => {
                 let Some(origin) = origin else { return };
                 let d = pos - origin;
-                let swipe = header.moved
-                    && !header.long
+                // The header's own press law measures vertical travel only, so the swipe is the pointer's movement.
+                let swipe = !header.long
                     && !header.held
                     && self.drag.is_none()
                     && card.contains(origin)
