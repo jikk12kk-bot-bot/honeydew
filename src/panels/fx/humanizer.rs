@@ -59,12 +59,12 @@ pub fn panel() -> Option<Panel> {
 /// The pages' tabs.
 const TAB_NAMES: &str = "RANDOM · MODULATORS · BASE · SEED";
 
-/// `New seed` pressed: one random seed per press. The button stays down while held and comes up on release (it is
-/// momentary), so a hold draws once: before 0.0.36 the hook put it back up at once, the held button went down again
-/// the next frame, and a hold drew a new seed every frame.
+/// `New seed` released: one random seed per release. The button is momentary and stays down while held; the seed is
+/// drawn when it comes up, not on the press, so a long press (which opens the card's menu, `Add automation track`)
+/// and the release after it do not change the seed under the menu.
 fn new_seed(module: &mut ModuleInstance, _: &mut PanelState, edited: &[u32]) -> Vec<usize> {
     let pressed = module.params.get(NEW_SEED).is_some_and(|&v| v >= 0.5);
-    if !edited.contains(&NEW) || !pressed {
+    if !edited.contains(&NEW) || pressed {
         return Vec::new();
     }
     crate::ui::modules_browser::new_seed(&mut module.params);
@@ -157,19 +157,17 @@ mod tests {
         // A value no draw gives, to see whether one happened.
         const MARK: f32 = -1.0;
         module.params[SEED] = MARK;
-        // The press: the button goes down, a seed is drawn and the button stays down.
+        // The press: the button goes down, no draw.
         module.params[NEW_SEED] = 1.0;
-        assert_eq!(new_seed(&mut module, &mut state, &[NEW]), vec![SEED]);
-        assert_ne!(module.params[SEED], MARK);
-        assert_eq!(module.params[NEW_SEED], 1.0);
+        assert!(new_seed(&mut module, &mut state, &[NEW]).is_empty());
+        assert_eq!(module.params[SEED], MARK);
         // Held: no edit, no draw, frame after frame.
-        module.params[SEED] = MARK;
         for _ in 0..30 {
             assert!(new_seed(&mut module, &mut state, &[]).is_empty());
         }
-        // The release: the button comes up, no draw.
+        // The release: the button comes up, one draw.
         module.params[NEW_SEED] = 0.0;
-        assert!(new_seed(&mut module, &mut state, &[NEW]).is_empty());
-        assert_eq!(module.params[SEED], MARK);
+        assert_eq!(new_seed(&mut module, &mut state, &[NEW]), vec![SEED]);
+        assert_ne!(module.params[SEED], MARK);
     }
 }
