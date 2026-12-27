@@ -499,7 +499,11 @@ pub fn rack_tab(screen: Rect, area: Rect, floor: f32, u: f32, place: f32) -> Rec
 /// below it: a slot up once the finger is above the centre of the card above, a slot down once it is below the centre of
 /// the card below. A step moves the card past the centre it crossed, so the step back needs the finger to cross that
 /// card's centre again, a card's height away: a finger that stays put does not flicker between two slots.
-pub fn drag_step(prev_mid: Option<f32>, next_mid: Option<f32>, finger_y: f32) -> Option<CardAction> {
+pub fn drag_step(
+    prev_mid: Option<f32>,
+    next_mid: Option<f32>,
+    finger_y: f32,
+) -> Option<CardAction> {
     if prev_mid.is_some_and(|mid| finger_y < mid) {
         Some(CardAction::MoveUp)
     } else if next_mid.is_some_and(|mid| finger_y > mid) {
