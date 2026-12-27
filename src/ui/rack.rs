@@ -2536,7 +2536,8 @@ impl RackPanel {
         if push != 0.0 {
             // The scroll that puts the content's bottom at the view's bottom, from where it is now.
             let max_scroll = (self.scroll + f.bottom / ppp - view.bottom()).max(0.0);
-            self.scroll = (self.scroll + push.clamp(-14.0, 14.0) * 0.2).clamp(0.0, max_scroll);
+            // The further the finger is into the band, the faster the scroll: 0.3 of its distance per frame, up to 40 points.
+            self.scroll = (self.scroll + push.clamp(-40.0, 40.0) * 0.3).clamp(0.0, max_scroll);
             ui.ctx().request_repaint();
         }
         if moved
