@@ -1827,6 +1827,8 @@ pub struct RackPanel {
     drag: Option<Drag>,
     /// Modules selected with Shift-click or Command/Ctrl-click for block dragging.
     selected_modules: HashSet<i32>,
+    /// The card whose header a swipe right started: while the finger is down, the cards it passes are selected too.
+    swipe_select: Option<i32>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -2283,6 +2285,7 @@ impl RackPanel {
             if header.tap && select_modifier && !self.selected_modules.remove(&id) {
                 self.selected_modules.insert(id);
             }
+            self.swipe_select(ui, m, id, card, header);
             if self.selected_modules.contains(&id) {
                 ui.painter().rect_stroke(
                     card.shrink(2.0),
@@ -3819,6 +3822,64 @@ impl RackPanel {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Swipe-select: a swipe right on a card's header (before its long press, so the reorder is not touched) selects the
+    /// card; with the finger still down, the cards its finger passes are selected too, and held in the view's top or
+    /// bottom band the rack scrolls toward that edge (the further in, the faster, as the reorder does).
+    fn swipe_select(&mut self, ui: &egui::Ui, m: &Metrics, id: i32, card: Rect, header: gesture::Press) {
+        let (origin, pos, down) = ui.input(|i| {
+            (
+                i.pointer.press_origin(),
+                i.pointer.latest_pos(),
+                i.pointer.primary_down(),
+            )
+        });
+        if !down {
+            if self.swipe_select == Some(id) {
+                self.swipe_select = None;
+            }
+            return;
+        }
+        let Some(pos) = pos else { return };
+        match self.swipe_select {
+            None => {
+                let Some(origin) = origin else { return };
+                let d = pos - origin;
+                let swipe = header.moved
+                    && !header.long
+                    && !header.held
+                    && self.drag.is_none()
+                    && card.contains(origin)
+                    && d.x > m.u(1.0)
+                    && d.x > 2.0 * d.y.abs();
+                if swipe {
+                    self.swipe_select = Some(id);
+                    self.selected_modules.insert(id);
+                }
+            }
+            Some(_) => {
+                if card.top() <= pos.y && pos.y <= card.bottom() {
+                    self.selected_modules.insert(id);
+                }
+                // The band scroll runs once a frame, from the card that started the swipe.
+                if self.swipe_select == Some(id) {
+                    let view = ui.clip_rect();
+                    let band = m.u(1.5);
+                    let push = if pos.y < view.top() + band {
+                        pos.y - (view.top() + band)
+                    } else if pos.y > view.bottom() - band {
+                        pos.y - (view.bottom() - band)
+                    } else {
+                        0.0
+                    };
+                    if push != 0.0 {
+                        self.scroll = (self.scroll + push.clamp(-40.0, 40.0) * 0.3).max(0.0);
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
         }
     }
 
