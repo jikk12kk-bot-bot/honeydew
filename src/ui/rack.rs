@@ -477,6 +477,28 @@ enum PortKind {
     Either,
 }
 
+/// A canvas node's ports as (input, output) kinds. INPUT (0) is a source of both kinds; OUTPUT (-1) takes audio. A
+/// note effect takes and gives MIDI; an instrument takes MIDI and gives audio; an audio effect takes and gives audio.
+fn port_kinds(id: i32, is_midi: bool, is_instrument: bool) -> (PortKind, PortKind) {
+    match id {
+        0 => (PortKind::Either, PortKind::Either),
+        -1 => (PortKind::Audio, PortKind::Either),
+        _ if is_midi && is_instrument => (PortKind::Midi, PortKind::Audio),
+        _ if is_midi => (PortKind::Midi, PortKind::Midi),
+        _ => (PortKind::Audio, PortKind::Audio),
+    }
+}
+
+/// A wire from an output of kind `out` to an input of kind `input`: `Some(true)` MIDI, `Some(false)` audio, `None`
+/// when the kinds do not match (so the wire is refused).
+fn wire_kind(out: PortKind, input: PortKind) -> Option<bool> {
+    match (out, input) {
+        (PortKind::Either, PortKind::Midi) | (PortKind::Midi, PortKind::Midi) => Some(true),
+        (PortKind::Either, PortKind::Audio) | (PortKind::Audio, PortKind::Audio) => Some(false),
+        _ => None,
+    }
+}
+
 /// Draws a port of `kind` at `at`, radius `r`: a triangle pointing right (into the node on an input, out of it on an
 /// output), a square, or a circle.
 fn draw_port(painter: &Painter, at: Pos2, r: f32, kind: PortKind, color: Color32) {
@@ -1841,6 +1863,8 @@ pub struct RackPanel {
     patcher_members: HashMap<i32, Vec<(i32, String)>>,
     /// MIDI-capable nodes, separated from the audio graph on the same canvas.
     patcher_midi_members: HashMap<i32, HashSet<i32>>,
+    /// The instruments among each FX Chain's MIDI nodes: they take MIDI and give audio.
+    patcher_instrument_members: HashMap<i32, HashSet<i32>>,
     /// Canvas and optional single-node inspector heights per FX Chain.
     patcher_heights: HashMap<i32, f32>,
     /// This frame's visible FX Chain card rects, including nested chains, for drag-and-drop targets.
@@ -2142,6 +2166,21 @@ impl RackPanel {
                         .into_iter()
                         .collect(),
                 )
+            })
+            .collect();
+        self.patcher_instrument_members = held_chains
+            .iter()
+            .map(|(chain, _)| {
+                let instruments = crate::song::fx_chains::midi_nodes(&channel.rack, *chain)
+                    .into_iter()
+                    .filter(|id| {
+                        channel
+                            .rack
+                            .get(*id)
+                            .is_some_and(|module| is_instrument_type(module.type_id))
+                    })
+                    .collect();
+                (*chain, instruments)
             })
             .collect();
         let mut patcher_heights = HashMap::new();
@@ -3909,14 +3948,26 @@ impl RackPanel {
         // One canvas holds both kinds: MIDI nodes (note effects, instruments) and audio nodes. A wire's kind is its
         // node's; the chain's input and output sit at either end of both.
         let is_midi = |id: i32| midi_ids.contains(&id);
-        let wire_is_midi = |from: i32, to: i32| is_midi(if from == 0 { to } else { from });
-        let cross_kind = |from: i32, to: i32| from != 0 && to != -1 && is_midi(from) != is_midi(to);
+        let instrument_ids = self
+            .patcher_instrument_members
+            .get(&module.instance_id)
+            .cloned()
+            .unwrap_or_default();
+        // Each port has its kind (`port_kinds`); a wire's kind is the one its ports agree on, or it is refused.
+        let kinds = |id: i32| port_kinds(id, is_midi(id), instrument_ids.contains(&id));
+        let wire_midi = |from: i32, to: i32| wire_kind(kinds(from).1, kinds(to).0);
         // MIDI wires and ports are the theme's text colour; audio ones are the accent. Neither is a fixed orange.
         let midi_color = cx.theme.colors.text.to_color32();
         let members = all_members;
         let member_ids: Vec<i32> = all_ids.clone();
         let audio_ids: Vec<i32> = all_ids.iter().copied().filter(|&id| !is_midi(id)).collect();
         let midi_node_ids: Vec<i32> = all_ids.iter().copied().filter(|&id| is_midi(id)).collect();
+        // The audio graph's nodes: the audio nodes and the instruments (their audio out).
+        let audio_graph_ids: Vec<i32> = all_ids
+            .iter()
+            .copied()
+            .filter(|&id| !is_midi(id) || instrument_ids.contains(&id))
+            .collect();
         let mut audio_edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
         let mut midi_edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
         let stale = |edges: &[FxEdge], ids: &[i32]| {
@@ -3925,7 +3976,7 @@ impl RackPanel {
                     || (edge.to != -1 && !ids.contains(&edge.to))
             })
         };
-        if stale(&audio_edges, &audio_ids) {
+        if stale(&audio_edges, &audio_graph_ids) {
             audio_edges.clear();
         }
         if stale(&midi_edges, &midi_node_ids) {
@@ -4064,7 +4115,7 @@ impl RackPanel {
                     .contains(&PatchSel::Wire(edge.from, edge.to))
                 {
                     colors.accent.to_color32()
-                } else if wire_is_midi(edge.from, edge.to) {
+                } else if wire_midi(edge.from, edge.to) == Some(true) {
                     midi_color
                 } else {
                     muted
@@ -4130,27 +4181,20 @@ impl RackPanel {
             }
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
-            let port_color = if is_midi(id) { midi_color } else { accent };
-            // The ports' kinds: a triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT). A
-            // node's output is MIDI when it feeds a MIDI node.
-            let feeds_midi = midi_edges
-                .iter()
-                .any(|e| e.from == id && e.to > 0 && is_midi(e.to));
-            let in_kind = match id {
-                -1 => PortKind::Either,
-                _ if is_midi(id) => PortKind::Midi,
-                _ => PortKind::Audio,
-            };
-            let out_kind = match id {
-                0 => PortKind::Either,
-                _ if is_midi(id) && feeds_midi => PortKind::Midi,
-                _ => PortKind::Audio,
+            // A triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT); the colour follows
+            // the port's kind, MIDI in the text colour and audio in the accent.
+            let (in_kind, out_kind) = kinds(id);
+            let in_kind = if id == -1 { PortKind::Either } else { in_kind };
+            let out_kind = if id == 0 { PortKind::Either } else { out_kind };
+            let color = |kind: PortKind| match kind {
+                PortKind::Midi => midi_color,
+                _ => accent,
             };
             if id != 0 {
-                draw_port(&painter, in_port, port_radius, in_kind, port_color);
+                draw_port(&painter, in_port, port_radius, in_kind, color(in_kind));
             }
             if id != -1 {
-                draw_port(&painter, out_port, port_radius, out_kind, port_color);
+                draw_port(&painter, out_port, port_radius, out_kind, color(out_kind));
             }
             // INPUT and OUTPUT are only their dot, labelled beside it: `Input ○` and `○ Output`.
             let label_gap = 0.4 * unit;
@@ -4516,12 +4560,12 @@ impl RackPanel {
             }
         }
         if let Some((from, to)) = requested_wire
-            && !cross_kind(from, to)
+            && wire_midi(from, to).is_some()
         {
-            let changed = if wire_is_midi(from, to) {
+            let changed = if wire_midi(from, to) == Some(true) {
                 honeydew_audio::fx_chain::toggle_edge(&midi_node_ids, &mut midi_edges, from, to)
             } else {
-                honeydew_audio::fx_chain::toggle_edge(&audio_ids, &mut audio_edges, from, to)
+                honeydew_audio::fx_chain::toggle_edge(&audio_graph_ids, &mut audio_edges, from, to)
             };
             if changed {
                 crate::song::fx_chains::store_graph(&mut module.file.custom_data, &audio_edges);
