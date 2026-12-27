@@ -962,10 +962,17 @@ pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
         }
     }
     // The MIDI nodes a Patcher wires (its instruments and note effects) are its own, not the rack's.
-    let chains = rack.modules.iter().filter(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN);
+    let chains = rack
+        .modules
+        .iter()
+        .filter(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN);
     for module in chains {
         let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
-        for id in edges.iter().flat_map(|e| [e.from, e.to]).filter(|id| *id > 0) {
+        for id in edges
+            .iter()
+            .flat_map(|e| [e.from, e.to])
+            .filter(|id| *id > 0)
+        {
             if !held.contains(&id) {
                 held.push(id);
             }
