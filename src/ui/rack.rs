@@ -1869,6 +1869,9 @@ pub struct RackPanel {
     patcher_long: bool,
     /// A node's fine-tune button was pressed: its module opens in its own editor (a floating window) this frame.
     patcher_float: Option<i32>,
+    /// The node whose fine-tune is open full size on the Patcher page, its card in place of the canvas; the page's X
+    /// goes back to the canvas first.
+    patcher_full: Option<i32>,
     /// The Patcher's area select: a long press on empty canvas, then a slide, from the press to the finger.
     patcher_marquee: Option<(Pos2, Pos2)>,
     /// The selection action the page runs against the rack after the canvas.
@@ -3704,6 +3707,10 @@ impl RackPanel {
             .line_segment([x.right_top(), x.left_bottom()], stroke);
         crate::ui::tooltip::tip(ui, close_rect, "Close the Patcher", None);
         if close.clicked() {
+            // A fine-tune open full size goes back to the canvas first.
+            if self.patcher_full.take().is_some() {
+                return actions;
+            }
             self.patcher_page = None;
             self.patcher_pick = None;
             actions.close = true;
@@ -3734,7 +3741,12 @@ impl RackPanel {
                 (separator + graph_h).min(rect.bottom() - 4.0 * u),
             ),
         );
-        if let Some(module) = channel.rack.get_mut(chain) {
+        if let Some(index) = self.patcher_full.and_then(|id| channel.rack.index_of(id)) {
+            // A node's fine-tune, full size: its own card, edited here, in place of the canvas.
+            let module = &mut channel.rack.modules[index];
+            let edits = self.card(ui, cx, graph, module, false, colors.accent.to_color32(), 2);
+            self.absorb(&mut actions, index, module, edits);
+        } else if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
             self.patcher_canvas(ui, cx, graph, module, &mut graph_edits);
             actions.settings |= graph_edits.stored;
@@ -4130,7 +4142,7 @@ impl RackPanel {
                     painter.line_segment([c, c + vec2(0.0, sy * arm)], stroke);
                 }
                 if fine_press.clicked() {
-                    self.patcher_float = Some(id);
+                    self.patcher_full = Some(id);
                 }
                 crate::ui::tooltip::tip(ui, fine, "Fine-tune: open this module's editor", None);
             }

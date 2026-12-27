@@ -362,6 +362,12 @@ impl Navigation {
     /// Applies `nav` returned by the overlay at `index` in [`Self::overlays`]: its `Close` closes that overlay, and its
     /// `Swap` too before it opens the other.
     pub fn apply_from(&mut self, index: usize, nav: Nav, song: &Song) {
+        // One Patcher at a time: a request to open another while one is open is dropped.
+        if let Nav::Open(Overlay::Patcher { .. }) = nav
+            && self.overlays.iter().any(|o| matches!(o, Overlay::Patcher { .. }))
+        {
+            return;
+        }
         if matches!(nav, Nav::Close | Nav::Swap(_)) && index < self.overlays.len() {
             self.overlays.remove(index);
         }
