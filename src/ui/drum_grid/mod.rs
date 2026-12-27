@@ -988,7 +988,8 @@ impl DrumGridView {
                 if !up {
                     self.gesture = Gesture::Box(marquee);
                 } else {
-                    // The box as drawn, snapped outward, is the selection's frame while it holds (0.0.25).
+                    // The box as drawn is the selection's frame while it holds (0.0.25): free, not snapped to the grid, so
+                    // its start and end are where the finger left them (the caught hits widen it, never narrow it).
                     let region = marquee.region(grid.rect);
                     let (a, b) = (
                         place.axis.tick(region.left()),
@@ -996,7 +997,7 @@ impl DrumGridView {
                     );
                     let items = edit::span_items(events, &self.sel);
                     self.drawn = (marquee.dragged)
-                        .then(|| DrawnSpan::new(a, b, snap, &items))
+                        .then(|| DrawnSpan::new(a, b, None, &items))
                         .flatten();
                     if let Some(p) = pos.filter(|_| self.sel.contains(&true)) {
                         // Its release shows the floating row over what it caught, whatever showed before.

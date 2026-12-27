@@ -495,19 +495,30 @@ pub fn rack_tab(screen: Rect, area: Rect, floor: f32, u: f32, place: f32) -> Rec
     Rect::from_min_size(pos2(screen.right() - 2.1 * u + nudge, top), size)
 }
 
-/// Where a held card whose on-screen top is `top` goes with the finger at height `finger_y` (`u` per U and `gap`, the
-/// 5 px between cards, in the same unit). Held, every card is 1.5 U tall. Nowhere while the finger is in its band
-/// [top − gap, top + 1.5 U + gap], at any x; else a slot up (the card menu's `Move up`) while the finger is at most
-/// 1.5 U below the top, and a slot down below that.
-pub fn drag_step(top: f32, finger_y: f32, u: f32, gap: f32) -> Option<CardAction> {
-    let bottom = top + CARD_HEADER * u;
-    if (top - gap..=bottom + gap).contains(&finger_y) {
-        None
-    } else if finger_y <= bottom {
+/// Where a held card goes with the finger at `finger_y` points, given the centres (points) of the card above and the card
+/// below it: a slot up once the finger is above the centre of the card above, a slot down once it is below the centre of
+/// the card below. A step moves the card past the centre it crossed, so the step back needs the finger to cross that
+/// card's centre again, a card's height away: a finger that stays put does not flicker between two slots.
+pub fn drag_step(prev_mid: Option<f32>, next_mid: Option<f32>, finger_y: f32) -> Option<CardAction> {
+    if prev_mid.is_some_and(|mid| finger_y < mid) {
         Some(CardAction::MoveUp)
-    } else {
+    } else if next_mid.is_some_and(|mid| finger_y > mid) {
         Some(CardAction::MoveDown)
+    } else {
+        None
     }
+}
+
+/// The centre height (points) of the nearest card above (`up`) or below card `i` that shows in `f` (a chained module has
+/// no height there).
+fn neighbour_mid(f: &Flow, ppp: f32, i: usize, up: bool) -> Option<f32> {
+    let shown = |rect: &&Rect| rect.height() > 0.0;
+    let rect = if up {
+        f.cards[..i].iter().rev().find(shown)
+    } else {
+        f.cards.get(i + 1..)?.iter().find(shown)
+    };
+    rect.map(|rect| rect.center().y / ppp)
 }
 
 /// How long (s) after a step before another reorder step is allowed; shorter intervals near the next slot boundary
@@ -2496,7 +2507,7 @@ impl RackPanel {
             return;
         }
         // The frame that confirms the hold has no held rect yet.
-        let (Some(card), Some(finger)) = (held, finger) else {
+        let (Some(_), Some(finger)) = (held, finger) else {
             return;
         };
         let (m, ppp) = (cx.m, cx.m.ppp());
@@ -2507,7 +2518,9 @@ impl RackPanel {
             drag.started = true;
             self.drag = Some(drag);
         }
-        // Held in the view's top or bottom band, the rack scrolls toward that edge, whether the finger moves or not.
+        // Held in the view's top or bottom band, the rack scrolls toward that edge, whether the finger moves or not. The
+        // view is in device pixels, the finger in points.
+        let view = view / ppp;
         let band = m.u(1.5);
         let push = if finger.y < view.top() + band {
             finger.y - (view.top() + band)
@@ -2517,14 +2530,13 @@ impl RackPanel {
             0.0
         };
         if push != 0.0 {
-            let max_scroll = ((f.bottom + self.scroll * ppp - view.top()) / ppp).max(0.0);
+            // The scroll that puts the content's bottom at the view's bottom, from where it is now.
+            let max_scroll = (self.scroll + f.bottom / ppp - view.bottom()).max(0.0);
             self.scroll = (self.scroll + push.clamp(-14.0, 14.0) * 0.2).clamp(0.0, max_scroll);
             ui.ctx().request_repaint();
         }
-        if !moved {
-            return;
-        }
-        if let Some(target) = drop_target(finger)
+        if moved
+            && let Some(target) = drop_target(finger)
             && let Some(rect) = self
                 .patcher_rects
                 .get(&target)
@@ -2541,8 +2553,12 @@ impl RackPanel {
         if drag.stepped.is_some_and(|(t, d)| now - t < d) {
             return;
         }
-        let gap = card_gap(m.u_px()) / ppp;
-        let Some(action) = drag_step(card.top(), finger.y, m.u(1.0), gap) else {
+        let Some(i) = rack.index_of(drag.id) else {
+            return;
+        };
+        let prev = neighbour_mid(f, ppp, i, true);
+        let next = neighbour_mid(f, ppp, i, false);
+        let Some(action) = drag_step(prev, next, finger.y) else {
             return;
         };
         let mut ids: Vec<i32> = if self.selected_modules.contains(&drag.id) {
@@ -3825,7 +3841,8 @@ impl RackPanel {
         let is_midi = |id: i32| midi_ids.contains(&id);
         let wire_is_midi = |from: i32, to: i32| is_midi(if from == 0 { to } else { from });
         let cross_kind = |from: i32, to: i32| from != 0 && to != -1 && is_midi(from) != is_midi(to);
-        let midi_color = Color32::from_rgb(235, 150, 60);
+        // MIDI wires and ports are the theme's text colour; audio ones are the accent. Neither is a fixed orange.
+        let midi_color = cx.theme.colors.text.to_color32();
         let members = all_members;
         let member_ids: Vec<i32> = all_ids.clone();
         let audio_ids: Vec<i32> = all_ids.iter().copied().filter(|&id| !is_midi(id)).collect();
@@ -4005,7 +4022,8 @@ impl RackPanel {
                 self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
             let accent = colors.accent.to_color32();
             let corner = 6.0 * unit * view_zoom;
-            let port_radius = 0.36 * unit;
+            // Small, so the dots read as ports (0.24 U radius, 0.48 U across).
+            let port_radius = 0.24 * unit;
             if id > 0 {
                 // An effect is a card: a header with its name and the fine-tune button, the body below it.
                 let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
@@ -4051,16 +4069,6 @@ impl RackPanel {
                     cx.m.font_id(FontSize::Pt8),
                     muted,
                 );
-            } else {
-                // INPUT and OUTPUT: their port is the dot (drawn below), labelled under it.
-                let dot = node_rect.center();
-                painter.text(
-                    pos2(dot.x, node_rect.bottom() + 0.5 * unit),
-                    Align2::CENTER_CENTER,
-                    if id == 0 { "INPUT" } else { "OUTPUT" },
-                    cx.m.font_id(FontSize::Pt10),
-                    text,
-                );
             }
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
@@ -4070,6 +4078,25 @@ impl RackPanel {
             }
             if id != -1 {
                 painter.circle_filled(out_port, port_radius, port_color);
+            }
+            // INPUT and OUTPUT are only their dot, labelled beside it: `Input ○` and `○ Output`.
+            let label_gap = 0.4 * unit;
+            if id == 0 {
+                painter.text(
+                    pos2(out_port.x - label_gap, out_port.y),
+                    Align2::RIGHT_CENTER,
+                    "Input",
+                    cx.m.font_id(FontSize::Pt10),
+                    text,
+                );
+            } else if id == -1 {
+                painter.text(
+                    pos2(in_port.x + label_gap, in_port.y),
+                    Align2::LEFT_CENTER,
+                    "Output",
+                    cx.m.font_id(FontSize::Pt10),
+                    text,
+                );
             }
             let body = ui.interact(
                 node_rect,

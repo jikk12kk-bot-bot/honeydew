@@ -4763,3 +4763,15 @@ fn a_chain_in_a_chain_holds_only_what_is_left_of_the_outer_one() {
     assert_eq!(chained(&rack), [inner, first]);
     assert!(!chained(&rack).contains(&after));
 }
+
+#[test]
+fn a_held_card_steps_past_the_centre_it_crosses_and_holds_still_between_them() {
+    use super::{CardAction, drag_step};
+    // The card above is centred at 100, the card below at 300: the finger between them keeps the card where it is.
+    assert_eq!(drag_step(Some(100.0), Some(300.0), 200.0), None);
+    assert_eq!(drag_step(Some(100.0), Some(300.0), 99.0), Some(CardAction::MoveUp));
+    assert_eq!(drag_step(Some(100.0), Some(300.0), 301.0), Some(CardAction::MoveDown));
+    // No card above or below: no step that way.
+    assert_eq!(drag_step(None, Some(300.0), 0.0), None);
+    assert_eq!(drag_step(Some(100.0), None, 500.0), None);
+}
