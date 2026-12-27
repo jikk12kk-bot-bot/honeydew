@@ -2323,7 +2323,7 @@ impl RackPanel {
                 ui.painter().rect_stroke(
                     card.shrink(2.0),
                     m.u(CARD_CORNER),
-                    Stroke::new(2.0, cx.theme.colors.accent.to_color32()),
+                    Stroke::new(2.0, ink),
                     StrokeKind::Inside,
                 );
             }
