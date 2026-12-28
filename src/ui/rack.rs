@@ -90,31 +90,6 @@ const MARGIN_MIN: f32 = 0.5;
 const CARD_GAP: f32 = 0.35;
 /// A card's header row; a minimized card is only that.
 const CARD_HEADER: f32 = 1.5;
-/// The app's undo and redo state, set before the frame's views draw, for the Patcher page's buttons.
-const HISTORY_STATE: &str = "patcher history state";
-/// An undo or redo the Patcher page asked for, which the app takes after the views.
-const PATCHER_STEP: &str = "patcher step request";
-
-/// Sets the app's undo and redo state (`(can undo, can redo)`) for this frame.
-pub(crate) fn set_history(ctx: &eframe::egui::Context, can: (bool, bool)) {
-    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(HISTORY_STATE), can));
-}
-
-fn history_state(ctx: &eframe::egui::Context) -> (bool, bool) {
-    ctx.data(|d| d.get_temp(eframe::egui::Id::new(HISTORY_STATE)))
-        .unwrap_or((false, false))
-}
-
-fn request_step(ctx: &eframe::egui::Context, step: crate::history::Step) {
-    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(PATCHER_STEP), Some(step)));
-}
-
-/// The undo or redo the Patcher page asked for, to be taken once by the app.
-pub(crate) fn take_step(ctx: &eframe::egui::Context) -> Option<crate::history::Step> {
-    let id = eframe::egui::Id::new(PATCHER_STEP);
-    ctx.data_mut(|d| d.remove_temp::<Option<crate::history::Step>>(id))
-        .flatten()
-}
 /// A Patcher node is its whole card, `NODE_W_U` U wide: `NODE_SCALE` of the rack's card width.
 const NODE_W_U: f32 = 12.0;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
@@ -3815,42 +3790,6 @@ impl RackPanel {
             cx.m.font_id(FontSize::Pt14),
             colors.text.to_color32(),
         );
-        // Undo and redo, the app's own steps as the transport's are. The page forgets its node positions and selection
-        // first: an undo moves the song's back, and the selection may name nodes the step removed.
-        let (can_undo, can_redo) = history_state(ui.ctx());
-        for (i, (icon, enabled, step)) in [
-            (IconId::Undo, can_undo, crate::history::Step::Undo),
-            (IconId::Redo, can_redo, crate::history::Step::Redo),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let at = rect.right() - u * (3.5 - 1.8 * i as f32);
-            let button =
-                Rect::from_min_size(pos2(at, rect.top() + u * 0.3), vec2(1.5 * u, 1.5 * u));
-            let press = ui.interact(button, ui.id().with(("patcher step", i)), Sense::click());
-            let shade = if enabled { 1.0 } else { 0.35 };
-            ui.painter().circle_filled(
-                button.center(),
-                button.width() * 0.5,
-                colors.module_fill.to_color32(),
-            );
-            draw_icon(
-                ui.painter(),
-                button.shrink(button.width() * 0.25),
-                icon,
-                colors.text.to_color32().gamma_multiply(shade),
-                1.0,
-                cx.m,
-            );
-            let label = if i == 0 { "Undo" } else { "Redo" };
-            crate::ui::tooltip::tip(ui, button, label, None);
-            if enabled && press.clicked() {
-                self.patcher_positions.clear();
-                self.patcher_sel.clear();
-                request_step(ui.ctx(), step);
-            }
-        }
         let separator = rect.top() + header_h;
         ui.painter().line_segment(
             [pos2(rect.left(), separator), pos2(rect.right(), separator)],
@@ -4129,7 +4068,13 @@ impl RackPanel {
             .chain(midi_edges.iter())
             .cloned()
             .collect();
-        let painter = ui.painter_at(rect);
+        // The canvas draws to the page's edges below its header, not to the graph's inset: the INPUT and OUTPUT dots sit
+        // on a node's edges, so half of each lies outside the graph, and the wires run to them.
+        let clip = Rect::from_min_max(
+            pos2(ui.clip_rect().left(), rect.top() - 0.4 * cx.m.u(1.0)),
+            ui.clip_rect().max,
+        );
+        let painter = ui.painter_at(clip);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);

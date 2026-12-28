@@ -4782,10 +4782,3 @@ fn a_held_card_steps_past_the_centre_it_crosses_and_holds_still_between_them() {
     assert_eq!(drag_step(Some(100.0), None, 500.0), None);
 }
 
-#[test]
-fn a_patcher_undo_request_is_taken_once() {
-    let ctx = eframe::egui::Context::default();
-    super::request_step(&ctx, crate::history::Step::Undo);
-    assert_eq!(super::take_step(&ctx), Some(crate::history::Step::Undo));
-    assert_eq!(super::take_step(&ctx), None);
-}

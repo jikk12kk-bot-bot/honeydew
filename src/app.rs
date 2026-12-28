@@ -2641,10 +2641,6 @@ impl HoneydewApp {
                     s.transport_tick
                         .saturating_add_signed(self.audio.playhead_lead())
                 });
-                crate::ui::rack::set_history(
-                    ui.ctx(),
-                    (self.history.can_undo(), self.history.can_redo()),
-                );
                 views::displayer::frame(
                     &mut self.slots.displayer,
                     ui.ctx(),
@@ -2975,8 +2971,6 @@ impl HoneydewApp {
         self.global_keys(ctx, &mut actions.rewind, &mut navs);
         // After the screens: a focused text field keeps its own Ctrl+Z.
         let step = actions.step.or_else(|| history::shortcut(ctx));
-        // The Patcher page's undo or redo, if it asked for one this frame.
-        let step = step.or_else(|| crate::ui::rack::take_step(ctx));
         // The header's channel, then the keyboard's and the typed keys: every press of the frame can start playback
         // in this frame (its note goes out right after that Play).
         if let Some(index) = actions.header {
