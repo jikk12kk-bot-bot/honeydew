@@ -2104,8 +2104,8 @@ impl RackPanel {
     /// column's width, its aspect kept.
     fn card_height(&self, module: &ModuleInstance) -> f32 {
         let (column, u) = self.column;
-        // While a swipe or a reorder is on, the cards are minimised (see `card`'s caller).
-        if self.swipe_select.is_some() || self.drag.is_some() {
+        // While a swipe is on, the cards are minimised (see `card`'s caller).
+        if self.swipe_select.is_some() {
             return CARD_HEADER;
         }
         if let (Some((h, _)), soundfont_player::TYPE_ID, false) =
@@ -2395,7 +2395,7 @@ impl RackPanel {
                 continue;
             }
             // While a swipe or a reorder is on, every card shows minimised: the rack's layout does the same.
-            let collapsed = self.swipe_select.is_some() || self.drag.is_some();
+            let collapsed = self.swipe_select.is_some();
             let edits = self.card(ui, cx, card, module, collapsed, ink, if input { 1 } else { 2 });
             // A module an FX Chain holds has a bar in the channel colour down its left edge.
             if chained.contains(&id) {
@@ -3892,18 +3892,8 @@ impl RackPanel {
         // The canvas takes the whole page below the header: a node's card is maximised or minimised from its menu, inside the node.
         let graph_h = rect.height();
         let graph = Rect::from_min_max(
-            pos2(rect.left() + u * 0.6, separator + u * 0.45),
-            pos2(
-                rect.right() - u * 0.6,
-                (separator + graph_h).min(rect.bottom() - 4.0 * u),
-            ),
-        );
-        // The canvas's outline, so its edges and its empty space read as the drawing area.
-        ui.painter().rect_stroke(
-            graph,
-            u * CARD_CORNER,
-            Stroke::new(1.0, colors.text.to_color32().gamma_multiply(0.35)),
-            StrokeKind::Inside,
+            pos2(rect.left(), separator),
+            pos2(rect.right(), (separator + graph_h).min(rect.bottom())),
         );
         // The nodes' cards are drawn on copies, which go back into the rack, with their edits, after the canvas.
         let node_ids = crate::song::fx_chains::patcher_nodes(&channel.rack, chain);
@@ -4053,7 +4043,8 @@ impl RackPanel {
             Some((_, select)) => {
                 // The cards between where the swipe began and where the finger is take the swipe's change. A card the
                 // finger has turned back from goes back to how it was before the swipe touched it.
-                let (lo, hi) = (origin.y.min(pos.y), origin.y.max(pos.y));
+                let centre = ui.clip_rect().center().y;
+                let (lo, hi) = (centre.min(pos.y), centre.max(pos.y));
                 if card.bottom() >= lo && card.top() <= hi {
                     let was = self.selected_modules.contains(&id);
                     self.swipe_orig.entry(id).or_insert(was);
@@ -4548,11 +4539,11 @@ impl RackPanel {
         // The zoom in figures: − and + step it, and a tap on the figure resets it to 100 %. Drawn last, so no node
         // under them takes their taps. Each step keeps the canvas's centre in place.
         let bar = |x: f32, w: f32| {
-            Rect::from_min_size(pos2(x, rect.bottom() - 2.2 * unit), vec2(w, 1.8 * unit))
+            Rect::from_min_size(pos2(x, rect.bottom() - 1.5 * unit), vec2(w, 1.1 * unit))
         };
-        let minus = bar(rect.left() + 0.4 * unit, 1.8 * unit);
-        let figure = bar(minus.right() + 0.2 * unit, 3.6 * unit);
-        let plus = bar(figure.right() + 0.2 * unit, 1.8 * unit);
+        let minus = bar(rect.left() + 0.4 * unit, 1.2 * unit);
+        let figure = bar(minus.right() + 0.15 * unit, 2.4 * unit);
+        let plus = bar(figure.right() + 0.15 * unit, 1.2 * unit);
         let mut zoom_by: Option<f32> = None;
         for (r, label, name, by) in [
             (minus, "\u{2212}", "fx graph zoom out", 0.8),
