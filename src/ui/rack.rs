@@ -105,12 +105,13 @@ fn history_state(ctx: &eframe::egui::Context) -> (bool, bool) {
 }
 
 fn request_step(ctx: &eframe::egui::Context, step: crate::history::Step) {
-    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(PATCHER_STEP), step));
+    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(PATCHER_STEP), Some(step)));
 }
 
 /// The undo or redo the Patcher page asked for, to be taken once by the app.
 pub(crate) fn take_step(ctx: &eframe::egui::Context) -> Option<crate::history::Step> {
-    ctx.data_mut(|d| d.remove_temp(eframe::egui::Id::new(PATCHER_STEP)))
+    ctx.data_mut(|d| d.remove_temp::<Option<crate::history::Step>>(eframe::egui::Id::new(PATCHER_STEP)))
+        .flatten()
 }
 /// A Patcher node is its whole card, `NODE_W_U` U wide: `NODE_SCALE` of the rack's card width.
 const NODE_W_U: f32 = 12.0;
