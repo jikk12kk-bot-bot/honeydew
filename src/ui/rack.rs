@@ -4222,7 +4222,10 @@ impl RackPanel {
             let grab = match id > 0 {
                 true => Rect::from_min_size(
                     node_rect.min,
-                    vec2(node_rect.width(), CARD_HEADER * unit * NODE_SCALE * view_zoom),
+                    vec2(
+                        node_rect.width(),
+                        CARD_HEADER * unit * NODE_SCALE * view_zoom,
+                    ),
                 ),
                 false => node_rect,
             };
