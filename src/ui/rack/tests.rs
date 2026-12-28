@@ -4781,4 +4781,3 @@ fn a_held_card_steps_past_the_centre_it_crosses_and_holds_still_between_them() {
     assert_eq!(drag_step(None, Some(300.0), 0.0), None);
     assert_eq!(drag_step(Some(100.0), None, 500.0), None);
 }
-

@@ -1772,7 +1772,12 @@ fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &
     let previous = edges.remove(last).from;
     let ids: Vec<(i32, i32)> = modules
         .iter()
-        .map(|module| (module.instance_id, paste_module(rack, module, InsertAt::Into(chain))))
+        .map(|module| {
+            (
+                module.instance_id,
+                paste_module(rack, module, InsertAt::Into(chain)),
+            )
+        })
         .collect();
     let new_id = |old: i32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
     let fed: Vec<i32> = wires.iter().map(|&(_, to)| to).collect();
@@ -1780,7 +1785,10 @@ fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &
     // An effect with no wire in from the copies takes the chain's input; one with none out takes the output.
     for &(old, new) in &ids {
         if !fed.contains(&old) {
-            edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: new });
+            edges.push(honeydew_audio::fx_chain::FxEdge {
+                from: previous,
+                to: new,
+            });
         }
         if !feeds.contains(&old) {
             edges.push(honeydew_audio::fx_chain::FxEdge { from: new, to: -1 });
@@ -4358,10 +4366,8 @@ impl RackPanel {
                 false => node_rect,
             };
             // A touch target at least 2 U tall, whatever the zoom: a node shrunk by the zoom is still easy to grab.
-            let grab = Rect::from_min_size(
-                grab.min,
-                vec2(grab.width(), grab.height().max(2.0 * unit)),
-            );
+            let grab =
+                Rect::from_min_size(grab.min, vec2(grab.width(), grab.height().max(2.0 * unit)));
             let body = ui.interact(
                 grab,
                 ui.id().with(("fx graph node", card_id, id)),
