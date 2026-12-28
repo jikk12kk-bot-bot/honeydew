@@ -70,16 +70,16 @@ fn a_mouse_held_still_300_ms_opens_the_parameter_menu_and_its_release_neither_cl
 }
 
 #[test]
-fn a_knob_or_slider_opens_its_menu_on_the_release_of_a_still_long_press_which_edits_nothing() {
+fn a_knob_or_slider_opens_its_menu_while_held_after_a_still_long_press_and_the_release_edits_nothing() {
     for kind in CONTROLS {
         let mut rig = Rig::new(kind, 0.25);
         rig.hold(crate::ui::gesture::CONTROL_LONG_PRESS_S + 0.2, false);
-        assert!(!rig.popup_is_open(), "{kind:?}: no menu while held");
+        assert!(rig.popup_is_open(), "{kind:?}: open while held");
         rig.button(RECT.center(), PointerButton::Primary, false);
         assert!(!rig.clicked, "{kind:?}");
         assert_eq!(rig.value, 0.25, "{kind:?}");
         rig.frame(vec![]);
-        assert!(rig.popup_is_open(), "{kind:?}: open on the release");
+        assert!(rig.popup_is_open(), "{kind:?}: still open after the release");
         assert!(rig.menu_rect().is_some(), "{kind:?}");
         let texts: Vec<String> = texts(&rig.shapes).into_iter().map(|t| t.0).collect();
         assert!(texts.iter().any(|t| t == "Reset"), "{kind:?}");

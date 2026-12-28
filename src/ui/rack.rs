@@ -4731,8 +4731,6 @@ impl RackPanel {
             }
         } else if !self.patcher_menu {
             Vec::new()
-        } else if only_wires && selected_wires.len() == 1 {
-            vec!["Delete", "Insert"]
         } else if only_wires {
             vec!["Delete"]
         } else {
@@ -4769,20 +4767,24 @@ impl RackPanel {
                             .chain(edges.iter().map(|e| PatchSel::Wire(e.from, e.to)))
                             .collect();
                     }
-                    "Insert" => {
-                        if let Some(&(from, to)) = selected_wires.first() {
-                            self.patcher_insert = Some(InsertAt::Between {
-                                chain: card_id,
-                                from,
-                                to,
-                            });
-                        }
-                    }
                     op => {
+                        // A copy takes the wires between the selected effects with it, not only the selected wires.
+                        let mut wires = selected_wires;
+                        if op == "Copy" || op == "Clone" {
+                            for edge in &edges {
+                                let pair = (edge.from, edge.to);
+                                if selected_nodes.contains(&edge.from)
+                                    && selected_nodes.contains(&edge.to)
+                                    && !wires.contains(&pair)
+                                {
+                                    wires.push(pair);
+                                }
+                            }
+                        }
                         self.patcher_request = Some(PatchRequest {
                             op,
                             nodes: selected_nodes,
-                            wires: selected_wires,
+                            wires,
                         });
                     }
                 }
