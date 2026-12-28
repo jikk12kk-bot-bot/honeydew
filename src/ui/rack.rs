@@ -1879,6 +1879,8 @@ pub struct RackPanel {
     patcher_inspect: Option<(i32, i32)>,
     /// The open full-page Patcher chain, if any.
     pub(crate) patcher_page: Option<i32>,
+    /// Set while the Patcher overlay draws its page this frame, so the rack's body is not drawn in its place.
+    pub(crate) patcher_drawing: bool,
     /// Nodes repositioned during this UI session, normalized to the chain canvas.
     patcher_positions: HashMap<(usize, i32), HashMap<i32, Pos2>>,
     /// Each Patcher canvas's zoom and pan (points), by channel and chain, for this UI session.
@@ -2194,10 +2196,11 @@ impl RackPanel {
             .enumerate()
             .map(|(n, m)| (m.instance_id, n + 1))
             .collect();
-        // The Patcher is drawn in the editor slot by its overlay, not inline in the rack.
-        if self.patcher_page.is_some() {
-            self.patcher_page = None;
+        // The Patcher page is drawn in the editor slot by its overlay, in place of the rack's body.
+        if let Some(chain) = self.patcher_page.filter(|_| self.patcher_drawing) {
+            return self.show_patcher_page(ui, cx, rack, index, channel, chain);
         }
+        self.patcher_page = None;
         let chained = chained(&channel.rack);
         let heights: Vec<f32> = channel
             .rack
@@ -3706,11 +3709,7 @@ impl RackPanel {
         edits
     }
 
-    /// The standalone Patcher page: app-themed navigation, a spacious graph, and a single selected-node inspector.
-    #[allow(
-        dead_code,
-        reason = "the Patcher is drawn in the editor slot by its overlay"
-    )]
+    /// The Patcher page in the editor slot: a header with the close X and the chain's name, then the node canvas.
     fn show_patcher_page(
         &mut self,
         ui: &mut Ui,
@@ -3722,6 +3721,10 @@ impl RackPanel {
     ) -> RackActions {
         let mut actions = RackActions::default();
         let rect = ui.max_rect();
+        // Everything the page draws stays inside it, and the page takes every tap over it (the widgets added after
+        // this one win), so nothing behind it, the view or the logo, is pressed through it.
+        ui.set_clip_rect(rect);
+        ui.interact(rect, ui.id().with("patcher page"), Sense::click_and_drag());
         let u = cx.m.u(1.0);
         let colors = &cx.theme.colors;
         ui.painter()
@@ -4125,13 +4128,6 @@ impl RackPanel {
                 ));
             }
         }
-        painter.text(
-            pos2(rect.left() + 0.35 * unit, rect.top() + 0.55 * unit),
-            Align2::LEFT_CENTER,
-            "Drag an output port to a port of its kind (orange: MIDI), or tap source then target. Long-press a wire.",
-            cx.m.font_id(FontSize::Pt10),
-            muted,
-        );
         let mut requested_wire = None;
         let card_id = module.instance_id;
         for (id, node_rect) in nodes.iter().copied() {

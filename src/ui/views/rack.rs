@@ -245,10 +245,17 @@ pub fn show_patcher(
     state.panel.patcher_page = Some(chain);
     // The content slot the editors use (left of the rack, above the transport and keys), so the Patcher reads as one of
     // them, and the rack beside it stays as it is.
-    let page = app.regions.editor;
+    let mut page = app.regions.editor;
+    // With the rack closed, the page stops short of the right-hand column, where the logo and the rack tab sit, so they
+    // stay in view and take their own taps (the same column the corner buttons use: 2.1 U from the screen's edge).
+    let rack_open = app.regions.rack.left() < app.regions.area.right();
+    if !rack_open {
+        page.max.x = page.max.x.min(app.regions.screen.right() - app.cx.m.u(2.2));
+    }
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
-    show_in(
+    state.panel.patcher_drawing = true;
+    let nav = show_in(
         state,
         ui,
         app,
@@ -261,7 +268,9 @@ pub fn show_patcher(
             solo: None,
             m: None,
         },
-    )
+    );
+    state.panel.patcher_drawing = false;
+    nav
 }
 
 /// [`show`] at `place`: the whole rack, or one module alone (a floating window's, which shows no drum pad's rack).
