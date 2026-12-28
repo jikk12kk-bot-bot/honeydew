@@ -2400,7 +2400,7 @@ impl RackPanel {
             if header.tap && select_modifier && !self.selected_modules.remove(&id) {
                 self.selected_modules.insert(id);
             }
-            self.swipe_select(ui, m, id, card, header);
+            self.swipe_select(ui, id, card, header);
             if self.selected_modules.contains(&id) {
                 ui.painter().rect_stroke(
                     card.shrink(2.0),
@@ -3983,7 +3983,7 @@ impl RackPanel {
     /// selects once it has gone a third of the card's width, and it must be more sideways than up or down. With the
     /// finger still down, the cards its finger passes get the same change, and held in the view's top or bottom band the
     /// rack scrolls toward that edge (the further in, the faster, as the reorder does).
-    fn swipe_select(&mut self, ui: &Ui, m: &Metrics, id: i32, card: Rect, header: gesture::Press) {
+    fn swipe_select(&mut self, ui: &Ui, id: i32, card: Rect, header: gesture::Press) {
         let (origin, pos, down) = ui.input(|i| {
             (
                 i.pointer.press_origin(),
