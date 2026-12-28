@@ -1758,6 +1758,42 @@ fn paste_chain_end(rack: &mut Rack, chain: i32, modules: &[ModuleInstance]) {
     crate::song::fx_chains::set_audio_edges(rack, chain, &edges);
 }
 
+/// Pastes `modules` into FX Chain `chain` with the `wires` among them (by their instance ids in `modules`). Without
+/// wires they go in series before the output, as [`paste_chain_end`] puts them. Each one takes a new id.
+fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &[(i32, i32)]) {
+    if wires.is_empty() {
+        paste_chain_end(rack, chain, modules);
+        return;
+    }
+    let mut edges = crate::song::fx_chains::audio_edges(rack, chain);
+    let Some(last) = edges.iter().position(|edge| edge.to == -1) else {
+        return;
+    };
+    let previous = edges.remove(last).from;
+    let ids: Vec<(i32, i32)> = modules
+        .iter()
+        .map(|module| (module.instance_id, paste_module(rack, module, InsertAt::Into(chain))))
+        .collect();
+    let new_id = |old: i32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
+    let fed: Vec<i32> = wires.iter().map(|&(_, to)| to).collect();
+    let feeds: Vec<i32> = wires.iter().map(|&(from, _)| from).collect();
+    // An effect with no wire in from the copies takes the chain's input; one with none out takes the output.
+    for &(old, new) in &ids {
+        if !fed.contains(&old) {
+            edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to: new });
+        }
+        if !feeds.contains(&old) {
+            edges.push(honeydew_audio::fx_chain::FxEdge { from: new, to: -1 });
+        }
+    }
+    for &(from, to) in wires {
+        if let (Some(a), Some(b)) = (new_id(from), new_id(to)) {
+            edges.push(honeydew_audio::fx_chain::FxEdge { from: a, to: b });
+        }
+    }
+    crate::song::fx_chains::set_audio_edges(rack, chain, &edges);
+}
+
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
 #[derive(Debug, Default)]
 pub struct RackPanel {
@@ -1896,10 +1932,16 @@ pub struct RackPanel {
     patcher_views: HashMap<(usize, i32), (f32, eframe::egui::Vec2)>,
     /// The Patcher's selection: the effects and wires a tap or long press picked, which the floating row acts on.
     patcher_sel: Vec<PatchSel>,
-    /// The Patcher's floating row over its selection, the piano roll's `Copy · Delete · Duplicate` row.
+    /// The Patcher's floating row over its selection, the piano roll's `Copy · Delete · Clone` row.
     patcher_row: crate::ui::clips::FloatingRow,
     /// The copied effects, in order, for `Paste`.
     patcher_clip: Vec<ModuleInstance>,
+    /// The wires between the copied effects, by their instance ids, for `Paste`.
+    patcher_clip_wires: Vec<(i32, i32)>,
+    /// The Patcher's floating row is open: a long press on the selection opens it; a tap, a drag or an empty tap closes it.
+    patcher_menu: bool,
+    /// The effects shown full size in the Patcher. The others show minimized there, whatever the rack shows.
+    patcher_shown: HashSet<i32>,
     /// Where a long press on empty canvas opened `Paste`.
     patcher_paste: Option<Pos2>,
     /// A long press on the canvas is being held, so it is not also a tap.
@@ -3748,8 +3790,9 @@ impl RackPanel {
         ui.interact(rect, ui.id().with("patcher page"), Sense::click_and_drag());
         let u = cx.m.u(1.0);
         let colors = &cx.theme.colors;
-        ui.painter()
-            .rect_filled(rect, 0.0, colors.background.to_color32());
+        // Over the background as the views are: the Displayer's backdrop blends it in.
+        let fill = crate::ui::views::displayer::backdrop(ui.ctx(), colors.background.to_color32());
+        ui.painter().rect_filled(rect, 0.0, fill);
 
         let header_h = (2.8 * u).min(rect.height() * 0.14).max(1.0);
         // The close X, top left: it closes the page to the rack (the app's logo sits above the page, in the ruler band).
@@ -3866,26 +3909,27 @@ impl RackPanel {
     ) -> bool {
         let rack = &mut channel.rack;
         match request.op {
-            "Copy" | "Duplicate" => {
+            "Copy" | "Clone" => {
                 let mut nodes = request.nodes.clone();
-                for &(from, to) in &request.wires {
-                    for id in [from, to] {
-                        if id > 0 && !nodes.contains(&id) {
-                            nodes.push(id);
-                        }
-                    }
-                }
                 nodes.retain(|&id| is_audio_effect(rack, id));
                 nodes.sort_by_key(|&id| rack.index_of(id));
                 let copies: Vec<ModuleInstance> = nodes
                     .iter()
                     .filter_map(|&id| rack.get(id).cloned())
                     .collect();
+                // Only the wires between the copied effects go with them.
+                let wires: Vec<(i32, i32)> = request
+                    .wires
+                    .iter()
+                    .copied()
+                    .filter(|(from, to)| nodes.contains(from) && nodes.contains(to))
+                    .collect();
                 if request.op == "Copy" {
                     self.patcher_clip = copies;
+                    self.patcher_clip_wires = wires;
                     false
                 } else {
-                    paste_chain_end(rack, chain, &copies);
+                    paste_graph(rack, chain, &copies, &wires);
                     self.patcher_sel.clear();
                     true
                 }
@@ -3897,7 +3941,8 @@ impl RackPanel {
             }
             "Paste" => {
                 let copies = self.patcher_clip.clone();
-                paste_chain_end(rack, chain, &copies);
+                let wires = self.patcher_clip_wires.clone();
+                paste_graph(rack, chain, &copies, &wires);
                 self.patcher_paste = None;
                 self.patcher_sel.clear();
                 true
@@ -4085,7 +4130,11 @@ impl RackPanel {
         let mut card_edits: Vec<(i32, CardEdits)> = Vec::new();
         let heights: HashMap<i32, f32> = cards
             .iter()
-            .map(|m| (m.instance_id, NODE_SCALE * card_height(m) * unit))
+            .map(|m| {
+                let mut draft = m.clone();
+                draft.minimized = !self.patcher_shown.contains(&m.instance_id);
+                (m.instance_id, NODE_SCALE * card_height(&draft) * unit)
+            })
             .collect();
         let top = rect.top() + 1.35 * unit;
         // A fixed canvas, anchored at the top left like the playlist: the nodes do not move when the view resizes (the
@@ -4229,8 +4278,19 @@ impl RackPanel {
                     m: &scaled,
                 };
                 if let Some(card) = cards.iter_mut().find(|m| m.instance_id == id) {
-                    let minimized = card.minimized;
-                    let drawn = self.card(ui, &node_cx, node_rect, card, minimized, accent, 2);
+                    let original = card.minimized;
+                    let shown = self.patcher_shown.contains(&id);
+                    card.minimized = !shown;
+                    let drawn = self.card(ui, &node_cx, node_rect, card, false, accent, 2);
+                    // A double tap on the header toggles the card here, not in the rack.
+                    if shown == card.minimized {
+                        if shown {
+                            self.patcher_shown.remove(&id);
+                        } else {
+                            self.patcher_shown.insert(id);
+                        }
+                    }
+                    card.minimized = original;
                     card_edits.push((id, drawn));
                 }
                 if selected {
@@ -4295,6 +4355,20 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
+            // A long press on a selected card opens the floating row over the selection, as a wire's does.
+            let now = ui.input(|input| input.time);
+            let press = ui.input(|input| input.pointer.press_start_time());
+            if id > 0
+                && body.is_pointer_button_down_on()
+                && !body.dragged()
+                && !self.patcher_long
+                && self.patcher_sel.contains(&PatchSel::Node(id))
+                && press.is_some_and(|start| now - start >= 0.5)
+            {
+                self.patcher_long = true;
+                self.patcher_menu = true;
+                ui.ctx().request_repaint();
+            }
             // The fine-tune button in the header's corner, drawn after the body so it takes its own press.
             if id > 0 {
                 let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
@@ -4331,7 +4405,8 @@ impl RackPanel {
                 "Tap to select, then drag to move · drag a port to wire",
                 None,
             );
-            if body.clicked() && id > 0 {
+            if body.clicked() && id > 0 && !self.patcher_long {
+                self.patcher_menu = false;
                 toggle_selected(&mut self.patcher_sel, PatchSel::Node(id));
                 self.patcher_inspect = Some((card_id, id));
             }
@@ -4339,6 +4414,7 @@ impl RackPanel {
             // by their dots.
             let selected_card = id > 0 && self.patcher_sel.contains(&PatchSel::Node(id));
             if body.drag_started() {
+                self.patcher_menu = false;
                 if id > 0 && !selected_card {
                     self.patcher_sel = vec![PatchSel::Node(id)];
                 }
@@ -4499,6 +4575,7 @@ impl RackPanel {
         }
         // The selection, as the piano roll's: a tap toggles a wire or effect in it and a tap on empty canvas clears it. A
         // long press does the same for a wire, or on empty canvas opens `Paste`. The floating row acts on it.
+        self.patcher_shown.retain(|id| all_ids.contains(id));
         self.patcher_sel.retain(|item| match item {
             PatchSel::Node(id) => all_ids.contains(id),
             PatchSel::Wire(from, to) => edges.iter().any(|e| e.from == *from && e.to == *to),
@@ -4531,7 +4608,12 @@ impl RackPanel {
             {
                 self.patcher_long = true;
                 match near_wire(at) {
-                    Some(item) => toggle_selected(&mut self.patcher_sel, item),
+                    Some(item) => {
+                        if !self.patcher_sel.contains(&item) {
+                            toggle_selected(&mut self.patcher_sel, item);
+                        }
+                        self.patcher_menu = true;
+                    }
                     None => {
                         // A long press on empty canvas starts the area select: a slide boxes what it touches.
                         self.patcher_sel.clear();
@@ -4547,6 +4629,7 @@ impl RackPanel {
                 && !long
                 && let Some(at) = pointer
             {
+                self.patcher_menu = false;
                 match near_wire(at) {
                     Some(item) => toggle_selected(&mut self.patcher_sel, item),
                     None => {
@@ -4623,6 +4706,9 @@ impl RackPanel {
                 .all(|item| matches!(item, PatchSel::Wire(..)));
         // A long press on empty canvas (or an area select that caught nothing) opens `Paste`, or `Select All` when
         // there is nothing copied to paste.
+        if self.patcher_sel.is_empty() {
+            self.patcher_menu = false;
+        }
         let labels: Vec<&str> = if self.patcher_sel.is_empty() {
             match self.patcher_paste {
                 Some(_) if !self.patcher_clip.is_empty() => {
@@ -4631,10 +4717,14 @@ impl RackPanel {
                 Some(_) => vec!["Select All", "Add module"],
                 _ => Vec::new(),
             }
+        } else if !self.patcher_menu {
+            Vec::new()
         } else if only_wires && selected_wires.len() == 1 {
-            vec!["Copy", "Delete", "Duplicate", "Insert"]
+            vec!["Delete", "Insert"]
+        } else if only_wires {
+            vec!["Delete"]
         } else {
-            vec!["Copy", "Delete", "Duplicate"]
+            vec!["Copy", "Delete", "Clone"]
         };
         if !labels.is_empty() {
             let anchor = bounds.or_else(|| {
@@ -4654,6 +4744,7 @@ impl RackPanel {
                 self.patcher_row
                     .show(ui, "fx patcher row", sel, view, &labels, cx)
             {
+                self.patcher_menu = false;
                 match labels[i] {
                     "Add module" => {
                         self.patcher_insert = Some(InsertAt::Into(card_id));
