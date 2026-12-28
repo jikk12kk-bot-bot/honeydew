@@ -2304,6 +2304,25 @@ impl RackPanel {
             [Axis::OFF, y]
         };
         let scroll_id = ui.id().with("rack");
+        // A swipe that selects scrolls the rack while the finger is in the view's top or bottom band, both ways: this
+        // runs every frame of the rack, whichever card is drawn, and the scroller keeps it in range.
+        if self.swipe_select.is_some()
+            && ui.input(|i| i.pointer.primary_down())
+            && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
+        {
+            let band = m.u(1.5);
+            let push = if pos.y < rect.top() + band {
+                pos.y - (rect.top() + band)
+            } else if pos.y > rect.bottom() - band {
+                pos.y - (rect.bottom() - band)
+            } else {
+                0.0
+            };
+            if push != 0.0 {
+                self.scroll = (self.scroll + push.clamp(-40.0, 40.0)).max(0.0);
+                ui.ctx().request_repaint();
+            }
+        }
         if held.is_none() {
             // Over a Lemon card's editor the wheel is the editor's.
             let wheel = if std::mem::take(&mut self.lemon_wheel) {
@@ -4019,22 +4038,6 @@ impl RackPanel {
                         self.selected_modules.insert(id);
                     } else {
                         self.selected_modules.remove(&id);
-                    }
-                }
-                // The band scroll runs once a frame, from the card that started the swipe.
-                if swiping == id {
-                    let view = ui.clip_rect();
-                    let band = m.u(1.5);
-                    let push = if pos.y < view.top() + band {
-                        pos.y - (view.top() + band)
-                    } else if pos.y > view.bottom() - band {
-                        pos.y - (view.bottom() - band)
-                    } else {
-                        0.0
-                    };
-                    if push != 0.0 {
-                        self.scroll = (self.scroll + push.clamp(-40.0, 40.0)).max(0.0);
-                        ui.ctx().request_repaint();
                     }
                 }
             }
