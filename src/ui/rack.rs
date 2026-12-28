@@ -4350,6 +4350,11 @@ impl RackPanel {
                 ),
                 false => node_rect,
             };
+            // A touch target at least 2 U tall, whatever the zoom: a node shrunk by the zoom is still easy to grab.
+            let grab = Rect::from_min_size(
+                grab.min,
+                vec2(grab.width(), grab.height().max(2.0 * unit)),
+            );
             let body = ui.interact(
                 grab,
                 ui.id().with(("fx graph node", card_id, id)),
