@@ -4113,12 +4113,9 @@ impl RackPanel {
             .chain(midi_edges.iter())
             .cloned()
             .collect();
-        // The canvas draws to the page's edges below its header, not to the graph's inset: the INPUT and OUTPUT dots sit
-        // on a node's edges, so half of each lies outside the graph, and the wires run to them.
-        let clip = Rect::from_min_max(
-            pos2(ui.clip_rect().left(), rect.top() - 0.4 * cx.m.u(1.0)),
-            ui.clip_rect().max,
-        );
+        // The canvas draws across the whole page (the page itself clips it): wires and dots that run past the canvas's
+        // own edges, above it or below, are not cut off.
+        let clip = ui.clip_rect();
         let painter = ui.painter_at(clip);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
