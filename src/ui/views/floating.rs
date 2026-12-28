@@ -285,6 +285,10 @@ pub fn show(
             let cm = wm.scaled(fit_px / full);
             let card_w = (COLUMN * cm.u_px()).round() / ppp;
             let card_h = (units * cm.u_px()).round() / ppp;
+            // A window the card cannot fill (the room is short) takes the card's height, so no strip shows under it.
+            if w.body.is_none() && card_h < shown_h - 0.5 {
+                w.body = Some(card_h);
+            }
             let left = ((view.center().x - card_w / 2.0) * ppp).round() / ppp;
             let card = Rect::from_min_size(pos2(left, view.top()), vec2(card_w, card_h));
             w.rack.recent = main.recent;
@@ -438,14 +442,15 @@ fn title_bar(
     let wm = cx.m;
     let h = bar.height();
     let mut chrome = Chrome::default();
+    // The bar's text and buttons are the theme's dark, as the MASTER bar's, so they read on the channel colour.
+    let text = cx.theme.colors.background.to_color32();
     let x = Rect::from_min_size(bar.min, vec2(h, h));
-    if crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (ink, 0.4), 0.6).clicked() {
+    if crate::ui::buttons::close_x(ui, cx, id.with("close"), x, (text, 0.4), 0.6).clicked() {
         chrome.close = true;
     }
     // One button at the bar's right end (0.0.29): `–` minimizes the window, and minimized it is `□`, which brings it
     // back.
     let toggle = Rect::from_min_size(pos2(bar.right() - h, bar.top()), vec2(h, h));
-    let text = cx.theme.colors.text.to_color32();
     let response = ui.interact(toggle, id.with("minimize"), Sense::click());
     if response.hovered() {
         let lit = Color32::from_white_alpha(40);

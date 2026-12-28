@@ -3824,6 +3824,10 @@ impl RackPanel {
             return actions;
         }
 
+        // A node's menu opens its card full size here: the rack draws the menus, and a menu left open would show there.
+        if let Some((id, _)) = self.card_menu.take() {
+            self.patcher_full = Some(id);
+        }
         if let Some(request) = self.patcher_request.take()
             && self.run_patch_request(channel, chain, request)
         {
