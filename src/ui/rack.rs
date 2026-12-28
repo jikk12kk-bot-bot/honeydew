@@ -4025,7 +4025,7 @@ impl RackPanel {
                         0.0
                     };
                     if push != 0.0 {
-                        self.scroll = (self.scroll + push.clamp(-40.0, 40.0) * 0.3).max(0.0);
+                        self.scroll = (self.scroll + push.clamp(-40.0, 40.0)).max(0.0);
                         ui.ctx().request_repaint();
                     }
                 }
