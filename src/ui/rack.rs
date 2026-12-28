@@ -3778,7 +3778,7 @@ impl RackPanel {
         ui: &mut Ui,
         cx: &UiCtx,
         _rack_px: Rect,
-        _index: usize,
+        index: usize,
         channel: &mut Channel,
         chain: i32,
     ) -> RackActions {
@@ -3885,9 +3885,15 @@ impl RackPanel {
             return actions;
         }
 
-        // A node's menu opens its card full size here: the rack draws the menus, and a menu left open would show there.
-        if let Some((id, _)) = self.card_menu.take() {
+        // A node's menu opens its card full size here. A rack card's menu is the rack's: it is drawn here too, as the
+        // rack draws it, so that it stays open.
+        if let Some((id, _)) = self.card_menu
+            && chained(&channel.rack).contains(&id)
+        {
+            self.card_menu = None;
             self.patcher_full = Some(id);
+        } else {
+            self.popups(ui, cx, index, channel, &mut actions);
         }
         if let Some(request) = self.patcher_request.take()
             && self.run_patch_request(channel, chain, request)
