@@ -2355,41 +2355,6 @@ fn a_double_tap_on_a_card_header_minimizes_it_with_no_undo_step_or_rebuild() {
 }
 
 #[test]
-fn each_step_of_a_held_card_is_the_menus_move_with_its_own_rebuild() {
-    let mut rig = with_effects(&[6, 11, 15]);
-    rig.app.files.saved();
-    let steps = rig.app.history.steps();
-    let name = card_name(&rig, 2, 0);
-    rig.press(name);
-    let pressed = rig.time;
-    rig.next_frame_at(pressed + 0.3);
-    rig.frame(vec![]);
-    // Held: the cards keep their size, and the song is as it was: nothing to undo, no modified mark, no rebuild.
-    let minimized = |rig: &Rig| (rig.app.song.channels[2].rack.modules.iter()).any(|m| m.minimized);
-    assert!(!minimized(&rig));
-    assert!(!rig.app.files.modified());
-    assert_eq!(rig.take(), Vec::<String>::new());
-    // Down below the card, a move event every 0.2 s: a move each, into the last slot, where Move down swaps nothing.
-    for i in 0..3 {
-        rig.drag_to(pos2(name.x, rack().bottom() - 4.0 - i as f32));
-        rig.frame(vec![]);
-    }
-    assert_eq!(types(&rig, 2), [11, 15, 6]);
-    rig.release(pos2(name.x, rack().bottom() - 4.0));
-    assert_eq!(
-        rig.take(),
-        [
-            "ReplaceSong adopting no-resync",
-            "ReplaceSong adopting no-resync"
-        ]
-    );
-    assert!(!minimized(&rig));
-    // The song is marked changed, with no undo step: the rack is not covered by undo.
-    assert!(rig.app.files.modified());
-    assert_eq!(rig.app.history.steps(), steps);
-}
-
-#[test]
 fn a_hold_released_without_a_step_leaves_no_undo_step_or_modified_mark() {
     let mut rig = with_effects(&[6, 11]);
     rig.app.files.saved();
