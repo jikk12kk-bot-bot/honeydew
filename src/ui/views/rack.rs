@@ -252,13 +252,8 @@ pub fn show_patcher(
     }
     // The content slot the editors use (left of the rack, above the transport and keys), so the Patcher reads as one of
     // them, and the rack beside it stays as it is.
+    // The same slot as the MIDI, drum and automation editors.
     let mut page = app.regions.editor;
-    // With the rack closed, the page stops short of the right-hand column, where the logo and the rack tab sit, so they
-    // stay in view and take their own taps (the same column the corner buttons use: 2.1 U from the screen's edge).
-    let rack_open = app.regions.rack.left() < app.regions.area.right();
-    if !rack_open {
-        page.max.x = page.max.x.min(app.regions.screen.right() - app.cx.m.u(2.2));
-    }
     // The page keeps the keyboard's default height: pulling the keyboard up or down does not stretch or shrink it. The
     // keyboard covers its bottom instead.
     let default = crate::ui::main_screen::Regions::new(app.regions.screen, app.cx.m);

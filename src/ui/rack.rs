@@ -2558,6 +2558,11 @@ impl RackPanel {
 
         let title = self.title(&channel.name);
         actions.close = self.chrome(ui, cx, rack, &title, ink, contrast);
+        // Closing the rack (its tab, its pill or the margin) ends the selection and any swipe.
+        if actions.close {
+            self.selected_modules.clear();
+            self.swipe_select = None;
+        }
         self.popups(ui, cx, index, channel, &mut actions);
         // A control that took the drag (an Equalizer handle claims it), or a popup open over the rack (a long press's
         // dialog with the finger still down), has the touch: the scroller yields it, as to a held track header, and no
