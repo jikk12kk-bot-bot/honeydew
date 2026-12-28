@@ -569,11 +569,8 @@ fn context_menu(
         post(ui, id, |s| s.pressed = true);
     }
     let menu_id = menu_id(id);
-    // A knob or slider opens it on the release of a long press that stayed still: held, it drags at once.
-    let long = match reset {
-        true => gesture::control_menu(ui, response, cx.m),
-        false => gesture::long_press(ui, response, cx.m).then_some(response.rect.center()),
-    };
+    // A long press that stays still opens it while the finger is still down; a move past the calm zone drags instead.
+    let long = gesture::long_press(ui, response, cx.m).then_some(response.rect.center());
     if response.clicked_by(PointerButton::Secondary) || long.is_some() {
         let at = (response.interact_pointer_pos())
             .or(long)

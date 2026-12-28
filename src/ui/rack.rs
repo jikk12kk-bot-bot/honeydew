@@ -4281,7 +4281,11 @@ impl RackPanel {
                     let original = card.minimized;
                     let shown = self.patcher_shown.contains(&id);
                     card.minimized = !shown;
+                    // Cut at the canvas's border: an open card does not show past it.
+                    let outer = ui.clip_rect();
+                    ui.set_clip_rect(outer.intersect(clip));
                     let drawn = self.card(ui, &node_cx, node_rect, card, false, accent, 2);
+                    ui.set_clip_rect(outer);
                     // A double tap on the header toggles the card here, not in the rack.
                     if shown == card.minimized {
                         if shown {
