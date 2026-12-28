@@ -3895,17 +3895,8 @@ impl RackPanel {
 
         // A node's menu opens its card full size here. A rack card's menu is the rack's: it is drawn here too, as the
         // rack draws it, so that it stays open.
-        // A node's menu toggles its card between minimised and maximised, inside the node.
-        if let Some((id, _)) = self.card_menu
-            && chained(&channel.rack).contains(&id)
-        {
-            self.card_menu = None;
-            if !self.patcher_shown.remove(&id) {
-                self.patcher_shown.insert(id);
-            }
-        } else {
-            self.popups(ui, cx, index, channel, &mut actions);
-        }
+        // A node's menu is the card's own: Minimise or Maximise opens its card inside the node (see `popups`).
+        self.popups(ui, cx, index, channel, &mut actions);
         if let Some(request) = self.patcher_request.take()
             && self.run_patch_request(channel, chain, request)
         {
@@ -5192,7 +5183,13 @@ impl RackPanel {
                 return;
             };
             let keyed = module.takes_key();
-            let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
+            // A Patcher node's card shows as the Patcher shows it: minimised unless it is open there.
+            let in_patcher = self.patcher_drawing && chained(&channel.rack).contains(&id);
+            let minimized = match in_patcher {
+                true => !self.patcher_shown.contains(&id),
+                false => module.minimized,
+            };
+            let mut items = card_menu(minimized, module.type_id, full_range(module), keyed);
             let selecting = self.selected_modules.contains(&id);
             items.push(PopupItem::new(
                 CardAction::ToggleSelection,
@@ -5234,6 +5231,16 @@ impl RackPanel {
             let selected = match r.selected {
                 Some(CardAction::Delete) if automated => {
                     actions.ask_delete = Some(id);
+                    None
+                }
+                selected => selected,
+            };
+            // A Patcher node's Minimise or Maximise opens or closes its card in the Patcher, not the rack's.
+            let selected = match selected {
+                Some(CardAction::Minimize) if in_patcher => {
+                    if !self.patcher_shown.remove(&id) {
+                        self.patcher_shown.insert(id);
+                    }
                     None
                 }
                 selected => selected,
