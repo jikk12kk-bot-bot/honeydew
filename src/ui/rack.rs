@@ -3792,7 +3792,6 @@ impl RackPanel {
         let mut cards: Vec<ModuleInstance> = (node_ids.iter())
             .filter_map(|&id| channel.rack.get(id).cloned())
             .collect();
-        let mut card_edits = Vec::new();
         if let Some(index) = self.patcher_full.and_then(|id| channel.rack.index_of(id)) {
             // A node's fine-tune, full size: its own card, edited here, in place of the canvas.
             let module = &mut channel.rack.modules[index];
@@ -3800,7 +3799,7 @@ impl RackPanel {
             self.absorb(&mut actions, index, module, edits);
         } else if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
-            card_edits = self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards);
+            let card_edits = self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards);
             for card in cards {
                 if let Some(index) = channel.rack.index_of(card.instance_id) {
                     channel.rack.modules[index] = card;
