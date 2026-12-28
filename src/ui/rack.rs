@@ -3992,8 +3992,10 @@ impl RackPanel {
                 let Some(origin) = origin else { return };
                 let d = pos - origin;
                 // The card's place without its drift, so the press stays on it as it moves.
-                let rest =
-                    card.translate(vec2(-self.swipe_drift.get(&id).copied().unwrap_or(0.0), 0.0));
+                let rest = card.translate(vec2(
+                    -self.swipe_drift.get(&id).copied().unwrap_or(0.0),
+                    0.0,
+                ));
                 // The header's own press law measures vertical travel only, so the swipe is the pointer's movement.
                 let swiping = !header.long
                     && !header.held
@@ -4017,7 +4019,8 @@ impl RackPanel {
             Some((swiping, select)) => {
                 if let (true, Some(origin)) = (swiping == id, origin) {
                     let limit = card.width() * 0.5;
-                    self.swipe_drift.insert(id, (pos.x - origin.x).clamp(-limit, limit));
+                    self.swipe_drift
+                        .insert(id, (pos.x - origin.x).clamp(-limit, limit));
                 }
                 if card.top() <= pos.y && pos.y <= card.bottom() {
                     if select {
