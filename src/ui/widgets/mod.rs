@@ -569,6 +569,10 @@ fn context_menu(
         post(ui, id, |s| s.pressed = true);
     }
     let menu_id = menu_id(id);
+    // A knob's or slider's drag closes a menu its hold opened: the slide moves the control, not the menu.
+    if reset && response.dragged() {
+        close_popup(ui, menu_id);
+    }
     // A long press that stays still opens it while the finger is still down; a move past the calm zone drags instead.
     let long = gesture::long_press(ui, response, cx.m).then_some(response.rect.center());
     if response.clicked_by(PointerButton::Secondary) || long.is_some() {
