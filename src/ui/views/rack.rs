@@ -243,21 +243,11 @@ pub fn show_patcher(
         state.panel.patcher_full = None;
     }
     state.panel.patcher_page = Some(chain);
-    // The Patcher's chain menu picked another FX Chain: this overlay opens that one's Patcher.
-    if let Some(next) = state.panel.patcher_switch.take() {
-        return Some(Nav::Open(Overlay::Patcher {
-            channel,
-            chain: next,
-        }));
-    }
-    // The content slot the editors use (left of the rack, above the transport and keys), so the Patcher reads as one of
-    // them, and the rack beside it stays as it is.
-    // The same slot as the MIDI, drum and automation editors.
-    let mut page = app.regions.editor;
-    // The page keeps the keyboard's default height: pulling the keyboard up or down does not stretch or shrink it. The
-    // keyboard covers its bottom instead.
+    // The content area at the keyboard's default height, the playlist's own: it does not move with the rack or the
+    // keyboard. Its right column stays free, where the logo and the rack tab sit, so they take their own taps.
     let default = crate::ui::main_screen::Regions::new(app.regions.screen, app.cx.m);
-    page.max.y = page.min.y + default.area.height();
+    let mut page = default.area;
+    page.max.x = page.max.x.min(app.regions.screen.right() - app.cx.m.u(2.2));
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
     state.panel.patcher_drawing = true;

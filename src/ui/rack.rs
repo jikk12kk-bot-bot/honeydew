@@ -1906,7 +1906,8 @@ pub struct RackPanel {
     /// while the finger is down, the cards it passes get the same change too.
     swipe_select: Option<(i32, bool)>,
     /// How far (points, across) each card is dragged by its swipe: it follows the finger, then springs back to its place.
-    swipe_drift: HashMap<i32, f32>,
+    /// Whether each card was selected before this swipe touched it, to put it back when the finger turns back.
+    swipe_orig: HashMap<i32, bool>,
     /// The swipe-select nudge per card, in U: (shown, aimed at). A selected card eases right, a deselected one left, and
     /// both ease back when the swipe is let go.
     swipe_nudge: HashMap<i32, (f32, f32)>,
@@ -1938,10 +1939,6 @@ pub struct RackPanel {
     patcher_inspect: Option<(i32, i32)>,
     /// The open full-page Patcher chain, if any.
     pub(crate) patcher_page: Option<i32>,
-    /// The FX Chain picked from the Patcher's menu: the overlay opens its Patcher next frame.
-    pub(crate) patcher_switch: Option<i32>,
-    /// The Patcher's chain menu is open, at this point.
-    patcher_chains: Option<Pos2>,
     /// Set while the Patcher overlay draws its page this frame, so the rack's body is not drawn in its place.
     pub(crate) patcher_drawing: bool,
     /// Nodes repositioned during this UI session, normalized to the chain canvas.
@@ -2107,6 +2104,10 @@ impl RackPanel {
     /// column's width, its aspect kept.
     fn card_height(&self, module: &ModuleInstance) -> f32 {
         let (column, u) = self.column;
+        // While a swipe or a reorder is on, the cards are minimised (see `card`'s caller).
+        if self.swipe_select.is_some() || self.drag.is_some() {
+            return CARD_HEADER;
+        }
         if let (Some((h, _)), soundfont_player::TYPE_ID, false) =
             (self.soundfont_phone, module.type_id, module.minimized)
         {
@@ -2387,13 +2388,15 @@ impl RackPanel {
             }
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
             let nudge = self.swipe_nudge.get(&id).map_or(0.0, |(shown, _)| shown * u * ppp);
-            let drift = self.swipe_drift.get(&id).map_or(0.0, |o| o * ppp) + nudge;
+            let drift = nudge;
             let card = card.translate(vec2(drift, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
             if held != Some(id) && !ui.clip_rect().intersects(card) {
                 continue;
             }
-            let edits = self.card(ui, cx, card, module, false, ink, if input { 1 } else { 2 });
+            // While a swipe or a reorder is on, every card shows minimised: the rack's layout does the same.
+            let collapsed = self.swipe_select.is_some() || self.drag.is_some();
+            let edits = self.card(ui, cx, card, module, collapsed, ink, if input { 1 } else { 2 });
             // A module an FX Chain holds has a bar in the channel colour down its left edge.
             if chained.contains(&id) {
                 let corner = m.u(CARD_CORNER);
@@ -2521,14 +2524,6 @@ impl RackPanel {
                     ui.ctx().request_repaint();
                 }
                 *aim != 0.0 || shown.abs() > 0.01
-            });
-            let swiping = self.swipe_select.map(|(id, _)| id);
-            self.swipe_drift.retain(|id, o| {
-                if swiping == Some(*id) {
-                    return true;
-                }
-                *o *= keep;
-                o.abs() >= 0.5
             });
         }
         let view = rack.with_min_y(header_bottom);
@@ -3888,48 +3883,6 @@ impl RackPanel {
             cx.m.font_id(FontSize::Pt14),
             colors.text.to_color32(),
         );
-        // The menu, top right: the rack's other FX Chains, to switch the Patcher to one of them.
-        let menu_rect = Rect::from_center_size(
-            pos2(rect.right() - header_h * 0.5, rect.top() + header_h * 0.5),
-            vec2(header_h * 0.8, header_h * 0.8),
-        );
-        let menu_press = ui.interact(
-            menu_rect.expand(header_h * 0.1),
-            ui.id().with("patcher chains"),
-            Sense::click(),
-        );
-        let stroke = Stroke::new(1.5, colors.text.to_color32());
-        for k in [-0.3, 0.0, 0.3] {
-            let y = menu_rect.center().y + k * menu_rect.height();
-            ui.painter().line_segment(
-                [pos2(menu_rect.left(), y), pos2(menu_rect.right(), y)],
-                stroke,
-            );
-        }
-        crate::ui::tooltip::tip(ui, menu_rect, "Other FX Chains", None);
-        if menu_press.clicked() {
-            self.patcher_chains = Some(menu_rect.center());
-        }
-        if let Some(at) = self.patcher_chains {
-            let mut chains: Vec<(usize, i32)> = (self.chain_numbers.iter())
-                .filter(|(id, _)| **id != chain)
-                .map(|(&id, &n)| (n, id))
-                .collect();
-            chains.sort_unstable();
-            let items: Vec<PopupItem<i32>> = (chains.iter().enumerate())
-                .map(|(row, &(n, id))| PopupItem::new(id, 0, row, format!("FX Chain {n}")))
-                .collect();
-            let screen = ui.ctx().viewport_rect();
-            let menu_id = ui.id().with("patcher chains popup");
-            let r = popup::show(ui.ctx(), menu_id, at, screen, &items, cx);
-            if let Some(id) = r.selected {
-                self.patcher_switch = Some(id);
-                self.patcher_chains = None;
-            }
-            if r.close {
-                self.patcher_chains = None;
-            }
-        }
         let separator = rect.top() + header_h;
         ui.painter().line_segment(
             [pos2(rect.left(), separator), pos2(rect.right(), separator)],
@@ -4064,46 +4017,39 @@ impl RackPanel {
         if !down {
             if self.swipe_select.is_some_and(|(swiping, _)| swiping == id) {
                 self.swipe_select = None;
+                self.swipe_orig.clear();
             }
             return;
         }
-        let Some(pos) = pos else { return };
+        let (Some(pos), Some(origin)) = (pos, origin) else {
+            return;
+        };
         match self.swipe_select {
             None => {
-                let Some(origin) = origin else { return };
                 let d = pos - origin;
-                // The card's place without its drift, so the press stays on it as it moves.
-                let rest = card.translate(vec2(
-                    -self.swipe_drift.get(&id).copied().unwrap_or(0.0),
-                    0.0,
-                ));
                 // The header's own press law measures vertical travel only, so the swipe is the pointer's movement.
                 let swiping = !header.long
                     && !header.held
                     && self.drag.is_none()
-                    && rest.contains(origin)
+                    && card.contains(origin)
                     && d.x.abs() > 2.0 * d.y.abs();
                 if !swiping {
                     return;
                 }
-                let limit = card.width() * 0.5;
-                self.swipe_drift.insert(id, d.x.clamp(-limit, limit));
                 let far = card.width() / 3.0;
                 if d.x > far {
                     self.swipe_select = Some((id, true));
-                    self.selected_modules.insert(id);
                 } else if d.x < -far {
                     self.swipe_select = Some((id, false));
-                    self.selected_modules.remove(&id);
                 }
             }
-            Some((swiping, select)) => {
-                if let (true, Some(origin)) = (swiping == id, origin) {
-                    let limit = card.width() * 0.5;
-                    self.swipe_drift
-                        .insert(id, (pos.x - origin.x).clamp(-limit, limit));
-                }
-                if card.top() <= pos.y && pos.y <= card.bottom() {
+            Some((_, select)) => {
+                // The cards between where the swipe began and where the finger is take the swipe's change. A card the
+                // finger has turned back from goes back to how it was before the swipe touched it.
+                let (lo, hi) = (origin.y.min(pos.y), origin.y.max(pos.y));
+                if card.bottom() >= lo && card.top() <= hi {
+                    let was = self.selected_modules.contains(&id);
+                    self.swipe_orig.entry(id).or_insert(was);
                     if select {
                         self.selected_modules.insert(id);
                     } else {
@@ -4112,6 +4058,15 @@ impl RackPanel {
                     // Selected eases right, deselected left, and both hold until the swipe is let go.
                     let aim = if select { SWIPE_NUDGE_U } else { -SWIPE_NUDGE_U };
                     self.swipe_nudge.entry(id).or_insert((0.0, 0.0)).1 = aim;
+                } else if let Some(was) = self.swipe_orig.remove(&id) {
+                    if was {
+                        self.selected_modules.insert(id);
+                    } else {
+                        self.selected_modules.remove(&id);
+                    }
+                    if let Some((_, aim)) = self.swipe_nudge.get_mut(&id) {
+                        *aim = 0.0;
+                    }
                 }
             }
         }
