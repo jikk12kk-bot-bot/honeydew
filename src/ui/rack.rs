@@ -90,6 +90,9 @@ const MARGIN_MIN: f32 = 0.5;
 const CARD_GAP: f32 = 0.35;
 /// A card's header row; a minimized card is only that.
 const CARD_HEADER: f32 = 1.5;
+/// A Patcher node is its whole card, `NODE_W_U` U wide: `NODE_SCALE` of the rack's card width.
+const NODE_W_U: f32 = 12.0;
+const NODE_SCALE: f32 = NODE_W_U / RACK_W;
 /// A card's corners.
 const CARD_CORNER: f32 = 0.4;
 /// The side rack's collapse tab: its size, its inset from the rack's left edge and its outline ring in device px, just
@@ -3784,6 +3787,12 @@ impl RackPanel {
                 (separator + graph_h).min(rect.bottom() - 4.0 * u),
             ),
         );
+        // The nodes' cards are drawn on copies, which go back into the rack, with their edits, after the canvas.
+        let node_ids = crate::song::fx_chains::patcher_nodes(&channel.rack, chain);
+        let mut cards: Vec<ModuleInstance> = (node_ids.iter())
+            .filter_map(|&id| channel.rack.get(id).cloned())
+            .collect();
+        let mut card_edits = Vec::new();
         if let Some(index) = self.patcher_full.and_then(|id| channel.rack.index_of(id)) {
             // A node's fine-tune, full size: its own card, edited here, in place of the canvas.
             let module = &mut channel.rack.modules[index];
@@ -3791,7 +3800,17 @@ impl RackPanel {
             self.absorb(&mut actions, index, module, edits);
         } else if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
-            self.patcher_canvas(ui, cx, graph, module, &mut graph_edits);
+            card_edits = self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards);
+            for card in cards {
+                if let Some(index) = channel.rack.index_of(card.instance_id) {
+                    channel.rack.modules[index] = card;
+                }
+            }
+            for (id, edits) in card_edits {
+                if let Some(index) = channel.rack.index_of(id) {
+                    self.absorb(&mut actions, index, &channel.rack.modules[index], edits);
+                }
+            }
             actions.settings |= graph_edits.stored;
             actions.replace_song |= graph_edits.replace_song;
             if let Some(at) = self.patcher_insert.take() {
@@ -3931,7 +3950,8 @@ impl RackPanel {
         rect: Rect,
         module: &mut ModuleInstance,
         edits: &mut CardEdits,
-    ) {
+        cards: &mut [ModuleInstance],
+    ) -> Vec<(i32, CardEdits)> {
         use eframe::egui::{Align2, Sense};
         use honeydew_audio::fx_chain::FxEdge;
 
@@ -4005,12 +4025,16 @@ impl RackPanel {
         let painter = ui.painter_at(rect);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
-        let node_fill = colors.module_fill.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
         // An effect is a full card; INPUT and OUTPUT are dots (their rects below).
-        let w = (6.0 * unit).min(rect.width() * 0.45);
-        let h = 3.4 * unit;
+        // An effect is its whole card at `NODE_SCALE` of the rack's; INPUT and OUTPUT are dots.
+        let w = NODE_W_U * unit;
+        let mut card_edits: Vec<(i32, CardEdits)> = Vec::new();
+        let heights: HashMap<i32, f32> = cards
+            .iter()
+            .map(|m| (m.instance_id, NODE_SCALE * card_height(m) * unit))
+            .collect();
         let top = rect.top() + 1.35 * unit;
         // A fixed canvas, anchored at the top left like the playlist: the nodes do not move when the view resizes (the
         // keyboard opening or closing), and zoom and pan move over them.
@@ -4082,7 +4106,7 @@ impl RackPanel {
             let size = if id <= 0 {
                 vec2(1.6 * unit, 1.6 * unit)
             } else {
-                vec2(w, h)
+                vec2(w, heights.get(&id).copied().unwrap_or(3.4 * unit))
             };
             nodes.push((
                 id,
@@ -4138,39 +4162,25 @@ impl RackPanel {
             // Small, so the dots read as ports (0.24 U radius, 0.48 U across).
             let port_radius = 0.24 * unit;
             if id > 0 {
-                // A plain box with its name in the middle; its ports sit on its edges, and the fine-tune button is its corner.
-                painter.rect_filled(
-                    node_rect,
-                    corner,
-                    if selected {
-                        accent.gamma_multiply(0.3)
-                    } else {
-                        node_fill
-                    },
-                );
-                painter.rect_stroke(
-                    node_rect,
-                    corner,
-                    Stroke::new(1.0, if selected { accent } else { muted }),
-                    StrokeKind::Inside,
-                );
-                let name = members
-                    .iter()
-                    .find(|(node, _)| *node == id)
-                    .map_or("Effect", |(_, name)| name.as_str());
-                let short: String = name.chars().take(14).collect();
-                let label = if name.chars().count() > 14 {
-                    format!("{short}…")
-                } else {
-                    short
+                // The whole card, drawn at the node's scale: its controls take their own taps; the header moves it.
+                let scaled = cx.m.scaled(NODE_SCALE * view_zoom);
+                let node_cx = crate::ui::UiCtx {
+                    theme: cx.theme,
+                    m: &scaled,
                 };
-                painter.text(
-                    node_rect.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    cx.m.font_id(FontSize::Pt10),
-                    text,
-                );
+                if let Some(card) = cards.iter_mut().find(|m| m.instance_id == id) {
+                    let minimized = card.minimized;
+                    let drawn = self.card(ui, &node_cx, node_rect, card, minimized, accent, 2);
+                    card_edits.push((id, drawn));
+                }
+                if selected {
+                    painter.rect_stroke(
+                        node_rect,
+                        corner,
+                        Stroke::new(2.0, accent),
+                        StrokeKind::Inside,
+                    );
+                }
             }
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
@@ -4208,8 +4218,16 @@ impl RackPanel {
                     text,
                 );
             }
+            // An effect is grabbed by its header, so its card's controls take their own taps; INPUT and OUTPUT by the dot.
+            let grab = match id > 0 {
+                true => Rect::from_min_size(
+                    node_rect.min,
+                    vec2(node_rect.width(), CARD_HEADER * unit * NODE_SCALE * view_zoom),
+                ),
+                false => node_rect,
+            };
             let body = ui.interact(
-                node_rect,
+                grab,
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
@@ -4582,6 +4600,7 @@ impl RackPanel {
                 muted,
             );
         }
+        card_edits
     }
 
     /// Draws only the selected node's full module card as a canvas inspector. Other modules remain graph nodes rather
