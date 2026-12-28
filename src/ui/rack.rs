@@ -3799,7 +3799,8 @@ impl RackPanel {
             self.absorb(&mut actions, index, module, edits);
         } else if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
-            let card_edits = self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards);
+            let card_edits =
+                self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards);
             for card in cards {
                 if let Some(index) = channel.rack.index_of(card.instance_id) {
                     channel.rack.modules[index] = card;
