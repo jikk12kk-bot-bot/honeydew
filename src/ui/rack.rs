@@ -118,6 +118,9 @@ pub(crate) fn take_step(ctx: &eframe::egui::Context) -> Option<crate::history::S
 /// A Patcher node is its whole card, `NODE_W_U` U wide: `NODE_SCALE` of the rack's card width.
 const NODE_W_U: f32 = 12.0;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
+/// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
+const ZOOM_MIN: f32 = 0.25;
+const ZOOM_MAX: f32 = 4.0;
 /// A card's corners.
 const CARD_CORNER: f32 = 0.4;
 /// The side rack's collapse tab: its size, its inset from the rack's left edge and its outline ring in device px, just
@@ -1880,6 +1883,8 @@ pub struct RackPanel {
     /// The card whose header a swipe started, and whether it selects (a swipe right) or deselects (a swipe left):
     /// while the finger is down, the cards it passes get the same change too.
     swipe_select: Option<(i32, bool)>,
+    /// How far (points, across) each card is dragged by its swipe: it follows the finger, then springs back to its place.
+    swipe_drift: HashMap<i32, f32>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -2327,7 +2332,8 @@ impl RackPanel {
                 continue;
             }
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
-            let card = card.translate(vec2(0.0, slide)) / ppp;
+            let drift = self.swipe_drift.get(&id).map_or(0.0, |o| o * ppp);
+            let card = card.translate(vec2(drift, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
             if held != Some(id) && !ui.clip_rect().intersects(card) {
                 continue;
@@ -2448,6 +2454,14 @@ impl RackPanel {
             self.slides.retain(|_, o| {
                 *o *= keep;
                 (*o * u).abs() >= 1.0
+            });
+            let swiping = self.swipe_select.map(|(id, _)| id);
+            self.swipe_drift.retain(|id, o| {
+                if swiping == Some(*id) {
+                    return true;
+                }
+                *o *= keep;
+                o.abs() >= 0.5
             });
         }
         let view = rack.with_min_y(header_bottom);
@@ -3514,7 +3528,10 @@ impl RackPanel {
             _ => None,
         };
         // Issue #68: a Lemon card showing its editor has the full screen button in that cell.
-        let full = lemon.is_some() && crate::plugins::lemon_open(self.channel_id, id).is_some();
+        // Not in the Patcher: its cards have no maximize.
+        let full = !self.patcher_drawing
+            && lemon.is_some()
+            && crate::plugins::lemon_open(self.channel_id, id).is_some();
         let has_popout = window.is_some() || full;
         // A built-in Lemon plugin has the preset button too: the preset picker, over its presets and the user's
         // ([`crate::plugins::presets`]), as a native module's.
@@ -3951,9 +3968,10 @@ impl RackPanel {
     }
 
     /// Swipe-select: a swipe right on a card's header (before its long press, so the reorder is not touched) selects the
-    /// card, a swipe left deselects it. The swipe must be deliberate: a third of the card's width, and more sideways than
-    /// up or down. With the finger still down, the cards its finger passes get the same change, and held in the view's
-    /// top or bottom band the rack scrolls toward that edge (the further in, the faster, as the reorder does).
+    /// card, a swipe left deselects it. The card follows the finger across and springs back when let go; the swipe
+    /// selects once it has gone a third of the card's width, and it must be more sideways than up or down. With the
+    /// finger still down, the cards its finger passes get the same change, and held in the view's top or bottom band the
+    /// rack scrolls toward that edge (the further in, the faster, as the reorder does).
     fn swipe_select(&mut self, ui: &Ui, m: &Metrics, id: i32, card: Rect, header: gesture::Press) {
         let (origin, pos, down) = ui.input(|i| {
             (
@@ -3973,22 +3991,34 @@ impl RackPanel {
             None => {
                 let Some(origin) = origin else { return };
                 let d = pos - origin;
+                // The card's place without its drift, so the press stays on it as it moves.
+                let rest =
+                    card.translate(vec2(-self.swipe_drift.get(&id).copied().unwrap_or(0.0), 0.0));
                 // The header's own press law measures vertical travel only, so the swipe is the pointer's movement.
                 let swiping = !header.long
                     && !header.held
                     && self.drag.is_none()
-                    && card.contains(origin)
+                    && rest.contains(origin)
                     && d.x.abs() > 2.0 * d.y.abs();
+                if !swiping {
+                    return;
+                }
+                let limit = card.width() * 0.5;
+                self.swipe_drift.insert(id, d.x.clamp(-limit, limit));
                 let far = card.width() / 3.0;
-                if swiping && d.x > far {
+                if d.x > far {
                     self.swipe_select = Some((id, true));
                     self.selected_modules.insert(id);
-                } else if swiping && d.x < -far {
+                } else if d.x < -far {
                     self.swipe_select = Some((id, false));
                     self.selected_modules.remove(&id);
                 }
             }
-            Some((_, select)) => {
+            Some((swiping, select)) => {
+                if let (true, Some(origin)) = (swiping == id, origin) {
+                    let limit = card.width() * 0.5;
+                    self.swipe_drift.insert(id, (pos.x - origin.x).clamp(-limit, limit));
+                }
                 if card.top() <= pos.y && pos.y <= card.bottom() {
                     if select {
                         self.selected_modules.insert(id);
@@ -3997,7 +4027,7 @@ impl RackPanel {
                     }
                 }
                 // The band scroll runs once a frame, from the card that started the swipe.
-                if self.swipe_select.is_some_and(|(swiping, _)| swiping == id) {
+                if swiping == id {
                     let view = ui.clip_rect();
                     let band = m.u(1.5);
                     let push = if pos.y < view.top() + band {
@@ -4112,7 +4142,14 @@ impl RackPanel {
         let top = rect.top() + 1.35 * unit;
         // A fixed canvas, anchored at the top left like the playlist: the nodes do not move when the view resizes (the
         // keyboard opening or closing), and zoom and pan move over them.
-        let travel = vec2(40.0 * unit, 26.0 * unit);
+        // The canvas is the page's width (x runs 0 to 1 across it) and a fixed 26 U of height, so a node is never off the
+        // right edge, and the nodes do not move when the keyboard opens or closes.
+        let travel = vec2(rect.width().max(1.0), 26.0 * unit);
+        // The largest x a node may have: its left edge kept on the canvas.
+        let max_x = |id: i32| {
+            let node_w = if id <= 0 { 1.6 * unit } else { w };
+            (1.0 - node_w / travel.x).max(0.0)
+        };
         let key = (self.channel, module.instance_id);
         let positions = self.patcher_positions.entry(key).or_insert_with(|| {
             crate::song::fx_chains::graph_positions(module.file.custom_data.as_deref())
@@ -4121,14 +4158,15 @@ impl RackPanel {
                 .collect()
         });
         positions.entry(0).or_insert(pos2(0.015, 0.08));
-        positions.entry(-1).or_insert(pos2(0.8, 0.68));
+        positions.entry(-1).or_insert(pos2(max_x(-1), 0.68));
         for (i, &(id, _)) in members.iter().enumerate() {
             // Cards sit in two columns at the canvas's two edges, so a default layout never overlaps.
             let col = i % 2;
             let row = i / 2;
-            positions
-                .entry(id)
-                .or_insert(pos2(col as f32, 0.08 + row as f32 * 0.4));
+            positions.entry(id).or_insert(pos2(
+                if col == 0 { 0.02 } else { max_x(id) },
+                0.08 + row as f32 * 0.4,
+            ));
         }
         positions.retain(|id, _| *id == 0 || *id == -1 || all_ids.contains(id));
         // Zoom and pan: wheel or pinch zooms about the canvas, dragging its empty part pans, and a double tap there
@@ -4158,7 +4196,7 @@ impl RackPanel {
         {
             let origin = pos2(rect.left(), top);
             let old = view_zoom;
-            view_zoom = (view_zoom * pinch).clamp(0.5, 2.5);
+            view_zoom = (view_zoom * pinch).clamp(ZOOM_MIN, ZOOM_MAX);
             let world = (anchor - origin - view_pan) / old;
             view_pan = anchor - origin - world * view_zoom;
         }
@@ -4175,7 +4213,8 @@ impl RackPanel {
             .chain(member_ids.iter().copied())
             .chain(std::iter::once(-1))
         {
-            let normalized = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
+            let stored = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
+            let normalized = pos2(stored.x.clamp(0.0, max_x(id)), stored.y);
             // INPUT and OUTPUT are dots of 1.6 U; an effect is a card of w × h.
             let size = if id <= 0 {
                 vec2(1.6 * unit, 1.6 * unit)
@@ -4232,7 +4271,6 @@ impl RackPanel {
             let selected =
                 self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
             let accent = colors.accent.to_color32();
-            let corner = 6.0 * unit * view_zoom;
             // Small, so the dots read as ports (0.24 U radius, 0.48 U across).
             let port_radius = 0.24 * unit;
             if id > 0 {
@@ -4248,9 +4286,10 @@ impl RackPanel {
                     card_edits.push((id, drawn));
                 }
                 if selected {
+                    // The card's own corner (its scale's `CARD_CORNER`), drawn over the card's edge.
                     painter.rect_stroke(
-                        node_rect,
-                        corner,
+                        node_rect.shrink(1.0),
+                        CARD_CORNER * unit * NODE_SCALE * view_zoom,
                         Stroke::new(2.0, accent),
                         StrokeKind::Inside,
                     );
@@ -4374,7 +4413,7 @@ impl RackPanel {
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
                     for mover in movers {
                         let at = saved.entry(mover).or_insert(pos2(0.5, 0.5));
-                        *at = pos2(at.x + step.x, at.y + step.y);
+                        *at = pos2((at.x + step.x).clamp(0.0, max_x(mover)), at.y + step.y);
                     }
                 }
                 ui.ctx().request_repaint();
@@ -4458,6 +4497,57 @@ impl RackPanel {
                     requested_wire = Some((from, id));
                 }
             }
+        }
+        // The zoom in figures: − and + step it, and a tap on the figure resets it to 100 %. Drawn last, so no node
+        // under them takes their taps. Each step keeps the canvas's centre in place.
+        let bar = |x: f32, w: f32| {
+            Rect::from_min_size(pos2(x, rect.bottom() - 2.2 * unit), vec2(w, 1.8 * unit))
+        };
+        let minus = bar(rect.left() + 0.4 * unit, 1.8 * unit);
+        let figure = bar(minus.right() + 0.2 * unit, 3.6 * unit);
+        let plus = bar(figure.right() + 0.2 * unit, 1.8 * unit);
+        let mut zoom_by: Option<f32> = None;
+        for (r, label, name, by) in [
+            (minus, "\u{2212}", "fx graph zoom out", 0.8),
+            (plus, "+", "fx graph zoom in", 1.25),
+        ] {
+            let response = ui.interact(r, ui.id().with((name, card_id)), Sense::click());
+            painter.rect_filled(r, 0.3 * unit, colors.module_fill.to_color32());
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                label,
+                cx.m.font_id(FontSize::Pt14),
+                text,
+            );
+            if response.clicked() {
+                zoom_by = Some(by);
+            }
+        }
+        let reset = ui.interact(
+            figure,
+            ui.id().with(("fx graph zoom figure", card_id)),
+            Sense::click(),
+        );
+        painter.rect_filled(figure, 0.3 * unit, colors.module_fill.to_color32());
+        painter.text(
+            figure.center(),
+            Align2::CENTER_CENTER,
+            format!("{:.0}%", view_zoom * 100.0),
+            cx.m.font_id(FontSize::Pt12),
+            text,
+        );
+        if reset.clicked() {
+            zoom_by = Some(1.0 / view_zoom);
+        }
+        if let Some(by) = zoom_by {
+            let anchor = rect.center();
+            let origin = pos2(rect.left(), top);
+            let world = (anchor - origin - view_pan) / view_zoom;
+            view_zoom = (view_zoom * by).clamp(ZOOM_MIN, ZOOM_MAX);
+            view_pan = anchor - origin - world * view_zoom;
+            self.patcher_views.insert(view_key, (view_zoom, view_pan));
+            ui.ctx().request_repaint();
         }
         // The selection, as the piano roll's: a tap toggles a wire or effect in it and a tap on empty canvas clears it. A
         // long press does the same for a wire, or on empty canvas opens `Paste`. The floating row acts on it.
