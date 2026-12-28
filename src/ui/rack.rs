@@ -101,7 +101,8 @@ pub(crate) fn set_history(ctx: &eframe::egui::Context, can: (bool, bool)) {
 }
 
 fn history_state(ctx: &eframe::egui::Context) -> (bool, bool) {
-    ctx.data(|d| d.get_temp(eframe::egui::Id::new(HISTORY_STATE))).unwrap_or((false, false))
+    ctx.data(|d| d.get_temp(eframe::egui::Id::new(HISTORY_STATE)))
+        .unwrap_or((false, false))
 }
 
 fn request_step(ctx: &eframe::egui::Context, step: crate::history::Step) {
@@ -3807,10 +3808,8 @@ impl RackPanel {
         .enumerate()
         {
             let at = rect.right() - u * (3.5 - 1.8 * i as f32);
-            let button = Rect::from_min_size(
-                pos2(at, rect.top() + u * 0.3),
-                vec2(1.5 * u, 1.5 * u),
-            );
+            let button =
+                Rect::from_min_size(pos2(at, rect.top() + u * 0.3), vec2(1.5 * u, 1.5 * u));
             let press = ui.interact(button, ui.id().with(("patcher step", i)), Sense::click());
             let shade = if enabled { 1.0 } else { 0.35 };
             ui.painter().circle_filled(
