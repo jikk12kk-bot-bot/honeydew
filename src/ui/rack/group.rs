@@ -101,8 +101,8 @@ impl RackPanel {
     /// [`RackActions::group`]; an add also opens the Modules browser ([`RackActions::open_browser`]), the side rack's
     /// collapse tab closes it ([`RackActions::close`], 0.0.29). Each added line is its module's full card (0.0.28,
     /// `cards`), edited as in the rack, its edits in the actions as a card's are; a long press on a card's name or on
-    /// the modules' line holds it, every card shrinks to its header (0.0.29, as in the rack), and the drag moves it
-    /// among all the others, a note effect's too. Taller than the rect, the lines scroll (a drag on the background, the
+    /// the modules' line holds it, and the drag moves it among all the others, a note effect's too; no card changes its
+    /// height or minimized state meanwhile. Taller than the rect, the lines scroll (a drag on the background, the
     /// wheel).
     pub fn show_group(
         &mut self,
@@ -159,7 +159,6 @@ impl RackPanel {
         let mut heights = Vec::with_capacity(n);
         for l in &shown.lines {
             heights.push(match card_of(&cards, l.item) {
-                Some(_) if drag.is_some() => header_h,
                 Some(c) => {
                     let card = &mut cards[c];
                     card.module.minimized = false;
@@ -237,8 +236,6 @@ impl RackPanel {
             let at = pressed.map_or(r.top(), |p| p.y);
             (at - r.top()).clamp(0.0, header_h.min(r.height()))
         };
-        // Held since the last frame: every card is its header (the heights above).
-        let shrunk = drag.is_some();
         // The held one last, over the others.
         let mut draw: Vec<usize> = (0..n).collect();
         draw.sort_by_key(|&k| drag.is_some_and(|d| d.k == k));
@@ -258,14 +255,14 @@ impl RackPanel {
             }
             if let Some(c) = card_of(&cards, line.item) {
                 // The added module's full card, as the rack draws it, always open (0.0.28): its double tap and its
-                // menu's `Minimize` do nothing here. While one is held, every card is its header.
+                // menu's `Minimize` do nothing here.
                 let GroupCard {
                     channel: (index, channel_id),
                     ref mut module,
                     ..
                 } = cards[c];
                 (self.channel, self.channel_id) = (index, channel_id);
-                let edits = self.card(ui, cx, r, module, shrunk, ink, 2);
+                let edits = self.card(ui, cx, r, module, false, ink, 2);
                 let header = edits.header;
                 if header.long && header.held {
                     drag = Some(GroupDrag { k, grip: grip(r) });

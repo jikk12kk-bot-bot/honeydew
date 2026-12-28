@@ -1877,8 +1877,9 @@ pub struct RackPanel {
     drag: Option<Drag>,
     /// Modules selected with Shift-click or Command/Ctrl-click for block dragging.
     selected_modules: HashSet<i32>,
-    /// The card whose header a swipe right started: while the finger is down, the cards it passes are selected too.
-    swipe_select: Option<i32>,
+    /// The card whose header a swipe started, and whether it selects (a swipe right) or deselects (a swipe left):
+    /// while the finger is down, the cards it passes get the same change too.
+    swipe_select: Option<(i32, bool)>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -2158,7 +2159,7 @@ impl RackPanel {
 
         // Scrolling first: the content is placed from the new offset, by the editors' law: the controls get the touch
         // first, as they are on top.
-        // While a card is held, every card shows minimized.
+        // While a card is held, the cards keep their sizes: only the order changes.
         let held = self.drag.map(|d| d.id);
         let chrome = Chrome::new(rack, u);
         let column = (rack.right() - chrome.margin).floor() - (rack.left() + chrome.margin).floor();
@@ -3950,8 +3951,9 @@ impl RackPanel {
     }
 
     /// Swipe-select: a swipe right on a card's header (before its long press, so the reorder is not touched) selects the
-    /// card; with the finger still down, the cards its finger passes are selected too, and held in the view's top or
-    /// bottom band the rack scrolls toward that edge (the further in, the faster, as the reorder does).
+    /// card, a swipe left deselects it. The swipe must be deliberate: a third of the card's width, and more sideways than
+    /// up or down. With the finger still down, the cards its finger passes get the same change, and held in the view's
+    /// top or bottom band the rack scrolls toward that edge (the further in, the faster, as the reorder does).
     fn swipe_select(&mut self, ui: &Ui, m: &Metrics, id: i32, card: Rect, header: gesture::Press) {
         let (origin, pos, down) = ui.input(|i| {
             (
@@ -3961,7 +3963,7 @@ impl RackPanel {
             )
         });
         if !down {
-            if self.swipe_select == Some(id) {
+            if self.swipe_select.is_some_and(|(swiping, _)| swiping == id) {
                 self.swipe_select = None;
             }
             return;
@@ -3972,23 +3974,30 @@ impl RackPanel {
                 let Some(origin) = origin else { return };
                 let d = pos - origin;
                 // The header's own press law measures vertical travel only, so the swipe is the pointer's movement.
-                let swipe = !header.long
+                let swiping = !header.long
                     && !header.held
                     && self.drag.is_none()
                     && card.contains(origin)
-                    && d.x > m.u(1.0)
-                    && d.x > 2.0 * d.y.abs();
-                if swipe {
-                    self.swipe_select = Some(id);
+                    && d.x.abs() > 2.0 * d.y.abs();
+                let far = card.width() / 3.0;
+                if swiping && d.x > far {
+                    self.swipe_select = Some((id, true));
                     self.selected_modules.insert(id);
+                } else if swiping && d.x < -far {
+                    self.swipe_select = Some((id, false));
+                    self.selected_modules.remove(&id);
                 }
             }
-            Some(_) => {
+            Some((_, select)) => {
                 if card.top() <= pos.y && pos.y <= card.bottom() {
-                    self.selected_modules.insert(id);
+                    if select {
+                        self.selected_modules.insert(id);
+                    } else {
+                        self.selected_modules.remove(&id);
+                    }
                 }
                 // The band scroll runs once a frame, from the card that started the swipe.
-                if self.swipe_select == Some(id) {
+                if self.swipe_select.is_some_and(|(swiping, _)| swiping == id) {
                     let view = ui.clip_rect();
                     let band = m.u(1.5);
                     let push = if pos.y < view.top() + band {

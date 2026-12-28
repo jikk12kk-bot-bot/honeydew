@@ -2364,7 +2364,7 @@ fn each_step_of_a_held_card_is_the_menus_move_with_its_own_rebuild() {
     let pressed = rig.time;
     rig.next_frame_at(pressed + 0.3);
     rig.frame(vec![]);
-    // Held: the cards show minimized, but the song is as it was: nothing to undo, no modified mark, no rebuild.
+    // Held: the cards keep their size, and the song is as it was: nothing to undo, no modified mark, no rebuild.
     let minimized = |rig: &Rig| (rig.app.song.channels[2].rack.modules.iter()).any(|m| m.minimized);
     assert!(!minimized(&rig));
     assert!(!rig.app.files.modified());
