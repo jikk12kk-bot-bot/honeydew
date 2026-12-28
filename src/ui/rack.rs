@@ -88,6 +88,9 @@ const MARGIN_MAX: f32 = 1.5;
 const MARGIN_MIN: f32 = 0.5;
 /// The gap between cards, trunc(0.35 U) px; the first card starts half of it under the header.
 const CARD_GAP: f32 = 0.35;
+/// How far a swipe-selected card eases sideways, in U.
+const SWIPE_NUDGE_U: f32 = 0.6;
+
 /// A card's header row; a minimized card is only that.
 const CARD_HEADER: f32 = 1.5;
 /// A Patcher node is its whole card, `NODE_W_U` U wide: `NODE_SCALE` of the rack's card width.
@@ -1904,6 +1907,9 @@ pub struct RackPanel {
     swipe_select: Option<(i32, bool)>,
     /// How far (points, across) each card is dragged by its swipe: it follows the finger, then springs back to its place.
     swipe_drift: HashMap<i32, f32>,
+    /// The swipe-select nudge per card, in U: (shown, aimed at). A selected card eases right, a deselected one left, and
+    /// both ease back when the swipe is let go.
+    swipe_nudge: HashMap<i32, (f32, f32)>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -2380,7 +2386,8 @@ impl RackPanel {
                 continue;
             }
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
-            let drift = self.swipe_drift.get(&id).map_or(0.0, |o| o * ppp);
+            let nudge = self.swipe_nudge.get(&id).map_or(0.0, |(shown, _)| shown * u * ppp);
+            let drift = self.swipe_drift.get(&id).map_or(0.0, |o| o * ppp) + nudge;
             let card = card.translate(vec2(drift, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
             if held != Some(id) && !ui.clip_rect().intersects(card) {
@@ -2502,6 +2509,18 @@ impl RackPanel {
             self.slides.retain(|_, o| {
                 *o *= keep;
                 (*o * u).abs() >= 1.0
+            });
+            // The nudge eases toward its aim, and lets go with the swipe.
+            let released = self.swipe_select.is_none();
+            self.swipe_nudge.retain(|_, (shown, aim)| {
+                if released {
+                    *aim = 0.0;
+                }
+                *shown += (*aim - *shown) * 0.3;
+                if (*shown - *aim).abs() > 0.01 {
+                    ui.ctx().request_repaint();
+                }
+                *aim != 0.0 || shown.abs() > 0.01
             });
             let swiping = self.swipe_select.map(|(id, _)| id);
             self.swipe_drift.retain(|id, o| {
@@ -4085,6 +4104,9 @@ impl RackPanel {
                     } else {
                         self.selected_modules.remove(&id);
                     }
+                    // Selected eases right, deselected left, and both hold until the swipe is let go.
+                    let aim = if select { SWIPE_NUDGE_U } else { -SWIPE_NUDGE_U };
+                    self.swipe_nudge.entry(id).or_insert((0.0, 0.0)).1 = aim;
                 }
             }
         }
