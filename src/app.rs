@@ -3106,7 +3106,28 @@ impl HoneydewApp {
             }
         }
         if let Some((channel, lane, op)) = actions.track {
-            self.track_op(channel, lane, op, tick);
+            // Delete and Clone Channel act on every channel of a multi-select the menu's channel is in, highest index
+            // first, so the indices still to come stay valid.
+            use crate::ui::track_menu::TrackOp;
+            let selected = self.song.channels.get(channel).map(|c| c.id);
+            let mut targets: Vec<usize> = match (op, selected) {
+                (TrackOp::DeleteChannel | TrackOp::CloneChannel, Some(id))
+                    if self.main_screen.multi.contains(&id) =>
+                {
+                    (self.main_screen.multi.iter())
+                        .filter_map(|id| self.song.channels.iter().position(|c| c.id == *id))
+                        .collect()
+                }
+                _ => vec![channel],
+            };
+            targets.sort_unstable_by(|a, b| b.cmp(a));
+            targets.dedup();
+            for target in targets.iter().copied() {
+                self.track_op(target, lane, op, tick);
+            }
+            if targets.len() > 1 {
+                self.main_screen.multi.clear();
+            }
         }
         if let Some((folder, op)) = actions.folder {
             self.folder_op(folder, op, tick);

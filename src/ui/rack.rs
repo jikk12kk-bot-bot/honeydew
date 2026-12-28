@@ -5272,21 +5272,41 @@ impl RackPanel {
                 self.played.clear();
                 actions.setting_changes.push(learn(index, id, true));
             }
-            match selected.map(|action| self.act(&mut channel.rack, id, action)) {
-                Some(Outcome::ChainChanged) => actions.replace_song = true,
-                Some(Outcome::Browse(at)) => actions.open_browser = Some(at),
-                Some(Outcome::Minimized) => actions.minimized = true,
-                Some(Outcome::Copied) => {
-                    let module = channel.rack.get(id).cloned().into_iter().collect();
-                    actions.copy = Some(with_live_states(channel.id, module))
+            // Delete and Copy act on the whole selection when this card is one of several selected, in rack order.
+            let group: Vec<i32> = match selected {
+                Some(CardAction::Delete | CardAction::Copy)
+                    if self.selected_modules.len() > 1 && self.selected_modules.contains(&id) =>
+                {
+                    let mut ids: Vec<i32> = (self.selected_modules.iter().copied())
+                        .filter(|m| channel.rack.get(*m).is_some())
+                        .collect();
+                    ids.sort_by_key(|m| channel.rack.index_of(*m));
+                    ids
                 }
-                Some(Outcome::SavePreset) => {
-                    // A plugin module's preset is its running plugin's state now.
-                    let module = channel.rack.get(id).cloned().into_iter().collect();
-                    let module = with_live_states(channel.id, module).pop();
-                    actions.preset = module.map(PresetSource::Module)
+                _ => vec![id],
+            };
+            if selected == Some(CardAction::Copy) && group.len() > 1 {
+                let modules = group.iter().filter_map(|m| channel.rack.get(*m).cloned()).collect();
+                actions.copy = Some(with_live_states(channel.id, modules));
+            } else {
+                for target in group {
+                    match selected.map(|action| self.act(&mut channel.rack, target, action)) {
+                        Some(Outcome::ChainChanged) => actions.replace_song = true,
+                        Some(Outcome::Browse(at)) => actions.open_browser = Some(at),
+                        Some(Outcome::Minimized) => actions.minimized = true,
+                        Some(Outcome::Copied) => {
+                            let module = channel.rack.get(target).cloned().into_iter().collect();
+                            actions.copy = Some(with_live_states(channel.id, module))
+                        }
+                        Some(Outcome::SavePreset) => {
+                            // A plugin module's preset is its running plugin's state now.
+                            let module = channel.rack.get(target).cloned().into_iter().collect();
+                            let module = with_live_states(channel.id, module).pop();
+                            actions.preset = module.map(PresetSource::Module)
+                        }
+                        _ => {}
+                    }
                 }
-                _ => {}
             }
         }
         if let Some(at) = self.input_menu {
