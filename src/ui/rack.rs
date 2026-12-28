@@ -3571,7 +3571,7 @@ impl RackPanel {
         // The module-name label (its cell in the header row) takes the card's own gestures, not the header's buttons.
         let header_id = base.with("header");
         let mut held = ui.interact(name, header_id, Sense::click());
-        let header = gesture::press(ui, &mut held, m, gesture::vertical);
+        let header = gesture::press(ui, &mut held, m, Vec2::length);
         let double_tap = widgets::double_tap(ui, header_id, &held);
         let mut edits = CardEdits {
             header,
@@ -3847,7 +3847,7 @@ impl RackPanel {
             Stroke::new(1.0, colors.text.to_color32().gamma_multiply(0.2)),
         );
 
-        // The canvas takes the whole page below the header: a node is edited with its fine-tune button, not inline.
+        // The canvas takes the whole page below the header: a node's card is maximised or minimised from its menu, inside the node.
         let graph_h = rect.height();
         let graph = Rect::from_min_max(
             pos2(rect.left() + u * 0.6, separator + u * 0.45),
@@ -3895,11 +3895,14 @@ impl RackPanel {
 
         // A node's menu opens its card full size here. A rack card's menu is the rack's: it is drawn here too, as the
         // rack draws it, so that it stays open.
+        // A node's menu toggles its card between minimised and maximised, inside the node.
         if let Some((id, _)) = self.card_menu
             && chained(&channel.rack).contains(&id)
         {
             self.card_menu = None;
-            self.patcher_full = Some(id);
+            if !self.patcher_shown.remove(&id) {
+                self.patcher_shown.insert(id);
+            }
         } else {
             self.popups(ui, cx, index, channel, &mut actions);
         }
@@ -4386,36 +4389,6 @@ impl RackPanel {
                 self.patcher_long = true;
                 self.patcher_menu = true;
                 ui.ctx().request_repaint();
-            }
-            // The fine-tune button in the header's corner, drawn after the body so it takes its own press.
-            if id > 0 {
-                let header_h = (1.25 * unit * view_zoom).min(node_rect.height() * 0.4);
-                let fine_at = pos2(
-                    node_rect.right() - header_h * 0.5,
-                    node_rect.top() + header_h * 0.5,
-                );
-                let fine = Rect::from_center_size(fine_at, vec2(header_h * 0.8, header_h * 0.8));
-                let fine_press = ui.interact(
-                    fine.expand(header_h * 0.1),
-                    ui.id().with(("fx graph fine tune", card_id, id)),
-                    Sense::click(),
-                );
-                let r = fine.shrink(fine.width() * 0.22);
-                let arm = r.width() * 0.4;
-                let stroke = Stroke::new(1.5, text);
-                for (c, sx, sy) in [
-                    (r.left_top(), 1.0, 1.0),
-                    (r.right_top(), -1.0, 1.0),
-                    (r.left_bottom(), 1.0, -1.0),
-                    (r.right_bottom(), -1.0, -1.0),
-                ] {
-                    painter.line_segment([c, c + vec2(sx * arm, 0.0)], stroke);
-                    painter.line_segment([c, c + vec2(0.0, sy * arm)], stroke);
-                }
-                if fine_press.clicked() {
-                    self.patcher_full = Some(id);
-                }
-                crate::ui::tooltip::tip(ui, fine, "Fine-tune: open this module's editor", None);
             }
             crate::ui::tooltip::tip(
                 ui,
