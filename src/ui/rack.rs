@@ -1932,6 +1932,10 @@ pub struct RackPanel {
     patcher_inspect: Option<(i32, i32)>,
     /// The open full-page Patcher chain, if any.
     pub(crate) patcher_page: Option<i32>,
+    /// The FX Chain picked from the Patcher's menu: the overlay opens its Patcher next frame.
+    pub(crate) patcher_switch: Option<i32>,
+    /// The Patcher's chain menu is open, at this point.
+    patcher_chains: Option<Pos2>,
     /// Set while the Patcher overlay draws its page this frame, so the rack's body is not drawn in its place.
     pub(crate) patcher_drawing: bool,
     /// Nodes repositioned during this UI session, normalized to the chain canvas.
@@ -3860,6 +3864,48 @@ impl RackPanel {
             cx.m.font_id(FontSize::Pt14),
             colors.text.to_color32(),
         );
+        // The menu, top right: the rack's other FX Chains, to switch the Patcher to one of them.
+        let menu_rect = Rect::from_center_size(
+            pos2(rect.right() - header_h * 0.5, rect.top() + header_h * 0.5),
+            vec2(header_h * 0.8, header_h * 0.8),
+        );
+        let menu_press = ui.interact(
+            menu_rect.expand(header_h * 0.1),
+            ui.id().with("patcher chains"),
+            Sense::click(),
+        );
+        let stroke = Stroke::new(1.5, colors.text.to_color32());
+        for k in [-0.3, 0.0, 0.3] {
+            let y = menu_rect.center().y + k * menu_rect.height();
+            ui.painter().line_segment(
+                [pos2(menu_rect.left(), y), pos2(menu_rect.right(), y)],
+                stroke,
+            );
+        }
+        crate::ui::tooltip::tip(ui, menu_rect, "Other FX Chains", None);
+        if menu_press.clicked() {
+            self.patcher_chains = Some(menu_rect.center());
+        }
+        if let Some(at) = self.patcher_chains {
+            let mut chains: Vec<(usize, i32)> = (self.chain_numbers.iter())
+                .filter(|(id, _)| **id != chain)
+                .map(|(&id, &n)| (n, id))
+                .collect();
+            chains.sort_unstable();
+            let items: Vec<PopupItem<i32>> = (chains.iter().enumerate())
+                .map(|(row, &(n, id))| PopupItem::new(id, 0, row, format!("FX Chain {n}")))
+                .collect();
+            let screen = ui.ctx().viewport_rect();
+            let menu_id = ui.id().with("patcher chains popup");
+            let r = popup::show(ui.ctx(), menu_id, at, screen, &items, cx);
+            if let Some(id) = r.selected {
+                self.patcher_switch = Some(id);
+                self.patcher_chains = None;
+            }
+            if r.close {
+                self.patcher_chains = None;
+            }
+        }
         let separator = rect.top() + header_h;
         ui.painter().line_segment(
             [pos2(rect.left(), separator), pos2(rect.right(), separator)],

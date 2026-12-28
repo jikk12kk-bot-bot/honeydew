@@ -243,6 +243,13 @@ pub fn show_patcher(
         state.panel.patcher_full = None;
     }
     state.panel.patcher_page = Some(chain);
+    // The Patcher's chain menu picked another FX Chain: this overlay opens that one's Patcher.
+    if let Some(next) = state.panel.patcher_switch.take() {
+        return Some(Nav::Open(Overlay::Patcher {
+            channel,
+            chain: next,
+        }));
+    }
     // The content slot the editors use (left of the rack, above the transport and keys), so the Patcher reads as one of
     // them, and the rack beside it stays as it is.
     let mut page = app.regions.editor;
