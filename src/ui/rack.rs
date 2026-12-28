@@ -4471,7 +4471,7 @@ impl RackPanel {
                     continue;
                 }
                 // A port's touch target is wider than its dot, so a finger lands on it.
-                let hit = (2.5 * port_radius).max(1.2 * unit);
+                let hit = (2.5 * port_radius).max(1.6 * unit);
                 let port = Rect::from_center_size(at, vec2(hit, hit));
                 let response = ui.interact(
                     port,
@@ -4495,18 +4495,21 @@ impl RackPanel {
                 }
                 if is_output && response.drag_stopped() {
                     let from = self.patcher_pick.take();
+                    // The input port nearest the release, within reach: a wire never lands on a port further off.
+                    let reach = (1.6 * unit).max(port_radius * 1.5);
                     let to = ui
                         .input(|input| input.pointer.interact_pos())
                         .and_then(|pointer| {
                             nodes
                                 .iter()
                                 .filter(|(node, _)| *node != 0)
-                                .find(|(node, _)| {
-                                    port_center(*node, false).is_some_and(|target| {
-                                        target.distance(pointer) <= port_radius * 1.5
-                                    })
+                                .filter_map(|(node, _)| {
+                                    port_center(*node, false)
+                                        .map(|target| (*node, target.distance(pointer)))
                                 })
-                                .map(|(node, _)| *node)
+                                .filter(|(_, distance)| *distance <= reach)
+                                .min_by(|a, b| a.1.total_cmp(&b.1))
+                                .map(|(node, _)| node)
                         });
                     if let (Some(from), Some(to)) = (from, to) {
                         requested_wire = Some((from, to));
