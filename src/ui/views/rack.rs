@@ -254,7 +254,7 @@ pub fn show_patcher(
     }
     // The page keeps the keyboard's default height: pulling the keyboard up or down does not stretch or shrink it. The
     // keyboard covers its bottom instead.
-    let default = crate::ui::main_screen::Regions::new(app.regions.screen, &app.cx.m);
+    let default = crate::ui::main_screen::Regions::new(app.regions.screen, app.cx.m);
     page.max.y = page.min.y + default.area.height();
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
