@@ -3898,6 +3898,13 @@ impl RackPanel {
                 (separator + graph_h).min(rect.bottom() - 4.0 * u),
             ),
         );
+        // The canvas's outline, so its edges and its empty space read as the drawing area.
+        ui.painter().rect_stroke(
+            graph,
+            u * CARD_CORNER,
+            Stroke::new(1.0, colors.text.to_color32().gamma_multiply(0.35)),
+            StrokeKind::Inside,
+        );
         // The nodes' cards are drawn on copies, which go back into the rack, with their edits, after the canvas.
         let node_ids = crate::song::fx_chains::patcher_nodes(&channel.rack, chain);
         let mut cards: Vec<ModuleInstance> = (node_ids.iter())
