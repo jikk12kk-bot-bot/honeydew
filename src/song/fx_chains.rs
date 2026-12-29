@@ -715,18 +715,22 @@ impl Rack {
                 return false;
             };
             if effect(self, id) && effect(self, above) {
-                // In at the bottom: the outermost chain that ends just above it (or is just above it, empty).
-                let joins = (held.iter())
+                // Up past a chain's bottom (or an empty chain just above): the card goes over the whole chain, out of
+                // it. A reorder never puts a card into a chain, so the Patcher's own nodes are not changed by it.
+                let over = (held.iter())
                     .filter(|(c, m)| *c != id && !m.contains(&id))
                     .filter(|(c, m)| m.last() == Some(&above) || (*c == above && m.is_empty()))
                     .map(|(c, _)| *c)
                     .min_by_key(|&c| place(&seq, c));
-                if let Some(chain) = joins {
-                    for (c, m) in &mut held {
-                        if *c == chain {
-                            m.extend(&block);
-                        }
+                if let Some(at) = over.and_then(|chain| place(&seq, chain)) {
+                    let mut next: Vec<i32> = seq[..at].to_vec();
+                    next.extend_from_slice(&seq[a..=b]);
+                    next.extend_from_slice(&seq[at..a]);
+                    next.extend_from_slice(&seq[b + 1..]);
+                    for (_, m) in &mut held {
+                        m.retain(|i| !block.contains(i));
                     }
+                    self.reorder(pad, &next);
                     self.rehold(&held);
                     return true;
                 }
@@ -828,32 +832,19 @@ mod tests {
     const FX: [u16; 3] = [9, 11, 13];
 
     #[test]
-    fn a_card_steps_into_a_chain_at_its_bottom_and_out_again() {
+    fn a_card_stepped_up_past_a_chain_goes_over_it_and_is_not_joined() {
         let (mut r, ids) = rack(&[(FX_CHAIN, 1), (FX[0], 0), (FX[1], 0)]);
         let (chain, a, b) = (ids[0], ids[1], ids[2]);
         assert_eq!(held_by(&r, chain), [a]);
-        // Up from under the last effect: in, in place.
+        // Up from under the chain's last effect: over the chain, not into it.
         assert!(r.step(b, true));
-        assert_eq!(
-            (order(&r), held_by(&r, chain)),
-            (vec![chain, a, b], vec![a, b])
-        );
-        // Up again: past the effect over it, still in.
-        assert!(r.step(b, true));
-        assert_eq!(
-            (order(&r), held_by(&r, chain)),
-            (vec![chain, b, a], vec![b, a])
-        );
-        // The last one down: out, in place; then nothing under it.
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![b, chain, a], vec![a]));
+        // The top one cannot go up.
+        assert!(!r.step(b, true));
+        // The last one down: out of the chain, in place; then nothing under it.
         assert!(r.step(a, false));
-        assert_eq!(
-            (order(&r), held_by(&r, chain)),
-            (vec![chain, b, a], vec![b])
-        );
-        assert!(!r.step(a, false));
-        // The top one up: out over the chain's card.
-        assert!(r.step(b, true));
         assert_eq!((order(&r), held_by(&r, chain)), (vec![b, chain, a], vec![]));
+        assert!(!r.step(a, false));
     }
 
     #[test]
@@ -871,7 +862,7 @@ mod tests {
         assert!(r.step(a, false));
         assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a], vec![]));
         assert!(r.step(a, true));
-        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, a], vec![a]));
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![a, chain], vec![]));
     }
 
     #[test]
