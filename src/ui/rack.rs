@@ -4187,7 +4187,8 @@ impl RackPanel {
         if stale(&midi_edges, &midi_node_ids) {
             midi_edges.clear();
         }
-        if audio_edges.is_empty() {
+        // A chain with no saved graph is wired serially, as it plays; one whose wires were all removed shows none.
+        if audio_edges.is_empty() && !crate::song::fx_chains::has_graph(module.file.custom_data.as_deref()) {
             let mut previous = 0;
             for &id in &audio_ids {
                 audio_edges.push(FxEdge {
