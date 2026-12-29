@@ -1914,6 +1914,10 @@ pub struct RackPanel {
     /// The swiped card and its top in the layout, at no scroll (px), as the last frame laid it out: the rack scrolls
     /// by how far that top moved as the swipe minimises the cards above it, so the card stays where it was.
     collapsed_prev: bool,
+    /// The swipe's start, in content points (its screen height plus the scroll), so auto-scroll does not move it.
+    swipe_anchor: f32,
+    /// The pinned card's top (device px, at no scroll) as the last frame drew it.
+    pin_top: Option<f32>,
     /// The card a swipe or a reorder's hold minimised the cards for: its place is kept on screen as they change size.
     collapse_pin: Option<i32>,
     /// The header strips of the cards drawn last frame: a touch that starts on one does not scroll the rack.
@@ -2312,29 +2316,22 @@ impl RackPanel {
         };
         let input = channel.kind == ChannelKind::AudioRecord;
         let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom;
-        // The gesture that minimises the cards (a swipe, or a reorder's hold) keeps its card in place: when the cards
-        // change size the scroll moves by how far the card's top moved in the layout, at no scroll, so the auto-scroll
-        // and the finger still move the rack.
+        // A swipe or a reorder's hold minimises the cards, and the card it is for keeps its place: when the cards change
+        // size the scroll moves by how far that card's top moved, from its top as the last frame drew it (so a reorder's
+        // landing does not count).
         let collapsed = self.swipe_select.is_some() || self.drag.is_some();
-        let gesture = self.swipe_select.map(|(id, _)| id).or(self.drag.map(|d| d.id));
+        if let Some(id) = self.swipe_select.map(|(id, _)| id).or(self.drag.map(|d| d.id)) {
+            self.collapse_pin = Some(id);
+        }
         if collapsed != self.collapsed_prev {
-            let pin = if collapsed { gesture } else { self.collapse_pin.take() };
-            let index = pin.and_then(|id| channel.rack.modules.iter().position(|m| m.instance_id == id));
-            if let Some(i) = index {
-                let top = |collapsed: bool| {
-                    let shown: Vec<f32> = (channel.rack.modules.iter())
-                        .map(|m| match chained.contains(&m.instance_id) {
-                            true => 0.0,
-                            false => self.card_height_in(m, collapsed),
-                        })
-                        .collect();
-                    flow_sends(rack, 0.0, u, input, &shown, sends).cards[i].top()
-                };
-                let (before, after) = (top(!collapsed), top(collapsed));
-                self.scroll += (after - before) / ppp;
+            if let (Some(was), Some(id)) = (self.pin_top, self.collapse_pin)
+                && let Some(i) = channel.rack.modules.iter().position(|m| m.instance_id == id)
+            {
+                let now = flow_sends(rack, 0.0, u, input, &heights, sends).cards[i].top();
+                self.scroll += (now - was) / ppp;
             }
-            if collapsed {
-                self.collapse_pin = gesture;
+            if !collapsed {
+                self.collapse_pin = None;
             }
             self.collapsed_prev = collapsed;
         }
@@ -2601,6 +2598,21 @@ impl RackPanel {
             self.scroller.let_go(&axes(self.scroll));
         }
 
+        // The pinned card's top in the layout drawn this frame, for the next frame's change of size (a gesture that began
+        // in this frame pins its card now).
+        if let Some(id) = self.swipe_select.map(|(id, _)| id).or(self.drag.map(|d| d.id)) {
+            self.collapse_pin = Some(id);
+        }
+        self.pin_top = self.collapse_pin.and_then(|id| {
+            let drawn: Vec<f32> = (channel.rack.modules.iter())
+                .map(|m| match chained.contains(&m.instance_id) {
+                    true => 0.0,
+                    false => self.card_height_in(m, collapsed),
+                })
+                .collect();
+            let i = channel.rack.modules.iter().position(|m| m.instance_id == id)?;
+            Some(flow_sends(rack, 0.0, u, input, &drawn, sends).cards[i].top())
+        });
         let title = self.title(&channel.name);
         actions.close = self.chrome(ui, cx, rack, &title, ink, contrast);
         // Closing the rack (its tab, its pill or the margin) ends the selection and any swipe.
@@ -4045,15 +4057,18 @@ impl RackPanel {
                 let far = card.width() / 3.0;
                 if d.x > far {
                     self.swipe_select = Some((id, true));
+                    self.swipe_anchor = origin.y + self.scroll;
                 } else if d.x < -far {
                     self.swipe_select = Some((id, false));
+                    self.swipe_anchor = origin.y + self.scroll;
                 }
             }
             Some((_, select)) => {
                 // The cards between where the swipe began and where the finger is take the swipe's change. A card the
                 // finger has turned back from goes back to how it was before the swipe touched it.
                 // Only the cards between where the swipe began and the finger, so a plain swipe takes its own card.
-                let (lo, hi) = (origin.y.min(pos.y), origin.y.max(pos.y));
+                let anchor = self.swipe_anchor - self.scroll;
+                let (lo, hi) = (anchor.min(pos.y), anchor.max(pos.y));
                 if card.bottom() >= lo && card.top() <= hi {
                     let was = self.selected_modules.contains(&id);
                     self.swipe_orig.entry(id).or_insert(was);
