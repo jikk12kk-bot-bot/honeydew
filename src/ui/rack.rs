@@ -95,6 +95,8 @@ const SWIPE_NUDGE_U: f32 = 0.6;
 const CARD_HEADER: f32 = 1.5;
 /// A Patcher node is its whole card, `NODE_W_U` U wide: `NODE_SCALE` of the rack's card width.
 const NODE_W_U: f32 = 12.0;
+/// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
+const BOX_W: f32 = 4.0;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
 /// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
 const ZOOM_MIN: f32 = 0.25;
@@ -4211,7 +4213,7 @@ impl RackPanel {
         let travel = vec2(rect.width().max(1.0), 26.0 * unit);
         // The largest x a node may have: its left edge kept on the canvas.
         let max_x = |id: i32| {
-            let node_w = if id <= 0 { 1.6 * unit } else { w };
+            let node_w = if id <= 0 { BOX_W * unit } else { w };
             (1.0 - node_w / travel.x).max(0.0)
         };
         let key = (self.channel, module.instance_id);
@@ -4302,7 +4304,7 @@ impl RackPanel {
             let normalized = pos2(stored.x.clamp(0.0, max_x(id)), stored.y);
             // INPUT and OUTPUT are dots of 1.6 U; an effect is a card of w × h.
             let size = if id <= 0 {
-                vec2(1.6 * unit, 1.6 * unit)
+                vec2(BOX_W * unit, 1.6 * unit)
             } else {
                 vec2(w, heights.get(&id).copied().unwrap_or(3.4 * unit))
             };
@@ -4325,9 +4327,18 @@ impl RackPanel {
                 )
             })
         };
+        // The chain's instrument sounds in at INPUT, so an audio wire from INPUT is drawn from the instrument's output.
+        let instrument_out = instrument_ids
+            .iter()
+            .copied()
+            .filter(|&inst| port_center(inst, true).is_some())
+            .min();
         for edge in &edges {
-            if let (Some(a), Some(b)) = (port_center(edge.from, true), port_center(edge.to, false))
-            {
+            let from = match instrument_out {
+                Some(inst) if edge.from == 0 && wire_midi(edge.from, edge.to) != Some(true) => inst,
+                _ => edge.from,
+            };
+            if let (Some(a), Some(b)) = (port_center(from, true), port_center(edge.to, false)) {
                 let direction = (b - a).normalized();
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
@@ -4374,14 +4385,6 @@ impl RackPanel {
                     ui.set_clip_rect(outer.intersect(clip));
                     let drawn = self.card(ui, &node_cx, node_rect, card, false, ink, 2);
                     ui.set_clip_rect(outer);
-                    // A double tap on the header toggles the card here, not in the rack.
-                    if shown == card.minimized {
-                        if shown {
-                            self.patcher_closed.insert(id);
-                        } else {
-                            self.patcher_closed.remove(&id);
-                        }
-                    }
                     card.minimized = original;
                     card_edits.push((id, drawn));
                 }
@@ -4394,6 +4397,25 @@ impl RackPanel {
                         StrokeKind::Inside,
                     );
                 }
+            }
+            // INPUT and OUTPUT are boxes with their name in them: the box is what moves, and its dot is the port.
+            if id <= 0 {
+                let fill = cx.theme.colors.control_fill.to_color32();
+                painter.rect_filled(node_rect, CARD_CORNER * unit * view_zoom, fill);
+                painter.rect_stroke(
+                    node_rect.shrink(1.0),
+                    CARD_CORNER * unit * view_zoom,
+                    Stroke::new(2.0, accent),
+                    StrokeKind::Inside,
+                );
+                let name = if id == 0 { "Input" } else { "Output" };
+                painter.text(
+                    node_rect.center(),
+                    Align2::CENTER_CENTER,
+                    name,
+                    cx.m.font_id(FontSize::Pt10),
+                    text,
+                );
             }
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
@@ -4412,25 +4434,6 @@ impl RackPanel {
             if id != -1 {
                 draw_port(&painter, out_port, port_radius, out_kind, color(out_kind));
             }
-            // INPUT and OUTPUT are only their dot, labelled beside it: `Input ○` and `○ Output`.
-            let label_gap = 0.4 * unit;
-            if id == 0 {
-                painter.text(
-                    pos2(out_port.x - label_gap, out_port.y),
-                    Align2::RIGHT_CENTER,
-                    "Input",
-                    cx.m.font_id(FontSize::Pt10),
-                    text,
-                );
-            } else if id == -1 {
-                painter.text(
-                    pos2(in_port.x + label_gap, in_port.y),
-                    Align2::LEFT_CENTER,
-                    "Output",
-                    cx.m.font_id(FontSize::Pt10),
-                    text,
-                );
-            }
             // The whole node is its grab: an effect's card controls do not take taps in the Patcher, so a drag
             // anywhere on the card moves it. INPUT and OUTPUT are grabbed by their dot, which is drawn over.
             let grab = node_rect;
@@ -4442,12 +4445,6 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
-            // A double tap on the card opens or closes it in the node.
-            if id > 0 && body.double_clicked() {
-                if !self.patcher_closed.remove(&id) {
-                    self.patcher_closed.insert(id);
-                }
-            }
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
             let now = ui.input(|input| input.time);
             let press = ui.input(|input| input.pointer.press_start_time());
