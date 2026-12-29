@@ -3874,52 +3874,10 @@ impl RackPanel {
         let fill = crate::ui::views::displayer::backdrop(ui.ctx(), colors.background.to_color32());
         ui.painter().rect_filled(rect, 0.0, fill);
 
-        let header_h = (2.8 * u).min(rect.height() * 0.14).max(1.0);
-        // The close X, top left: it closes the page to the rack (the app's logo sits above the page, in the ruler band).
-        let close_rect = Rect::from_min_size(
-            rect.left_top() + vec2(u * 0.45, u * 0.3),
-            vec2(1.5 * u, 1.5 * u),
-        );
-        let close = ui.interact(close_rect, ui.id().with("patcher close"), Sense::click());
-        ui.painter().circle_filled(
-            close_rect.center(),
-            close_rect.width() * 0.5,
-            colors.module_fill.to_color32(),
-        );
-        let x = close_rect.shrink(close_rect.width() * 0.32);
-        let stroke = Stroke::new(2.0, colors.text.to_color32());
-        ui.painter()
-            .line_segment([x.left_top(), x.right_bottom()], stroke);
-        ui.painter()
-            .line_segment([x.right_top(), x.left_bottom()], stroke);
-        crate::ui::tooltip::tip(ui, close_rect, "Close the Patcher", None);
-        if close.clicked() {
-            // A fine-tune open full size goes back to the canvas first.
-            if self.patcher_full.take().is_some() {
-                return actions;
-            }
-            self.patcher_page = None;
-            self.patcher_pick = None;
-            actions.close = true;
-            return actions;
-        }
-        // The chain's own number, so the page says which FX Chain it is.
-        let name = (self.chain_numbers.get(&chain))
-            .map_or_else(|| "FX Chain".to_owned(), |n| format!("FX Chain {n}"));
-        ui.painter().text(
-            pos2(rect.center().x, rect.top() + header_h * 0.55),
-            Align2::CENTER_CENTER,
-            name,
-            cx.m.font_id(FontSize::Pt14),
-            colors.text.to_color32(),
-        );
-        let separator = rect.top() + header_h;
-        ui.painter().line_segment(
-            [pos2(rect.left(), separator), pos2(rect.right(), separator)],
-            Stroke::new(1.0, colors.text.to_color32().gamma_multiply(0.2)),
-        );
+        // No header of its own: the editor's close ribbon closes the Patcher, and the page starts at its top.
+        let separator = rect.top();
 
-        // The canvas takes the whole page below the header: a node's card is maximised or minimised from its menu, inside the node.
+        // The canvas takes the whole page: a node's card is maximised or minimised from its menu, inside the node.
         let graph_h = rect.height();
         let graph = Rect::from_min_max(
             pos2(rect.left(), separator),
