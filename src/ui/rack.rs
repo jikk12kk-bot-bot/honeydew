@@ -3915,8 +3915,8 @@ impl RackPanel {
             self.absorb(&mut actions, index, module, edits);
         } else if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
+            let ink = channel_color(channel.hue, cx.theme).to_color32();
             let card_edits =
-                let ink = channel_color(channel.hue, cx.theme).to_color32();
                 self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards, ink);
             for card in cards {
                 if let Some(index) = channel.rack.index_of(card.instance_id) {
@@ -4223,9 +4223,6 @@ impl RackPanel {
             ui.id().with(("fx graph background", module.instance_id)),
             Sense::click_and_drag(),
         );
-        if background.double_clicked() {
-            (view_zoom, view_pan) = (1.0, eframe::egui::Vec2::ZERO);
-        }
         // A pinch zooms about the finger (or the pointer), which stays over the same point of the canvas. The check
         // is the touch's position, not the hover: a touch screen has none.
         let pinch = ui.input(|input| input.zoom_delta());
@@ -4585,8 +4582,9 @@ impl RackPanel {
             cx.m.font_id(FontSize::Pt12),
             text,
         );
-        if reset.clicked() {
-            zoom_by = Some(1.0 / view_zoom);
+        // A double click on the figure goes back to 100 % and the default place.
+        if reset.double_clicked() {
+            (view_zoom, view_pan) = (1.0, eframe::egui::Vec2::ZERO);
         }
         if let Some(by) = zoom_by {
             let anchor = rect.center();
