@@ -2362,7 +2362,12 @@ impl RackPanel {
                 rect
             };
             let zones = Zones {
-                touch: [Rect::NOTHING, rect],
+                // While a swipe is on, the finger does not scroll the rack: only the swipe's edge scroll does.
+                touch: if self.swipe_select.is_some() {
+                    [Rect::NOTHING; 2]
+                } else {
+                    [Rect::NOTHING, rect]
+                },
                 wheel_scroll: wheel,
                 ..Zones::NONE
             };
@@ -4068,8 +4073,8 @@ impl RackPanel {
             Some((_, select)) => {
                 // The cards between where the swipe began and where the finger is take the swipe's change. A card the
                 // finger has turned back from goes back to how it was before the swipe touched it.
-                let centre = ui.clip_rect().center().y;
-                let (lo, hi) = (centre.min(pos.y), centre.max(pos.y));
+                // Only the cards between where the swipe began and the finger, so a plain swipe takes its own card.
+                let (lo, hi) = (origin.y.min(pos.y), origin.y.max(pos.y));
                 if card.bottom() >= lo && card.top() <= hi {
                     let was = self.selected_modules.contains(&id);
                     self.swipe_orig.entry(id).or_insert(was);
