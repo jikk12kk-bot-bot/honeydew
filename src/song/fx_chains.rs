@@ -759,10 +759,18 @@ impl Rack {
             let Some(&below) = seq.get(b + 1) else {
                 return false;
             };
-            // Past it, the module below goes over the block: a chain below it with effects now holds the block at its
-            // top (it holds up to its last effect).
-            seq.remove(b + 1);
-            seq.insert(a, below);
+            // Past it, the module below goes over the block. A chain below is passed whole, with the effects it holds,
+            // so the block lands after the chain, never in it.
+            let end = (held.iter())
+                .find(|(c, _)| *c == below)
+                .and_then(|(_, m)| m.iter().filter_map(|&i| place(&seq, i)).max())
+                .unwrap_or(b + 1)
+                .max(b + 1);
+            let mut next: Vec<i32> = seq[..a].to_vec();
+            next.extend_from_slice(&seq[b + 1..=end]);
+            next.extend_from_slice(&seq[a..=b]);
+            next.extend_from_slice(&seq[end + 1..]);
+            seq = next;
         }
         self.reorder(pad, &seq);
         self.rehold(&held);
@@ -852,10 +860,7 @@ mod tests {
         let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 1), (FX[1], 0)]);
         let (a, chain, b) = (ids[0], ids[1], ids[2]);
         assert!(r.step(a, false));
-        assert_eq!(
-            (order(&r), held_by(&r, chain)),
-            (vec![chain, a, b], vec![a, b])
-        );
+        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, b, a], vec![b]));
         // An empty chain: a step down passes it, a step up from just under it goes in.
         let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 0)]);
         let (a, chain) = (ids[0], ids[1]);
@@ -897,21 +902,18 @@ mod tests {
         );
         assert_eq!(graph_members(&r, outer), [a, inner]);
         assert_eq!(graph_members(&r, inner), [b]);
+        // Up past the chains' bottom: over the outermost chain that ends there, never into one.
         assert!(r.step(c, true));
         assert_eq!(
-            (held_by(&r, outer), held_by(&r, inner)),
-            (vec![a, inner, b, c], vec![b])
+            (order(&r), held_by(&r, outer), held_by(&r, inner)),
+            (vec![c, outer, a, inner, b], vec![a, inner, b], vec![b])
         );
-        assert!(r.step(c, true));
-        assert_eq!(held_by(&r, inner), [b, c]);
+        // Down again: back past the chain, still outside it.
         assert!(r.step(c, false));
         assert_eq!(
-            (held_by(&r, outer), held_by(&r, inner)),
-            (vec![a, inner, b, c], vec![b])
+            (order(&r), held_by(&r, outer), held_by(&r, inner)),
+            (vec![outer, a, inner, b, c], vec![a, inner, b], vec![b])
         );
-        assert!(r.step(c, false));
-        assert_eq!(held_by(&r, outer), [a, inner, b]);
-        assert_eq!(order(&r), [outer, a, inner, b, c], "never moved");
     }
 
     #[test]
