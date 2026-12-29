@@ -4342,7 +4342,7 @@ impl RackPanel {
                 } else {
                     muted
                 };
-                painter.line_segment([a, tip], Stroke::new(2.0, wire));
+                painter.line_segment([a, tip], Stroke::new(3.5, wire));
                 painter.add(Shape::convex_polygon(
                     vec![tip, base + wing, base - wing],
                     wire,
@@ -4356,8 +4356,8 @@ impl RackPanel {
             let selected =
                 self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
             let accent = colors.accent.to_color32();
-            // Small, so the dots read as ports (0.24 U radius, 0.48 U across).
-            let port_radius = 0.24 * unit;
+            // The dots read as ports (0.36 U radius, 0.72 U across).
+            let port_radius = 0.36 * unit;
             if id > 0 {
                 // The whole card, drawn at the node's scale: its controls take their own taps; the header moves it.
                 let scaled = cx.m.scaled(NODE_SCALE * view_zoom);
@@ -4431,17 +4431,9 @@ impl RackPanel {
                     text,
                 );
             }
-            // An effect is grabbed by its header, so its card's controls take their own taps; INPUT and OUTPUT by the dot.
-            let grab = match id > 0 {
-                true => Rect::from_min_size(
-                    node_rect.min,
-                    vec2(
-                        node_rect.width(),
-                        CARD_HEADER * unit * NODE_SCALE * view_zoom,
-                    ),
-                ),
-                false => node_rect,
-            };
+            // The whole node is its grab: an effect's card controls do not take taps in the Patcher, so a drag
+            // anywhere on the card moves it. INPUT and OUTPUT are grabbed by their dot, which is drawn over.
+            let grab = node_rect;
             // A touch target at least 2 U tall, whatever the zoom: a node shrunk by the zoom is still easy to grab.
             let grab =
                 Rect::from_min_size(grab.min, vec2(grab.width(), grab.height().max(2.0 * unit)));
@@ -4450,6 +4442,12 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
+            // A double tap on the card opens or closes it in the node.
+            if id > 0 && body.double_clicked() {
+                if !self.patcher_closed.remove(&id) {
+                    self.patcher_closed.insert(id);
+                }
+            }
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
             let now = ui.input(|input| input.time);
             let press = ui.input(|input| input.pointer.press_start_time());
@@ -4527,7 +4525,7 @@ impl RackPanel {
                     continue;
                 }
                 // A port's touch target is wider than its dot, so a finger lands on it.
-                let hit = (2.5 * port_radius).max(1.6 * unit);
+                let hit = (4.0 * port_radius).max(2.4 * unit);
                 let port = Rect::from_center_size(at, vec2(hit, hit));
                 let response = ui.interact(
                     port,
@@ -4545,7 +4543,7 @@ impl RackPanel {
                 {
                     painter.line_segment(
                         [start, pointer],
-                        Stroke::new(2.5, colors.accent.to_color32()),
+                        Stroke::new(3.5, colors.accent.to_color32()),
                     );
                     ui.ctx().request_repaint();
                 }
