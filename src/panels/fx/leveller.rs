@@ -238,12 +238,13 @@ pub fn panel() -> Option<Panel> {
                 display(3).h(Size::U(0.15)).draw(right),
             ])
             .margins(0.0, 0.5, 0.35, 0.5),
-            // The main line is the gain, FontSize 3; no value strip.
+            // The main line is the gain, FontSize 3; no value strip, as its label already shows the gain once.
             h_slider(4, "0 dB")
                 .p(1)
                 .h(Size::U(1.5))
                 .font(FontSize::Pt12)
-                .label_fn(gain),
+                .label_fn(gain)
+                .hide_value(),
         ])
         .w(Size::Flex(4.0)),
         knob(5, "Pan").p(2),
