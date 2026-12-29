@@ -2731,6 +2731,10 @@ impl RackPanel {
         actions: &mut RackActions,
     ) {
         let Some(mut drag) = self.drag else {
+            // A swipe held in the view's top or bottom band scrolls the rack toward that edge, as a held drag does.
+            if let Some(finger) = self.swipe_select.and_then(|_| ui.input(|i| i.pointer.latest_pos())) {
+                self.edge_scroll(ui, cx, f, view, finger);
+            }
             return;
         };
         let (down, cancel, finger, now) = ui.input(|i| {
@@ -2754,25 +2758,12 @@ impl RackPanel {
             drag.started = true;
             self.drag = Some(drag);
         }
-        // Held in the view's top or bottom band, the rack scrolls toward that edge, whether the finger moves or not. The
-        // view is in device pixels, the finger in points.
-        let view = view / ppp;
-        let band = m.u(1.5);
-        let push = if finger.y < view.top() + band {
-            finger.y - (view.top() + band)
-        } else if finger.y > view.bottom() - band {
-            finger.y - (view.bottom() - band)
-        } else {
-            0.0
-        };
-        if push != 0.0 {
-            // The scroll that puts the content's bottom at the view's bottom, from where it is now.
-            let max_scroll = (self.scroll + f.bottom / ppp - view.bottom()).max(0.0);
-            // The further the finger is into the band, the faster the scroll: 0.3 of its distance per frame, up to 40 points.
-            self.scroll = (self.scroll + push.clamp(-40.0, 40.0) * 0.3).clamp(0.0, max_scroll);
-            ui.ctx().request_repaint();
-        }
+        self.edge_scroll(ui, cx, f, view, finger);
         if drag.stepped.is_some_and(|(t, d)| now - t < d) {
+            return;
+        }
+        // A card released over the open Patcher is not moved in the rack: a drop there does nothing.
+        if crate::ui::views::rack::patcher_page(ui.ctx()).is_some_and(|page| page.contains(finger)) {
             return;
         }
         let Some(i) = rack.index_of(drag.id) else {
@@ -4101,6 +4092,28 @@ impl RackPanel {
                     }
                 }
             }
+        }
+    }
+
+    /// Held in the view's top or bottom band, the rack scrolls toward that edge, whether the finger moves or not. The
+    /// further the finger is into the band, the faster the scroll: 0.3 of its distance per frame, up to 40 points.
+    fn edge_scroll(&mut self, ui: &Ui, cx: &UiCtx, f: &Flow, view: Rect, finger: Pos2) {
+        let ppp = cx.m.ppp();
+        // The view is in device pixels, the finger in points.
+        let view = view / ppp;
+        let band = cx.m.u(1.5);
+        let push = if finger.y < view.top() + band {
+            finger.y - (view.top() + band)
+        } else if finger.y > view.bottom() - band {
+            finger.y - (view.bottom() - band)
+        } else {
+            0.0
+        };
+        if push != 0.0 {
+            // The scroll that puts the content's bottom at the view's bottom, from where it is now.
+            let max_scroll = (self.scroll + f.bottom / ppp - view.bottom()).max(0.0);
+            self.scroll = (self.scroll + push.clamp(-40.0, 40.0) * 0.3).clamp(0.0, max_scroll);
+            ui.ctx().request_repaint();
         }
     }
 
