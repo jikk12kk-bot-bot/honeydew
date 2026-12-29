@@ -222,7 +222,7 @@ pub fn show(
     show_in(state, ui, app, channel, clipboard, held, place)
 }
 
-/// Opens an FX Chain in the full-area Patcher page while keeping its rack as the underlying overlay.
+/// Draws an FX Chain's Patcher in `shown`, the bottom editor's slot (its rack stays the underlying overlay).
 pub fn show_patcher(
     state: &mut State,
     ui: &mut egui::Ui,
@@ -230,6 +230,7 @@ pub fn show_patcher(
     channel: usize,
     chain: i32,
     clipboard: &mut Vec<ModuleInstance>,
+    shown: Rect,
 ) -> Option<Nav> {
     if !app.song.channels.get(channel).is_some_and(|c| {
         c.rack
@@ -243,11 +244,9 @@ pub fn show_patcher(
         state.panel.patcher_full = None;
     }
     state.panel.patcher_page = Some(chain);
-    // The editor view at the keyboard's default height (the playlist's or a MIDI editor's, the same place): it does not
-    // move with the rack or the keyboard, and the playlist above it stays put. Its right column stays free, where the
-    // logo and the rack tab sit, so they take their own taps.
-    let default = crate::ui::main_screen::Regions::new(app.regions.screen, app.cx.m);
-    let mut page = default.editor;
+    // The editor slot under the playlist, the editors' own: the right column stays free, where the logo and the rack
+    // tab sit, so they take their own taps.
+    let mut page = shown;
     page.max.x = page.max.x.min(app.regions.screen.right() - app.cx.m.u(2.2));
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));

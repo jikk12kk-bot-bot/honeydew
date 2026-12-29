@@ -670,6 +670,18 @@ impl Slots {
     }
 
     /// Draws `view` in the editor area; the playlist is drawn by the playlist screen instead.
+    /// The open Patcher, drawn as the bottom editor in `shown`, under the editors' band and ribbon.
+    pub fn patcher(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+        channel: usize,
+        chain: i32,
+        shown: egui::Rect,
+    ) -> Option<Nav> {
+        rack::show_patcher(&mut self.rack, ui, app, channel, chain, &mut self.clipboard, shown)
+    }
+
     pub fn view(&mut self, view: View, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Nav> {
         match view {
             View::Playlist => None,
@@ -819,14 +831,8 @@ impl Slots {
                     nav
                 })
             }
-            Overlay::Patcher { channel, chain } => rack::show_patcher(
-                &mut self.rack,
-                ui,
-                app,
-                *channel,
-                *chain,
-                &mut self.clipboard,
-            ),
+            // Drawn as the bottom editor under the playlist (`app.rs`, through [`Slots::patcher`]).
+            Overlay::Patcher { .. } => None,
             // On the rack the rack shows: a drum pad's own, else the channel's ([`rack::State::pad`]).
             Overlay::ModulesBrowser { channel, at } => {
                 let pad = self.rack.pad_of(*channel);

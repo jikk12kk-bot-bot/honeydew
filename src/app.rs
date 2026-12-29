@@ -2703,7 +2703,12 @@ impl HoneydewApp {
                 };
                 let mut navs = Vec::new();
                 // A clip editor opens under the playlist (`ui::split`); the mixer replaces both.
-                let editor = !matches!(self.nav.view, View::Playlist | View::Mixer);
+                // An open Patcher is the bottom editor too: it opens under the playlist with the editors' band and ribbon.
+                let patcher = self.nav.overlays.iter().find_map(|o| match o {
+                    Overlay::Patcher { channel, chain } => Some((*channel, *chain)),
+                    _ => None,
+                });
+                let editor = patcher.is_some() || !matches!(self.nav.view, View::Playlist | View::Mixer);
                 let view_rect = app.regions.editor;
                 let split = &mut self.main_screen.split;
                 let step = crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP);
@@ -2727,7 +2732,7 @@ impl HoneydewApp {
                 // The Displayer's background goes under everything the views draw from here.
                 let shown_displayer = &app.settings.displayer;
                 views::displayer::under_views(&mut self.slots.displayer, ui, shown_displayer);
-                if self.nav.view == View::Mixer {
+                if self.nav.view == View::Mixer && patcher.is_none() {
                     focus::container(ui, keys(focus::MIXER, true), view_rect, |ui| {
                         navs.extend(self.slots.view(View::Mixer, ui, &mut app));
                     });
@@ -2747,70 +2752,103 @@ impl HoneydewApp {
                     // track has no current clip.
                     let current = self.main_screen.clips.current_clip(&app);
                     let followed = || current.and_then(|r| self.slots.follow(r.into(), app.song));
-                    match editor.then(followed) {
-                        None => {}
-                        // At once, so that no frame shows the editor's chrome (Undo, Preview) without it.
-                        Some(None) => {
-                            self.nav.view = View::Playlist;
-                            navs.push(Nav::Collapse);
-                        }
-                        Some(Some(view)) => {
-                            self.nav.view = view;
-                            if let View::PianoRoll(channel) = view {
-                                self.slots.piano_roll.sounding =
-                                    lit.get(channel).copied().unwrap_or(0);
-                            }
-                            if let View::AutomationEditor(channel) = view {
-                                let editor = &mut self.slots.automation_editor;
-                                let key = editor.current(app.song, channel);
-                                editor.init = key.and_then(|k| {
-                                    automation::automated_init(&self.automated, app.song, k)
-                                });
-                            }
-                            app.regions.editor = bottom;
-                            focus::container(ui, keys(focus::EDITOR, true), shown, |ui| {
-                                let clip = ui.clip_rect();
-                                ui.set_clip_rect(clip.intersect(shown));
-                                // The mixer's channel strips are the mixer's own: with the Patcher open they are not drawn
-                                // under it.
-                                let is_patcher = |o: &Overlay| matches!(o, Overlay::Patcher { .. });
-                                let patcher_open = self.nav.overlays.iter().any(is_patcher);
-                                if !(view == View::Mixer && patcher_open) {
-                                    navs.extend(self.slots.view(view, ui, &mut app));
+                    if let Some((channel, chain)) = patcher {
+                        app.regions.editor = bottom;
+                        focus::container(ui, keys(focus::EDITOR, true), shown, |ui| {
+                            let clip = ui.clip_rect();
+                            ui.set_clip_rect(clip.intersect(shown));
+                            navs.extend(self.slots.patcher(ui, &mut app, channel, chain, shown));
+                            ui.set_clip_rect(clip);
+                            // The band, shadow and close ribbon of the clip editors; the ribbon's tap closes the Patcher.
+                            let channel_color = app.song.channels.get(*app.selected).map_or(
+                                cx.theme.colors.menu_fill,
+                                |c| crate::theme::channel_color(c.hue, cx.theme),
+                            );
+                            split::band(ui.painter(), view_rect, shown.top(), channel_color.to_color32(), &metrics);
+                            split::shadow(ui.painter(), top, &metrics);
+                            let split = &mut self.main_screen.split;
+                            let screen = app.regions.screen.right();
+                            if split::ribbon(
+                                ui,
+                                split,
+                                (view_rect, shown.top()),
+                                screen,
+                                channel_color,
+                                &mut app.settings.editor_ribbon_shift,
+                                &cx,
+                            ) {
+                                navs.push(Nav::Close);
+                                if focus::within(ui.ctx(), egui::Id::new(focus::EDITOR)) {
+                                    focus::move_to(ui.ctx(), egui::Id::new(focus::PLAYLIST));
                                 }
-                                ui.set_clip_rect(clip);
-                                // The colour band and its close ribbon over the editor, the shadow over the playlist.
-                                // The ribbon's tap: the playlist alone again, the clip kept; a focus in the editor goes
-                                // back to the playlist.
-                                let channel = app.song.channels.get(*app.selected);
-                                let color = channel.map_or(cx.theme.colors.menu_fill, |c| {
-                                    crate::theme::channel_color(c.hue, cx.theme)
-                                });
-                                split::band(
-                                    ui.painter(),
-                                    view_rect,
-                                    shown.top(),
-                                    color.to_color32(),
-                                    &metrics,
-                                );
-                                split::shadow(ui.painter(), top, &metrics);
-                                let split = &mut self.main_screen.split;
-                                let screen = app.regions.screen.right();
-                                if split::ribbon(
-                                    ui,
-                                    split,
-                                    (view_rect, shown.top()),
-                                    screen,
-                                    color,
-                                    &mut app.settings.editor_ribbon_shift,
-                                    &cx,
-                                ) {
-                                    navs.push(Nav::Collapse);
-                                    if focus::within(ui.ctx(), egui::Id::new(focus::EDITOR)) {
-                                        focus::move_to(ui.ctx(), egui::Id::new(focus::PLAYLIST));
+                            }
+                        });
+                    } else {
+                        match editor.then(followed) {
+                            None => {}
+                            // At once, so that no frame shows the editor's chrome (Undo, Preview) without it.
+                            Some(None) => {
+                                self.nav.view = View::Playlist;
+                                navs.push(Nav::Collapse);
+                            }
+                            Some(Some(view)) => {
+                                self.nav.view = view;
+                                if let View::PianoRoll(channel) = view {
+                                    self.slots.piano_roll.sounding =
+                                        lit.get(channel).copied().unwrap_or(0);
+                                }
+                                if let View::AutomationEditor(channel) = view {
+                                    let editor = &mut self.slots.automation_editor;
+                                    let key = editor.current(app.song, channel);
+                                    editor.init = key.and_then(|k| {
+                                        automation::automated_init(&self.automated, app.song, k)
+                                    });
+                                }
+                                app.regions.editor = bottom;
+                                focus::container(ui, keys(focus::EDITOR, true), shown, |ui| {
+                                    let clip = ui.clip_rect();
+                                    ui.set_clip_rect(clip.intersect(shown));
+                                    // The mixer's channel strips are the mixer's own: with the Patcher open they are not drawn
+                                    // under it.
+                                    let is_patcher = |o: &Overlay| matches!(o, Overlay::Patcher { .. });
+                                    let patcher_open = self.nav.overlays.iter().any(is_patcher);
+                                    if !(view == View::Mixer && patcher_open) {
+                                        navs.extend(self.slots.view(view, ui, &mut app));
                                     }
-                                }
-                            });
+                                    ui.set_clip_rect(clip);
+                                    // The colour band and its close ribbon over the editor, the shadow over the playlist.
+                                    // The ribbon's tap: the playlist alone again, the clip kept; a focus in the editor goes
+                                    // back to the playlist.
+                                    let channel = app.song.channels.get(*app.selected);
+                                    let color = channel.map_or(cx.theme.colors.menu_fill, |c| {
+                                        crate::theme::channel_color(c.hue, cx.theme)
+                                    });
+                                    split::band(
+                                        ui.painter(),
+                                        view_rect,
+                                        shown.top(),
+                                        color.to_color32(),
+                                        &metrics,
+                                    );
+                                    split::shadow(ui.painter(), top, &metrics);
+                                    let split = &mut self.main_screen.split;
+                                    let screen = app.regions.screen.right();
+                                    if split::ribbon(
+                                        ui,
+                                        split,
+                                        (view_rect, shown.top()),
+                                        screen,
+                                        color,
+                                        &mut app.settings.editor_ribbon_shift,
+                                        &cx,
+                                    ) {
+                                        navs.push(Nav::Collapse);
+                                        if focus::within(ui.ctx(), egui::Id::new(focus::EDITOR)) {
+                                            focus::move_to(ui.ctx(), egui::Id::new(focus::PLAYLIST));
+                                        }
+                                    }
+                                });
+                            }
                         }
                     }
                 }
