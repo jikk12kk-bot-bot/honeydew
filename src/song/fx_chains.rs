@@ -181,7 +181,7 @@ pub fn audio_edges(rack: &Rack, chain: i32) -> Vec<honeydew_audio::fx_chain::FxE
             && (edge.to == -1 || members.contains(&edge.to))
     });
     // A saved graph with no wires is the Patcher's empty wiring: silent, not the legacy serial routing.
-    if (edges.is_empty() && !has_graph(blob)) || !valid {
+    if (edges.is_empty() && !patcher_used(blob)) || !valid {
         return serial_edges(&members);
     }
     edges
@@ -245,9 +245,15 @@ pub fn graph_positions(blob: Option<&[u8]>) -> Vec<NodePosition> {
         .collect()
 }
 
-/// Whether the chain's CSTM holds a saved audio graph, even one with no wires (then it is silent, not serial).
-pub fn has_graph(blob: Option<&[u8]>) -> bool {
-    blob.and_then(|blob| payload(blob, GRAPH_TAG, 8)).is_some()
+/// Whether a Patcher has saved anything to this chain (its wires, layout, or added modules). Such a chain plays only
+/// the wires it has, so none means silence, never a serial route. A chain with none of these is an older project's,
+/// which plays serially.
+pub fn patcher_used(blob: Option<&[u8]>) -> bool {
+    blob.is_some_and(|blob| {
+        [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG]
+            .iter()
+            .any(|tag| blob.windows(4).any(|window| window == tag))
+    })
 }
 
 /// Writes the chain's trailers. An empty graph is written only when `explicit`: a saved graph with no wires is silent.
@@ -313,7 +319,7 @@ pub fn store_graph_positions(blob: &mut Option<Vec<u8>>, positions: &[NodePositi
     let edges = graph(blob.as_deref());
     let midi_edges = midi_graph(blob.as_deref());
     let nodes = patcher_midi(blob.as_deref());
-    let explicit = has_graph(blob.as_deref());
+    let explicit = patcher_used(blob.as_deref());
     store_graph_and_positions(blob, &edges, positions, &midi_edges, &nodes, explicit);
 }
 
@@ -325,7 +331,7 @@ pub fn store_midi_graph(
     let edges = graph(blob.as_deref());
     let positions = graph_positions(blob.as_deref());
     let nodes = patcher_midi(blob.as_deref());
-    let explicit = has_graph(blob.as_deref());
+    let explicit = patcher_used(blob.as_deref());
     store_graph_and_positions(blob, &edges, &positions, midi_edges, &nodes, explicit);
 }
 
@@ -361,7 +367,7 @@ pub fn hold_patcher_midi(rack: &mut Rack, chain: i32, id: i32) {
     let edges = graph(blob.as_deref());
     let positions = graph_positions(blob.as_deref());
     let midi_edges = midi_graph(blob.as_deref());
-    let explicit = has_graph(blob.as_deref());
+    let explicit = patcher_used(blob.as_deref());
     store_graph_and_positions(blob, &edges, &positions, &midi_edges, &nodes, explicit);
 }
 
@@ -673,7 +679,7 @@ impl Rack {
                 .filter_map(remap)
                 .collect();
             // A copied chain with no wires stays silent, as its source is.
-            let explicit = has_graph(custom_data);
+            let explicit = patcher_used(custom_data);
             if let Some(module) = self.get_mut(chain_id) {
                 store_graph_and_positions(
                     &mut module.file.custom_data,
@@ -1051,10 +1057,10 @@ mod tests {
     fn a_saved_graph_with_no_wires_is_silent_while_a_legacy_chain_is_serial() {
         // A chain that never had a graph routes serially, as an old project does.
         let mut legacy = Some(vec![1, 2, 3, 4]);
-        assert!(!has_graph(legacy.as_deref()));
+        assert!(!patcher_used(legacy.as_deref()));
         // Removing every wire saves the empty graph, which stays: the chain is silent.
         store_graph(&mut legacy, &[]);
-        assert!(has_graph(legacy.as_deref()));
+        assert!(patcher_used(legacy.as_deref()));
         assert!(graph(legacy.as_deref()).is_empty());
         // Moving a node keeps the empty graph as it is.
         let positions = [NodePosition {
@@ -1063,7 +1069,7 @@ mod tests {
             y: 0.5,
         }];
         store_graph_positions(&mut legacy, &positions);
-        assert!(has_graph(legacy.as_deref()));
+        assert!(patcher_used(legacy.as_deref()));
     }
 
     #[test]

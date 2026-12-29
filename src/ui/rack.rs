@@ -4188,7 +4188,7 @@ impl RackPanel {
             midi_edges.clear();
         }
         // A chain with no saved graph is wired serially, as it plays; one whose wires were all removed shows none.
-        if audio_edges.is_empty() && !crate::song::fx_chains::has_graph(module.file.custom_data.as_deref()) {
+        if audio_edges.is_empty() && !crate::song::fx_chains::patcher_used(module.file.custom_data.as_deref()) {
             let mut previous = 0;
             for &id in &audio_ids {
                 audio_edges.push(FxEdge {
@@ -4233,8 +4233,14 @@ impl RackPanel {
         // The canvas is the whole page: a node's normalised position runs from 0 to 1 across it and down it, so every
         // edge of the page is reachable at any zoom. The page's size is fixed (the keyboard's default), so nodes stay
         // put.
-        let top = rect.top();
-        let travel = vec2(rect.width().max(1.0), rect.height().max(1.0));
+        // Nodes stay in this area, which leaves the page's corners to the rack's pill (2.1 U in from the right), the
+        // logo (top right) and the editor's tab (top middle), so no node hides under one. The border is the page's.
+        let area = Rect::from_min_max(
+            rect.min + vec2(0.3 * unit, 2.0 * unit),
+            rect.max - vec2(2.2 * unit, 0.3 * unit),
+        );
+        let top = area.top();
+        let travel = vec2(area.width().max(1.0), area.height().max(1.0));
         // A node's size in points at zoom 1: INPUT and OUTPUT are boxes, an effect its card.
         let size_of = |id: i32| {
             if id <= 0 {
@@ -4311,7 +4317,7 @@ impl RackPanel {
         if pinch != 1.0
             && let Some(anchor) = touch_at
         {
-            let origin = pos2(rect.left(), top);
+            let origin = pos2(area.left(), top);
             let old = view_zoom;
             view_zoom = (view_zoom * pinch).clamp(ZOOM_MIN, ZOOM_MAX);
             let world = (anchor - origin - view_pan) / old;
@@ -4337,7 +4343,7 @@ impl RackPanel {
                 id,
                 Rect::from_min_size(
                     pos2(
-                        rect.left() + normalized.x * travel.x * view_zoom + view_pan.x,
+                        area.left() + normalized.x * travel.x * view_zoom + view_pan.x,
                         top + normalized.y * travel.y * view_zoom + view_pan.y,
                     ),
                     size * view_zoom,
@@ -4662,7 +4668,7 @@ impl RackPanel {
         }
         if let Some(by) = zoom_by {
             let anchor = rect.center();
-            let origin = pos2(rect.left(), top);
+            let origin = pos2(area.left(), top);
             let world = (anchor - origin - view_pan) / view_zoom;
             view_zoom = (view_zoom * by).clamp(ZOOM_MIN, ZOOM_MAX);
             view_pan = anchor - origin - world * view_zoom;
@@ -4800,7 +4806,7 @@ impl RackPanel {
         let (zoom, pan) = (view_zoom, view_pan);
         let to_canvas = |p: Pos2| {
             pos2(
-                ((p.x - rect.left() - pan.x) / (travel.x * zoom)).clamp(0.0, 1.0),
+                ((p.x - area.left() - pan.x) / (travel.x * zoom)).clamp(0.0, 1.0),
                 ((p.y - top - pan.y) / (travel.y * zoom)).clamp(0.0, 1.0),
             )
         };
