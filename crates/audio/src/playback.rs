@@ -528,16 +528,22 @@ impl PlaybackChannel {
                             .effect
                             .fx_graph_node(i)
                             .expect("valid graph node");
-                        let node_at = inner.start
-                            + effects[inner.clone()]
-                                .iter()
-                                .position(|module| module.id == id)
-                                .expect("graph member exists");
-                        let node_end = effects[node_at]
-                            .effect
-                            .chain_span()
-                            .map_or(node_at + 1, |count| (node_at + 1 + count).min(inner.end));
-                        *entry = (id, Self::latency_inner(effects, node_at..node_end));
+                        // A node that is not an effect (an instrument, whose sound is the chain's input) adds none.
+                        let position = effects[inner.clone()]
+                            .iter()
+                            .position(|module| module.id == id);
+                        let latency = match position {
+                            Some(position) => {
+                                let node_at = inner.start + position;
+                                let node_end = effects[node_at]
+                                    .effect
+                                    .chain_span()
+                                    .map_or(node_at + 1, |count| (node_at + 1 + count).min(inner.end));
+                                Self::latency_inner(effects, node_at..node_end)
+                            }
+                            None => 0,
+                        };
+                        *entry = (id, latency);
                     }
                     latency = latency.saturating_add(
                         effects[at]
@@ -625,14 +631,10 @@ impl PlaybackChannel {
                     let nodes = graph_nodes;
                     // A silent chain (saved wiring with no wires) has no nodes to run: its output is silence.
                     let silent = effects[at].effect.fx_graph_silent();
+                    // A node that is not an effect (an instrument) passes its input on: the chain's input is its sound.
                     let valid_graph = (nodes > 0 || silent)
                         && frames <= 8192
-                        && (silent || !workspaces.is_empty())
-                        && (0..nodes).all(|i| {
-                            effects[at].effect.fx_graph_node(i).is_some_and(|id| {
-                                effects[inner.clone()].iter().any(|member| member.id == id)
-                            })
-                        });
+                        && (silent || !workspaces.is_empty());
                     if valid_graph {
                         if nodes > 0 {
                             let (workspace, nested) = workspaces.split_first_mut().expect("checked");
@@ -650,24 +652,26 @@ impl PlaybackChannel {
                                     &mut right_workspace[0][..frames],
                                 );
                                 effects[at].effect.fx_graph_copy_work(left_work, right_work);
-                                let node_at = inner.start
-                                    + effects[inner.clone()]
-                                        .iter()
-                                        .position(|member| member.id == id)
-                                        .expect("validated graph node");
-                                let node_end = effects[node_at]
-                                    .effect
-                                    .chain_span()
-                                    .map_or(node_at + 1, |span| (node_at + 1 + span).min(inner.end));
-                                Self::run_inner(
-                                    effects,
-                                    keys,
-                                    nested,
-                                    node_at..node_end,
-                                    left_work,
-                                    right_work,
-                                    context,
-                                )?;
+                                // An instrument is not an effect: it runs nothing, and its output is its input.
+                                let position = effects[inner.clone()]
+                                    .iter()
+                                    .position(|member| member.id == id);
+                                if let Some(position) = position {
+                                    let node_at = inner.start + position;
+                                    let node_end = effects[node_at]
+                                        .effect
+                                        .chain_span()
+                                        .map_or(node_at + 1, |span| (node_at + 1 + span).min(inner.end));
+                                    Self::run_inner(
+                                        effects,
+                                        keys,
+                                        nested,
+                                        node_at..node_end,
+                                        left_work,
+                                        right_work,
+                                        context,
+                                    )?;
+                                }
                                 effects[at].effect.fx_graph_store(id, left_work, right_work);
                             }
                         }

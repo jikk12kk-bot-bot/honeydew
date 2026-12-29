@@ -268,8 +268,8 @@ fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
             let edges = crate::song::fx_chains::graph(blob);
             let members = crate::song::fx_chains::graph_members(&ch.rack, id);
             audio.set_fx_graph(channel, id, &members, &edges);
-            // Wires that were all removed are saved as an empty graph: the chain is silent, not serial.
-            let silent = edges.is_empty() && crate::song::fx_chains::patcher_used(blob);
+            // A chain a Patcher has saved to is silent unless its graph plays: its wires, or none; never serial.
+            let silent = crate::song::fx_chains::patcher_used(blob);
             audio.set_fx_graph_silent(channel, id, silent);
         }
     }
