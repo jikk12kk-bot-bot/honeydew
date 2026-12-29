@@ -1911,6 +1911,9 @@ pub struct RackPanel {
     /// The swipe-select nudge per card, in U: (shown, aimed at). A selected card eases right, a deselected one left, and
     /// both ease back when the swipe is let go.
     swipe_nudge: HashMap<i32, (f32, f32)>,
+    /// The swiped card and its top in the layout, at no scroll (px), as the last frame laid it out: the rack scrolls
+    /// by how far that top moved as the swipe minimises the cards above it, so the card stays where it was.
+    swipe_top: Option<(i32, f32)>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -2301,6 +2304,23 @@ impl RackPanel {
         };
         let input = channel.kind == ChannelKind::AudioRecord;
         let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom;
+        // The swiped card keeps its place on screen while the swipe minimises the cards above it and the release
+        // restores them: the scroll follows its top in the layout (its place at no scroll, so auto-scroll still moves).
+        if let Some((id, was)) = self.swipe_top {
+            let now = channel
+                .rack
+                .modules
+                .iter()
+                .position(|m| m.instance_id == id)
+                .map(|i| flow_sends(rack, 0.0, u, input, &heights, sends).cards[i].top());
+            if let Some(now) = now {
+                self.scroll += (now - was) / ppp;
+            }
+            self.swipe_top = now.map(|now| (id, now));
+            if self.swipe_select.is_none() {
+                self.swipe_top = None;
+            }
+        }
         // One axis, y in points over the whole rack. Not while a card is held: neither its finger nor the wheel scrolls
         // (the card steps instead), and the offset is not clamped, keeping the card in place as the cards shrink and
         // grow, until the scroller lets go of the touch with the hold and springs back from there.
@@ -2389,6 +2409,8 @@ impl RackPanel {
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
             let nudge = self.swipe_nudge.get(&id).map_or(0.0, |(shown, _)| shown * u * ppp);
             let drift = nudge;
+            // The card's top at no scroll, for the swipe's pin.
+            let base_top = card.top() + at;
             let card = card.translate(vec2(drift, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
             if held != Some(id) && !ui.clip_rect().intersects(card) {
@@ -2415,6 +2437,9 @@ impl RackPanel {
                 self.selected_modules.insert(id);
             }
             self.swipe_select(ui, id, card, header);
+            if self.swipe_top.is_none() && self.swipe_select.is_some_and(|(s, _)| s == id) {
+                self.swipe_top = Some((id, base_top));
+            }
             if self.selected_modules.contains(&id) {
                 ui.painter().rect_stroke(
                     card.shrink(2.0),
