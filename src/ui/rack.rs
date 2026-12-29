@@ -4214,6 +4214,9 @@ impl RackPanel {
         let text = colors.text.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
+        // The canvas's border: a line round its edge, so the canvas reads as a whole. The nodes are drawn over it.
+        ui.painter_at(clip)
+            .rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0, muted), StrokeKind::Inside);
         // An effect is a full card; INPUT and OUTPUT are dots (their rects below).
         // An effect is its whole card at `NODE_SCALE` of the rack's; INPUT and OUTPUT are dots.
         let w = NODE_W_U * unit;
@@ -4226,17 +4229,22 @@ impl RackPanel {
                 (m.instance_id, NODE_SCALE * card_height(&draft) * unit)
             })
             .collect();
-        let top = rect.top() + 1.35 * unit;
-        // A fixed canvas, anchored at the top left like the playlist: the nodes do not move when the view resizes (the
-        // keyboard opening or closing), and zoom and pan move over them.
-        // The canvas is the page's width (x runs 0 to 1 across it) and a fixed 26 U of height, so a node is never off the
-        // right edge, and the nodes do not move when the keyboard opens or closes.
-        let travel = vec2(rect.width().max(1.0), 26.0 * unit);
-        // The largest x a node may have: its left edge kept on the canvas.
-        let max_x = |id: i32| {
-            let node_w = if id <= 0 { BOX_W * unit } else { w };
-            (1.0 - node_w / travel.x).max(0.0)
+        // The canvas is the whole page: a node's normalised position runs from 0 to 1 across it and down it, so every
+        // edge of the page is reachable at any zoom. The page's size is fixed (the keyboard's default), so nodes stay
+        // put.
+        let top = rect.top();
+        let travel = vec2(rect.width().max(1.0), rect.height().max(1.0));
+        // A node's size in points at zoom 1: INPUT and OUTPUT are boxes, an effect its card.
+        let size_of = |id: i32| {
+            if id <= 0 {
+                vec2(BOX_W * unit, 1.6 * unit)
+            } else {
+                vec2(w, heights.get(&id).copied().unwrap_or(3.4 * unit))
+            }
         };
+        // The largest x and y a node may have: its edges kept on the canvas, so no card is cut off by the page's edge.
+        let max_x = |id: i32| (1.0 - size_of(id).x / travel.x).max(0.0);
+        let max_y = |id: i32| (1.0 - size_of(id).y / travel.y).max(0.0);
         let key = (self.channel, module.instance_id);
         let positions = self.patcher_positions.entry(key).or_insert_with(|| {
             crate::song::fx_chains::graph_positions(module.file.custom_data.as_deref())
@@ -4322,13 +4330,8 @@ impl RackPanel {
             .chain(std::iter::once(-1))
         {
             let stored = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
-            let normalized = pos2(stored.x.clamp(0.0, max_x(id)), stored.y);
-            // INPUT and OUTPUT are dots of 1.6 U; an effect is a card of w × h.
-            let size = if id <= 0 {
-                vec2(BOX_W * unit, 1.6 * unit)
-            } else {
-                vec2(w, heights.get(&id).copied().unwrap_or(3.4 * unit))
-            };
+            let normalized = pos2(stored.x.clamp(0.0, max_x(id)), stored.y.clamp(0.0, max_y(id)));
+            let size = size_of(id);
             nodes.push((
                 id,
                 Rect::from_min_size(
@@ -4517,7 +4520,10 @@ impl RackPanel {
                 if let Some(saved) = self.patcher_positions.get_mut(&key) {
                     for mover in movers {
                         let at = saved.entry(mover).or_insert(pos2(0.5, 0.5));
-                        *at = pos2((at.x + step.x).clamp(0.0, max_x(mover)), at.y + step.y);
+                        *at = pos2(
+                            (at.x + step.x).clamp(0.0, max_x(mover)),
+                            (at.y + step.y).clamp(0.0, max_y(mover)),
+                        );
                     }
                 }
                 ui.ctx().request_repaint();
@@ -5310,9 +5316,10 @@ impl RackPanel {
             };
             let mut items = card_menu(minimized, module.type_id, full_range(module), keyed);
             let selecting = self.selected_modules.contains(&id);
+            // Column 0, row 6: Cut holds column 1, row 6.
             items.push(PopupItem::new(
                 CardAction::ToggleSelection,
-                1,
+                0,
                 6,
                 if selecting {
                     "Unselect module"
