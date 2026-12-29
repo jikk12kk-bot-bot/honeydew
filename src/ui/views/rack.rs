@@ -446,6 +446,10 @@ pub fn show_in(
     {
         app.channel_param_edited();
     }
+    // A module's knob or setting is an undo step per gesture (a drag is one, closed on release), with no rebuild.
+    if !actions.params.is_empty() || actions.settings {
+        app.param_edited();
+    }
     for change in actions.params {
         // A DW Sampler's kept Attack or Release init value follows its control.
         if let Some(module) = app.song.channels[channel].rack.get_mut(change.instance_id) {
