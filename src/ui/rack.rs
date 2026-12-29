@@ -597,6 +597,8 @@ pub enum CardAction {
     MoveUp,
     MoveDown,
     Copy,
+    /// Copies the module (or the selection) and then deletes it.
+    Cut,
     InsertAbove,
     InsertBelow,
     Replace,
@@ -687,6 +689,8 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         CardAction::InsertBelow => Outcome::Browse(InsertAt::Below(instance_id)),
         CardAction::Replace => Outcome::Browse(InsertAt::Replace(instance_id)),
         CardAction::Copy => Outcome::Copied,
+        // A cut is handled as a copy and a delete ([`RackActions`] in the card's group).
+        CardAction::Cut => Outcome::Copied,
         CardAction::SavePreset => Outcome::SavePreset,
         CardAction::SetRange
         | CardAction::Sidechain
@@ -1061,6 +1065,7 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
         (Replace, 1, 3, "Replace"),
         (Delete, 1, 4, "Delete"),
         (Float, 1, 5, "Float"),
+        (Cut, 1, 6, "Cut"),
     ]
     .into_iter()
     .chain(set_range)
@@ -1967,7 +1972,8 @@ pub struct RackPanel {
     /// The Patcher's floating row is open: a long press on the selection opens it; a tap, a drag or an empty tap closes it.
     patcher_menu: bool,
     /// The effects shown full size in the Patcher. The others show minimized there, whatever the rack shows.
-    patcher_shown: HashSet<i32>,
+    /// The Patcher's cards minimised in it (a card is open by default).
+    patcher_closed: HashSet<i32>,
     /// Where a long press on empty canvas opened `Paste`.
     patcher_paste: Option<Pos2>,
     /// A long press on the canvas is being held, so it is not also a tap.
@@ -4191,7 +4197,7 @@ impl RackPanel {
             .iter()
             .map(|m| {
                 let mut draft = m.clone();
-                draft.minimized = !self.patcher_shown.contains(&m.instance_id);
+                draft.minimized = self.patcher_closed.contains(&m.instance_id);
                 (m.instance_id, NODE_SCALE * card_height(&draft) * unit)
             })
             .collect();
@@ -4335,7 +4341,7 @@ impl RackPanel {
                 };
                 if let Some(card) = cards.iter_mut().find(|m| m.instance_id == id) {
                     let original = card.minimized;
-                    let shown = self.patcher_shown.contains(&id);
+                    let shown = !self.patcher_closed.contains(&id);
                     card.minimized = !shown;
                     // Cut at the canvas's border: an open card does not show past it.
                     let outer = ui.clip_rect();
@@ -4345,9 +4351,9 @@ impl RackPanel {
                     // A double tap on the header toggles the card here, not in the rack.
                     if shown == card.minimized {
                         if shown {
-                            self.patcher_shown.remove(&id);
+                            self.patcher_closed.insert(id);
                         } else {
-                            self.patcher_shown.insert(id);
+                            self.patcher_closed.remove(&id);
                         }
                     }
                     card.minimized = original;
@@ -4435,29 +4441,25 @@ impl RackPanel {
             crate::ui::tooltip::tip(
                 ui,
                 node_rect,
-                "Tap to select, then drag to move · drag a port to wire",
+                "Drag to move · drag a port to wire",
                 None,
             );
             if body.clicked() && id > 0 && !self.patcher_long {
                 self.patcher_menu = false;
-                toggle_selected(&mut self.patcher_sel, PatchSel::Node(id));
                 self.patcher_inspect = Some((card_id, id));
             }
-            // A drag moves its card anywhere on the page, and selects it; the empty canvas pans. INPUT and OUTPUT move
-            // by their dots.
-            let selected_card = id > 0 && self.patcher_sel.contains(&PatchSel::Node(id));
+            // A drag moves its card anywhere on the page, without selecting it; the empty canvas pans. INPUT and OUTPUT
+            // move by their dots. Selection is by area or the card's Select module.
             if body.drag_started() {
                 self.patcher_menu = false;
-                if id > 0 && !selected_card {
-                    self.patcher_sel = vec![PatchSel::Node(id)];
-                }
                 self.patcher_drag = Some(id);
                 self.patcher_pick = None;
             }
             // The moved nodes follow the finger by their own movement, so they stay under it at any zoom and pan.
             if self.patcher_drag == Some(id) && body.dragged() {
                 let step = body.drag_delta() / (travel * view_zoom).max(vec2(1.0, 1.0));
-                let movers: Vec<i32> = if id > 0 {
+                let selected_card = id > 0 && self.patcher_sel.contains(&PatchSel::Node(id));
+                let movers: Vec<i32> = if selected_card {
                     (self.patcher_sel.iter())
                         .filter_map(|item| match item {
                             PatchSel::Node(node) if *node > 0 => Some(*node),
@@ -4612,7 +4614,7 @@ impl RackPanel {
         }
         // The selection, as the piano roll's: a tap toggles a wire or effect in it and a tap on empty canvas clears it. A
         // long press does the same for a wire, or on empty canvas opens `Paste`. The floating row acts on it.
-        self.patcher_shown.retain(|id| all_ids.contains(id));
+        self.patcher_closed.retain(|id| all_ids.contains(id));
         self.patcher_sel.retain(|item| match item {
             PatchSel::Node(id) => all_ids.contains(id),
             PatchSel::Wire(from, to) => edges.iter().any(|e| e.from == *from && e.to == *to),
@@ -5238,7 +5240,7 @@ impl RackPanel {
             // A Patcher node's card shows as the Patcher shows it: minimised unless it is open there.
             let in_patcher = self.patcher_drawing && chained(&channel.rack).contains(&id);
             let minimized = match in_patcher {
-                true => !self.patcher_shown.contains(&id),
+                true => self.patcher_closed.contains(&id),
                 false => module.minimized,
             };
             let mut items = card_menu(minimized, module.type_id, full_range(module), keyed);
@@ -5290,8 +5292,8 @@ impl RackPanel {
             // A Patcher node's Minimise or Maximise opens or closes its card in the Patcher, not the rack's.
             let selected = match selected {
                 Some(CardAction::Minimize) if in_patcher => {
-                    if !self.patcher_shown.remove(&id) {
-                        self.patcher_shown.insert(id);
+                    if !self.patcher_closed.remove(&id) {
+                        self.patcher_closed.insert(id);
                     }
                     None
                 }
@@ -5331,9 +5333,9 @@ impl RackPanel {
                 self.played.clear();
                 actions.setting_changes.push(learn(index, id, true));
             }
-            // Delete and Copy act on the whole selection when this card is one of several selected, in rack order.
+            // Delete, Copy and Cut act on the whole selection when this card is one of several selected, in rack order.
             let group: Vec<i32> = match selected {
-                Some(CardAction::Delete | CardAction::Copy)
+                Some(CardAction::Delete | CardAction::Copy | CardAction::Cut)
                     if self.selected_modules.len() > 1 && self.selected_modules.contains(&id) =>
                 {
                     let mut ids: Vec<i32> = (self.selected_modules.iter().copied())
@@ -5344,7 +5346,15 @@ impl RackPanel {
                 }
                 _ => vec![id],
             };
-            if selected == Some(CardAction::Copy) && group.len() > 1 {
+            if selected == Some(CardAction::Cut) {
+                let modules = group.iter().filter_map(|m| channel.rack.get(*m).cloned()).collect();
+                actions.copy = Some(with_live_states(channel.id, modules));
+                for target in group {
+                    if let Outcome::ChainChanged = self.act(&mut channel.rack, target, CardAction::Delete) {
+                        actions.replace_song = true;
+                    }
+                }
+            } else if selected == Some(CardAction::Copy) && group.len() > 1 {
                 let modules = group.iter().filter_map(|m| channel.rack.get(*m).cloned()).collect();
                 actions.copy = Some(with_live_states(channel.id, modules));
             } else {

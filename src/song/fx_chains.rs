@@ -33,6 +33,8 @@ pub type Held = Vec<(i32, Vec<i32>)>;
 const GRAPH_TAG: &[u8; 4] = b"HFXG";
 const LAYOUT_TAG: &[u8; 4] = b"HFXP";
 const MIDI_TAG: &[u8; 4] = b"HFXM";
+/// The instrument and note effect ids a Patcher added ([`hold_patcher_midi`]), in the order they were added.
+const NODE_TAG: &[u8; 4] = b"HFXN";
 
 /// A node's normalized top-left position in its patcher canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,7 +46,7 @@ pub struct NodePosition {
 
 fn payload<'a>(blob: &'a [u8], tag: &[u8; 4], stride: usize) -> Option<&'a [u8]> {
     let at = blob.windows(4).rposition(|window| window == tag)?;
-    let end = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG]
+    let end = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG]
         .into_iter()
         .filter(|other| *other != tag)
         .filter_map(|other| blob[at + 4..].windows(4).position(|window| window == other))
@@ -58,7 +60,7 @@ fn payload<'a>(blob: &'a [u8], tag: &[u8; 4], stride: usize) -> Option<&'a [u8]>
 }
 
 fn strip_app_trailers(data: &mut Vec<u8>) {
-    let at = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG]
+    let at = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG]
         .into_iter()
         .filter_map(|tag| data.windows(4).rposition(|window| window == tag))
         .min();
@@ -246,9 +248,18 @@ fn store_graph_and_positions(
     edges: &[honeydew_audio::fx_chain::FxEdge],
     positions: &[NodePosition],
     midi_edges: &[honeydew_audio::fx_chain::FxEdge],
+    nodes: &[i32],
 ) {
     let data = blob.get_or_insert_with(Vec::new);
     strip_app_trailers(data);
+    let nodes = &nodes[..nodes.len().min(usize::from(u16::MAX))];
+    if !nodes.is_empty() {
+        data.extend_from_slice(NODE_TAG);
+        data.extend_from_slice(&(nodes.len() as u16).to_le_bytes());
+        for id in nodes {
+            data.extend_from_slice(&id.to_le_bytes());
+        }
+    }
     let positions = &positions[..positions.len().min(usize::from(u16::MAX))];
     if !positions.is_empty() {
         data.extend_from_slice(LAYOUT_TAG);
@@ -283,7 +294,8 @@ fn store_graph_and_positions(
 pub fn store_graph(blob: &mut Option<Vec<u8>>, edges: &[honeydew_audio::fx_chain::FxEdge]) {
     let positions = graph_positions(blob.as_deref());
     let midi_edges = midi_graph(blob.as_deref());
-    store_graph_and_positions(blob, edges, &positions, &midi_edges);
+    let nodes = patcher_midi(blob.as_deref());
+    store_graph_and_positions(blob, edges, &positions, &midi_edges, &nodes);
 }
 
 /// Persists free node positions with the current wiring and without touching the original CSTM payload.
@@ -300,7 +312,43 @@ pub fn store_midi_graph(
 ) {
     let edges = graph(blob.as_deref());
     let positions = graph_positions(blob.as_deref());
-    store_graph_and_positions(blob, &edges, &positions, midi_edges);
+    let nodes = patcher_midi(blob.as_deref());
+    store_graph_and_positions(blob, &edges, &positions, midi_edges, &nodes);
+}
+
+/// The instrument and note effect ids a Patcher added to this chain, in the order they were added. A rack's own
+/// instruments and note effects on the same pad are not among them.
+pub fn patcher_midi(blob: Option<&[u8]>) -> Vec<i32> {
+    let Some(bytes) = blob.and_then(|blob| payload(blob, NODE_TAG, 4)) else {
+        return Vec::new();
+    };
+    bytes
+        .chunks_exact(4)
+        .map(|id| i32::from_le_bytes(id.try_into().expect("four bytes")))
+        .collect()
+}
+
+/// Whether a module of this type is a Patcher's MIDI node: an instrument or a note effect.
+pub fn is_midi_type(type_id: u16) -> bool {
+    params::module_spec(type_id).is_some_and(|spec| matches!(spec.role, Role::NoteEffect | Role::Instrument))
+}
+
+/// Records that the Patcher of FX Chain `chain` added the module `id` (an instrument or note effect), so that the
+/// canvas shows it and no rack module of the same pad.
+pub fn hold_patcher_midi(rack: &mut Rack, chain: i32, id: i32) {
+    let Some(module) = rack.get_mut(chain) else {
+        return;
+    };
+    let blob = &mut module.file.custom_data;
+    let mut nodes = patcher_midi(blob.as_deref());
+    if nodes.contains(&id) {
+        return;
+    }
+    nodes.push(id);
+    let edges = graph(blob.as_deref());
+    let positions = graph_positions(blob.as_deref());
+    let midi_edges = midi_graph(blob.as_deref());
+    store_graph_and_positions(blob, &edges, &positions, &midi_edges, &nodes);
 }
 
 /// The direct nodes held by `chain`, treating a nested FX Chain and its own contents as one parent-graph node.
@@ -321,19 +369,15 @@ pub fn graph_members(rack: &Rack, chain: i32) -> Vec<i32> {
     nodes
 }
 
-/// The non-audio nodes available in a Patcher MIDI canvas: instruments and note effects on the same rack/pad.
+/// The non-audio nodes a Patcher MIDI canvas shows: the instruments and note effects its own Add Module added
+/// ([`hold_patcher_midi`]), that are still in the rack.
 pub fn midi_nodes(rack: &Rack, chain: i32) -> Vec<i32> {
-    let Some(pad) = rack.get(chain).map(|module| module.pad) else {
+    let Some(blob) = rack.get(chain).map(|module| module.file.custom_data.clone()) else {
         return Vec::new();
     };
-    rack.modules
-        .iter()
-        .filter(|module| module.pad == pad)
-        .filter(|module| {
-            params::module_spec(module.type_id)
-                .is_some_and(|spec| matches!(spec.role, Role::NoteEffect | Role::Instrument))
-        })
-        .map(|module| module.instance_id)
+    patcher_midi(blob.as_deref())
+        .into_iter()
+        .filter(|id| rack.get(*id).is_some_and(|module| is_midi_type(module.type_id)))
         .collect()
 }
 
@@ -610,12 +654,17 @@ impl Rack {
                     })
                 })
                 .collect();
+            let mapped_nodes: Vec<i32> = patcher_midi(custom_data)
+                .into_iter()
+                .filter_map(remap)
+                .collect();
             if let Some(module) = self.get_mut(chain_id) {
                 store_graph_and_positions(
                     &mut module.file.custom_data,
                     &mapped_edges,
                     &mapped_positions,
                     &mapped_midi,
+                    &mapped_nodes,
                 );
             }
             held.retain(|(c, _)| *c != chain_id);

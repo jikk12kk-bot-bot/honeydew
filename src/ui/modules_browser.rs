@@ -519,6 +519,12 @@ pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
     });
     let id = rack.insert(index, type_id);
     rack.join_chains(held, id, joins);
+    // A Patcher's Add node of an instrument or note effect is the Patcher's own; the rack's Add Module is not.
+    if let InsertAt::Into(chain) = at
+        && crate::song::fx_chains::is_midi_type(type_id)
+    {
+        crate::song::fx_chains::hold_patcher_midi(rack, chain, id);
+    }
     // A new Humanizer draws from a seed of its own (0.0.25).
     if type_id == 49
         && let Some(module) = rack.get_mut(id)
