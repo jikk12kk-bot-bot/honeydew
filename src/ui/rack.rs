@@ -1913,7 +1913,11 @@ pub struct RackPanel {
     swipe_nudge: HashMap<i32, (f32, f32)>,
     /// The swiped card and its top in the layout, at no scroll (px), as the last frame laid it out: the rack scrolls
     /// by how far that top moved as the swipe minimises the cards above it, so the card stays where it was.
-    swipe_top: Option<(i32, f32)>,
+    collapsed_prev: bool,
+    /// The card a swipe or a reorder's hold minimised the cards for: its place is kept on screen as they change size.
+    collapse_pin: Option<i32>,
+    /// The header strips of the cards drawn last frame: a touch that starts on one does not scroll the rack.
+    header_zones: Vec<Rect>,
     /// The swap slides by instance id: how far (U) each card is drawn from its laid-out place.
     slides: HashMap<i32, f32>,
     /// The frame the slides last decayed in.
@@ -2106,9 +2110,13 @@ impl RackPanel {
     /// A card's height in U ([`card_height`]). A built-in Lemon plugin's card is as tall as its editor at the card
     /// column's width, its aspect kept.
     fn card_height(&self, module: &ModuleInstance) -> f32 {
+        self.card_height_in(module, self.swipe_select.is_some() || self.drag.is_some())
+    }
+
+    /// [`Self::card_height`] with the cards minimised (`collapsed`) or not: a swipe or a reorder's hold minimises them all.
+    fn card_height_in(&self, module: &ModuleInstance, collapsed: bool) -> f32 {
         let (column, u) = self.column;
-        // While a swipe is on, the cards are minimised (see `card`'s caller).
-        if self.swipe_select.is_some() {
+        if collapsed {
             return CARD_HEADER;
         }
         if let (Some((h, _)), soundfont_player::TYPE_ID, false) =
@@ -2304,26 +2312,39 @@ impl RackPanel {
         };
         let input = channel.kind == ChannelKind::AudioRecord;
         let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom;
-        // The swiped card keeps its place on screen while the swipe minimises the cards above it and the release
-        // restores them: the scroll follows its top in the layout (its place at no scroll, so auto-scroll still moves).
-        if let Some((id, was)) = self.swipe_top {
-            let now = channel
-                .rack
-                .modules
-                .iter()
-                .position(|m| m.instance_id == id)
-                .map(|i| flow_sends(rack, 0.0, u, input, &heights, sends).cards[i].top());
-            if let Some(now) = now {
-                self.scroll += (now - was) / ppp;
+        // The gesture that minimises the cards (a swipe, or a reorder's hold) keeps its card in place: when the cards
+        // change size the scroll moves by how far the card's top moved in the layout, at no scroll, so the auto-scroll
+        // and the finger still move the rack.
+        let collapsed = self.swipe_select.is_some() || self.drag.is_some();
+        let gesture = self.swipe_select.map(|(id, _)| id).or(self.drag.map(|d| d.id));
+        if collapsed != self.collapsed_prev {
+            let pin = if collapsed { gesture } else { self.collapse_pin.take() };
+            let index = pin.and_then(|id| channel.rack.modules.iter().position(|m| m.instance_id == id));
+            if let Some(i) = index {
+                let top = |collapsed: bool| {
+                    let shown: Vec<f32> = (channel.rack.modules.iter())
+                        .map(|m| match chained.contains(&m.instance_id) {
+                            true => 0.0,
+                            false => self.card_height_in(m, collapsed),
+                        })
+                        .collect();
+                    flow_sends(rack, 0.0, u, input, &shown, sends).cards[i].top()
+                };
+                let (before, after) = (top(!collapsed), top(collapsed));
+                self.scroll += (after - before) / ppp;
             }
-            self.swipe_top = now.map(|now| (id, now));
-            if self.swipe_select.is_none() {
-                self.swipe_top = None;
+            if collapsed {
+                self.collapse_pin = gesture;
             }
+            self.collapsed_prev = collapsed;
         }
         // One axis, y in points over the whole rack. Not while a card is held: neither its finger nor the wheel scrolls
         // (the card steps instead), and the offset is not clamped, keeping the card in place as the cards shrink and
         // grow, until the scroller lets go of the touch with the hold and springs back from there.
+        // A touch that starts on a card's header strip is the card's (its swipe, its reorder), not the rack's scroll.
+        let pressed_on_header = ui
+            .input(|i| i.pointer.press_origin())
+            .is_some_and(|o| self.header_zones.iter().any(|z| z.contains(o)));
         let axes = |scroll: f32| {
             let y = Axis {
                 pos: f64::from(scroll),
@@ -2350,7 +2371,8 @@ impl RackPanel {
                 0.0
             };
             if push != 0.0 {
-                self.scroll = (self.scroll + push.clamp(-40.0, 40.0)).max(0.0);
+                // The same law as the reorder's edge scroll: 0.3 of the distance per frame, up to 40 points.
+                self.scroll = (self.scroll + push.clamp(-40.0, 40.0) * 0.3).max(0.0);
                 ui.ctx().request_repaint();
             }
         }
@@ -2363,7 +2385,7 @@ impl RackPanel {
             };
             let zones = Zones {
                 // While a swipe is on, the finger does not scroll the rack: only the swipe's edge scroll does.
-                touch: if self.swipe_select.is_some() {
+                touch: if self.swipe_select.is_some() || pressed_on_header {
                     [Rect::NOTHING; 2]
                 } else {
                     [Rect::NOTHING, rect]
@@ -2404,6 +2426,7 @@ impl RackPanel {
         let (mut confirmed, mut held_rect) = (None, None);
         let mut patcher_cards = Vec::new();
         // The held card draws last, over a neighbour sliding past it.
+        let mut headers: Vec<Rect> = Vec::new();
         let mut cards: Vec<_> = channel.rack.modules.iter_mut().zip(&f.cards).collect();
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
         for (module, card) in cards {
@@ -2414,15 +2437,13 @@ impl RackPanel {
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
             let nudge = self.swipe_nudge.get(&id).map_or(0.0, |(shown, _)| shown * u * ppp);
             let drift = nudge;
-            // The card's top at no scroll, for the swipe's pin.
-            let base_top = card.top() + at;
             let card = card.translate(vec2(drift, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
             if held != Some(id) && !ui.clip_rect().intersects(card) {
                 continue;
             }
             // While a swipe or a reorder is on, every card shows minimised: the rack's layout does the same.
-            let collapsed = self.swipe_select.is_some();
+            let collapsed = self.swipe_select.is_some() || self.drag.is_some();
             let edits = self.card(ui, cx, card, module, collapsed, ink, if input { 1 } else { 2 });
             // A module an FX Chain holds has a bar in the channel colour down its left edge.
             if chained.contains(&id) {
@@ -2442,9 +2463,7 @@ impl RackPanel {
                 self.selected_modules.insert(id);
             }
             self.swipe_select(ui, id, card, header);
-            if self.swipe_top.is_none() && self.swipe_select.is_some_and(|(s, _)| s == id) {
-                self.swipe_top = Some((id, base_top));
-            }
+            headers.push(Rect::from_min_size(card.min, vec2(card.width(), m.u(CARD_HEADER))));
             if self.selected_modules.contains(&id) {
                 ui.painter().rect_stroke(
                     card.shrink(2.0),
@@ -2556,6 +2575,7 @@ impl RackPanel {
                 *aim != 0.0 || shown.abs() > 0.01
             });
         }
+        self.header_zones = headers;
         let view = rack.with_min_y(header_bottom);
         self.step(ui, cx, &f, view, held_rect, &mut channel.rack, &mut actions);
         // The held drag keeps cards at their normal size; only their order and smoothly animated positions change.
@@ -3905,7 +3925,8 @@ impl RackPanel {
         } else if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
             let card_edits =
-                self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards);
+                let ink = channel_color(channel.hue, cx.theme).to_color32();
+                self.patcher_canvas(ui, cx, graph, module, &mut graph_edits, &mut cards, ink);
             for card in cards {
                 if let Some(index) = channel.rack.index_of(card.instance_id) {
                     channel.rack.modules[index] = card;
@@ -4076,6 +4097,7 @@ impl RackPanel {
         module: &mut ModuleInstance,
         edits: &mut CardEdits,
         cards: &mut [ModuleInstance],
+        ink: Color32,
     ) -> Vec<(i32, CardEdits)> {
         use eframe::egui::{Align2, Sense};
         use honeydew_audio::fx_chain::FxEdge;
@@ -4315,7 +4337,7 @@ impl RackPanel {
                     // Cut at the canvas's border: an open card does not show past it.
                     let outer = ui.clip_rect();
                     ui.set_clip_rect(outer.intersect(clip));
-                    let drawn = self.card(ui, &node_cx, node_rect, card, false, accent, 2);
+                    let drawn = self.card(ui, &node_cx, node_rect, card, false, ink, 2);
                     ui.set_clip_rect(outer);
                     // A double tap on the header toggles the card here, not in the rack.
                     if shown == card.minimized {

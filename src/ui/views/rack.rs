@@ -246,7 +246,9 @@ pub fn show_patcher(
     state.panel.patcher_page = Some(chain);
     // The editor slot under the playlist, the editors' own: the right column stays free, where the logo and the rack
     // tab sit, so they take their own taps.
+    // Full width under the rack: the rack slides over the right part, the canvas is not squeezed.
     let mut page = shown;
+    page.max.x = page.max.x.max(app.regions.screen.right() - app.cx.m.u(2.2));
     page.max.x = page.max.x.min(app.regions.screen.right() - app.cx.m.u(2.2));
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), page));
