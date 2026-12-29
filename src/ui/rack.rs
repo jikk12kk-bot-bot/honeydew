@@ -3597,9 +3597,7 @@ impl RackPanel {
         ink: Color32,
         channel_kind: usize,
     ) -> CardEdits {
-        let enabled = ui.is_enabled();
         let edits = self.card_inner(ui, cx, card, module, minimized, ink, channel_kind);
-        ui.set_enabled(enabled);
         ui.painter().rect_stroke(
             card,
             cx.m.u(CARD_CORNER),
@@ -3674,19 +3672,13 @@ impl RackPanel {
             ..CardEdits::default()
         };
 
-        // In the Patcher's node the card shows its controls but they do not take touches: its header (the double tap,
-        // the drag) still does. The rack's own card is unchanged.
-        let in_node = self.patcher_drawing;
-        if in_node {
-            ui.set_enabled(false);
-        }
         // Enable, p0. A module without params (an unknown type) shows it on and inert.
         let has_enable = !module.params.is_empty();
         let mut on = 1.0;
         let enable = module.params.first_mut().unwrap_or(&mut on);
         let linked = links::has(&panels::cc_links(ui), id, 0);
         let c = Control {
-            disabled: !has_enable || in_node,
+            disabled: !has_enable,
             menu: ParamMenu::bound(linked),
             ..Control::new(base.with("enable"), toggle, "", ink, 1.0)
         };
@@ -3785,7 +3777,6 @@ impl RackPanel {
             preset_button(ui, cx, preset_rect, &preset, text);
         }
         let preset_tap = (!plugin || lemon_clap.is_some())
-            && !in_node
             && (ui.interact(preset_rect, base.with("preset"), Sense::click())).clicked();
         edits.presets = preset_tap;
         // The pop-out (icon 11) opens the plugin's own editor window, or brings it to the front; lit as a button is on
@@ -3808,7 +3799,7 @@ impl RackPanel {
             crate::ui::tooltip::tip(ui, popout, "Full screen", None);
         }
         let b = icon_button(base.with("menu"), menu, IconId::Menu);
-        if widgets::button(ui, cx, &b, true).clicked() && !in_node {
+        if widgets::button(ui, cx, &b, true).clicked() {
             self.card_menu = Some((id, menu.center()));
         }
 
