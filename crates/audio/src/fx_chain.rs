@@ -166,6 +166,8 @@ pub struct ChainState {
     graph_buffers: Vec<[Vec<f32>; 2]>,
     graph_source: [Vec<f32>; 2],
     graph_work: [Vec<f32>; 2],
+    /// Saved wiring with no wires: nothing reaches the output, so the chain is silent (not serial).
+    silent: bool,
     /// Frames written, the block's first, and the lateness the block's dry side is read at.
     written: usize,
     start: usize,
@@ -188,6 +190,7 @@ impl ChainState {
             graph_buffers: Vec::new(),
             graph_source: std::array::from_fn(|_| vec![0.0; 8192]),
             graph_work: std::array::from_fn(|_| vec![0.0; 8192]),
+            silent: false,
             written: 0,
             start: 0,
             latency: 0,
@@ -231,8 +234,19 @@ impl ChainState {
         }
     }
 
+    /// Marks the chain silent when its saved wiring is empty ([`Self::silent`]).
+    pub fn set_silent(&mut self, silent: bool) {
+        self.silent = silent;
+    }
+
+    /// Whether the chain is silent: its saved wiring is empty, so no wire reaches its output.
+    pub fn silent(&self) -> bool {
+        self.silent
+    }
+
     /// Takes a freshly-built graph without allocating during engine adoption.
     pub fn take_graph(&mut self, built: &mut Self) {
+        std::mem::swap(&mut self.silent, &mut built.silent);
         std::mem::swap(&mut self.graph, &mut built.graph);
         std::mem::swap(&mut self.graph_members, &mut built.graph_members);
         std::mem::swap(&mut self.graph_order, &mut built.graph_order);

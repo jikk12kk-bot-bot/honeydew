@@ -3462,6 +3462,13 @@ impl FloatingRow {
         self.anchor = None;
     }
 
+    /// Shows the row now, at `p`, for a press still held (a long press): it stays there through the release, which
+    /// does not move it.
+    pub(crate) fn hold_at(&mut self, p: Pos2) {
+        self.anchor = Some(p);
+        self.press = None;
+    }
+
     /// A box's release that selected something: the row shows, anchored at the release `p`, even where the box caught
     /// a selection with the bounds of the one before (the marquee law; the bounds alone cannot tell).
     pub(crate) fn boxed(&mut self, p: Pos2) {

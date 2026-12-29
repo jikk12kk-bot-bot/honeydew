@@ -776,6 +776,17 @@ impl AudioEffect {
         }
     }
 
+    /// Marks an FX Chain whose saved wiring is empty as silent, so it does not fall back to serial routing.
+    pub fn set_fx_graph_silent(&mut self, silent: bool) {
+        if let Processor::FxChain(state) = &mut self.processor {
+            state.set_silent(silent);
+        }
+    }
+
+    pub fn fx_graph_silent(&self) -> bool {
+        matches!(&self.processor, Processor::FxChain(state) if state.silent())
+    }
+
     pub fn fx_graph_len(&self) -> usize {
         match &self.processor {
             Processor::FxChain(state) => state.graph_len(),

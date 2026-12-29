@@ -166,6 +166,16 @@ impl AudioPlayback {
         }
     }
 
+    /// Marks FX Chain `instance_id` of channel `channel` silent when its saved wiring is empty.
+    pub fn set_fx_graph_silent(&mut self, channel: usize, instance_id: i32, silent: bool) {
+        let Some(channel) = self.channels.get_mut(channel) else {
+            return;
+        };
+        if let Some(entry) = channel.effects.iter_mut().find(|entry| entry.id == instance_id) {
+            entry.effect.set_fx_graph_silent(silent);
+        }
+    }
+
     /// Takes over the running effects of `old`'s channel `from` (the playback this one replaces after an edit) for
     /// `channel`: each effect here of the same instance id and type as one there swaps with it, so the running one goes
     /// on here, its state and tail included, with the buffers built here for the new tempo
@@ -613,49 +623,53 @@ impl PlaybackChannel {
                     .map_err(PlaybackError::Effect)?;
                 if runs {
                     let nodes = graph_nodes;
-                    let valid_graph = nodes > 0
+                    // A silent chain (saved wiring with no wires) has no nodes to run: its output is silence.
+                    let silent = effects[at].effect.fx_graph_silent();
+                    let valid_graph = (nodes > 0 || silent)
                         && frames <= 8192
-                        && !workspaces.is_empty()
+                        && (silent || !workspaces.is_empty())
                         && (0..nodes).all(|i| {
                             effects[at].effect.fx_graph_node(i).is_some_and(|id| {
                                 effects[inner.clone()].iter().any(|member| member.id == id)
                             })
                         });
                     if valid_graph {
-                        let (workspace, nested) = workspaces.split_first_mut().expect("checked");
-                        for i in 0..nodes {
-                            let id = effects[at]
-                                .effect
-                                .fx_graph_node(i)
-                                .expect("validated graph node");
-                            if !effects[at].effect.fx_graph_input(id, left, right) {
-                                break;
-                            }
-                            let (left_workspace, right_workspace) = workspace.split_at_mut(1);
-                            let (left_work, right_work) = (
-                                &mut left_workspace[0][..frames],
-                                &mut right_workspace[0][..frames],
-                            );
-                            effects[at].effect.fx_graph_copy_work(left_work, right_work);
-                            let node_at = inner.start
-                                + effects[inner.clone()]
-                                    .iter()
-                                    .position(|member| member.id == id)
+                        if nodes > 0 {
+                            let (workspace, nested) = workspaces.split_first_mut().expect("checked");
+                            for i in 0..nodes {
+                                let id = effects[at]
+                                    .effect
+                                    .fx_graph_node(i)
                                     .expect("validated graph node");
-                            let node_end = effects[node_at]
-                                .effect
-                                .chain_span()
-                                .map_or(node_at + 1, |span| (node_at + 1 + span).min(inner.end));
-                            Self::run_inner(
-                                effects,
-                                keys,
-                                nested,
-                                node_at..node_end,
-                                left_work,
-                                right_work,
-                                context,
-                            )?;
-                            effects[at].effect.fx_graph_store(id, left_work, right_work);
+                                if !effects[at].effect.fx_graph_input(id, left, right) {
+                                    break;
+                                }
+                                let (left_workspace, right_workspace) = workspace.split_at_mut(1);
+                                let (left_work, right_work) = (
+                                    &mut left_workspace[0][..frames],
+                                    &mut right_workspace[0][..frames],
+                                );
+                                effects[at].effect.fx_graph_copy_work(left_work, right_work);
+                                let node_at = inner.start
+                                    + effects[inner.clone()]
+                                        .iter()
+                                        .position(|member| member.id == id)
+                                        .expect("validated graph node");
+                                let node_end = effects[node_at]
+                                    .effect
+                                    .chain_span()
+                                    .map_or(node_at + 1, |span| (node_at + 1 + span).min(inner.end));
+                                Self::run_inner(
+                                    effects,
+                                    keys,
+                                    nested,
+                                    node_at..node_end,
+                                    left_work,
+                                    right_work,
+                                    context,
+                                )?;
+                                effects[at].effect.fx_graph_store(id, left_work, right_work);
+                            }
                         }
                         effects[at].effect.fx_graph_output(left, right);
                     } else {

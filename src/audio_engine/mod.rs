@@ -264,9 +264,13 @@ fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
             let Some(module) = ch.rack.get(id) else {
                 continue;
             };
-            let edges = crate::song::fx_chains::graph(module.file.custom_data.as_deref());
+            let blob = module.file.custom_data.as_deref();
+            let edges = crate::song::fx_chains::graph(blob);
             let members = crate::song::fx_chains::graph_members(&ch.rack, id);
             audio.set_fx_graph(channel, id, &members, &edges);
+            // Wires that were all removed are saved as an empty graph: the chain is silent, not serial.
+            let silent = edges.is_empty() && crate::song::fx_chains::has_graph(blob);
+            audio.set_fx_graph_silent(channel, id, silent);
         }
     }
 }

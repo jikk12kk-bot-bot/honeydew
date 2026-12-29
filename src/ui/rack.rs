@@ -1921,8 +1921,11 @@ pub struct RackPanel {
     /// The swiped card and its top in the layout, at no scroll (px), as the last frame laid it out: the rack scrolls
     /// by how far that top moved as the swipe minimises the cards above it, so the card stays where it was.
     collapsed_prev: bool,
-    /// The swipe's start, in content points (its screen height plus the scroll), so auto-scroll does not move it.
+    /// The press's height within the swiped card, when a swipe began. The card's top is tracked each frame
+    /// (`swipe_top`), so the anchor stays on the card as the cards around it minimise.
     swipe_anchor: f32,
+    /// The swiped card's top as it was drawn last frame (screen points).
+    swipe_top: f32,
     /// The pinned card's top (device px, at no scroll) as the last frame drew it.
     pin_top: Option<f32>,
     /// The card a swipe or a reorder's hold minimised the cards for: its place is kept on screen as they change size.
@@ -4058,17 +4061,22 @@ impl RackPanel {
                 let far = card.width() / 3.0;
                 if d.x > far {
                     self.swipe_select = Some((id, true));
-                    self.swipe_anchor = origin.y + self.scroll;
+                    self.swipe_anchor = origin.y - card.top();
+                    self.swipe_top = card.top();
                 } else if d.x < -far {
                     self.swipe_select = Some((id, false));
-                    self.swipe_anchor = origin.y + self.scroll;
+                    self.swipe_anchor = origin.y - card.top();
+                    self.swipe_top = card.top();
                 }
             }
             Some((_, select)) => {
                 // The cards between where the swipe began and where the finger is take the swipe's change. A card the
                 // finger has turned back from goes back to how it was before the swipe touched it.
                 // Only the cards between where the swipe began and the finger, so a plain swipe takes its own card.
-                let anchor = self.swipe_anchor - self.scroll;
+                if self.swipe_select.is_some_and(|(swiping, _)| swiping == id) {
+                    self.swipe_top = card.top();
+                }
+                let anchor = self.swipe_top + self.swipe_anchor;
                 let (lo, hi) = (anchor.min(pos.y), anchor.max(pos.y));
                 if card.bottom() >= lo && card.top() <= hi {
                     let was = self.selected_modules.contains(&id);
@@ -4470,6 +4478,9 @@ impl RackPanel {
             {
                 self.patcher_long = true;
                 self.patcher_menu = true;
+                if let Some(at) = ui.input(|input| input.pointer.interact_pos()) {
+                    self.patcher_row.hold_at(at);
+                }
                 ui.ctx().request_repaint();
             }
             crate::ui::tooltip::tip(
@@ -4534,8 +4545,13 @@ impl RackPanel {
                 if (is_output && id == -1) || (!is_output && id == 0) {
                     continue;
                 }
-                // A port's touch target is wider than its dot, so a finger lands on it.
-                let hit = (4.0 * port_radius).max(2.4 * unit);
+                // A port's touch target is wider than its dot, so a finger lands on it. A box's is only its dot's own,
+                // so the rest of the box is the node's grab.
+                let hit = if id <= 0 {
+                    4.0 * port_radius
+                } else {
+                    (4.0 * port_radius).max(2.4 * unit)
+                };
                 let port = Rect::from_center_size(at, vec2(hit, hit));
                 let response = ui.interact(
                     port,
@@ -4686,6 +4702,7 @@ impl RackPanel {
                             toggle_selected(&mut self.patcher_sel, item);
                         }
                         self.patcher_menu = true;
+                        self.patcher_row.hold_at(at);
                     }
                     None => {
                         // A long press on empty canvas starts the area select: a slide boxes what it touches.
@@ -4805,7 +4822,9 @@ impl RackPanel {
         } else {
             vec!["Copy", "Delete", "Clone"]
         };
-        if !labels.is_empty() {
+        if labels.is_empty() {
+            self.patcher_row.hide();
+        } else {
             let anchor = bounds.or_else(|| {
                 self.patcher_paste
                     .map(|at| Rect::from_min_size(at, vec2(1.0, 1.0)))
