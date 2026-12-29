@@ -1976,6 +1976,8 @@ pub struct RackPanel {
     patcher_closed: HashSet<i32>,
     /// Where a long press on empty canvas opened `Paste`.
     patcher_paste: Option<Pos2>,
+    /// The chain and where its next Add module or Paste lands (normalized), at the point the finger rested.
+    patcher_place: Option<(i32, Pos2)>,
     /// A long press on the canvas is being held, so it is not also a tap.
     patcher_long: bool,
     /// A node's fine-tune button was pressed: its module opens in its own editor (a floating window) this frame.
@@ -4219,6 +4221,30 @@ impl RackPanel {
                 .map(|position| (position.instance_id, pos2(position.x, position.y)))
                 .collect()
         });
+        // A node that Add module or Paste just made lands where the finger rested, and is saved with the canvas.
+        if let Some((chain, at)) = self.patcher_place
+            && chain == module.instance_id
+        {
+            let fresh: Vec<i32> = (members.iter())
+                .map(|&(id, _)| id)
+                .filter(|id| !positions.contains_key(id))
+                .collect();
+            if !fresh.is_empty() {
+                self.patcher_place = None;
+                for (n, id) in fresh.iter().enumerate() {
+                    let y = (at.y + 0.12 * n as f32).min(1.0);
+                    positions.insert(*id, pos2(at.x.clamp(0.0, max_x(*id)), y));
+                }
+                let saved: Vec<crate::song::fx_chains::NodePosition> = (positions.iter())
+                    .map(|(&instance_id, p)| crate::song::fx_chains::NodePosition {
+                        instance_id,
+                        x: p.x,
+                        y: p.y,
+                    })
+                    .collect();
+                crate::song::fx_chains::store_graph_positions(&mut module.file.custom_data, &saved);
+            }
+        }
         positions.entry(0).or_insert(pos2(0.015, 0.08));
         positions.entry(-1).or_insert(pos2(max_x(-1), 0.68));
         for (i, &(id, _)) in members.iter().enumerate() {
@@ -4738,6 +4764,14 @@ impl RackPanel {
                 (x, None) => x,
             };
         }
+        // The screen point as a canvas position (normalized), at the view the canvas is drawn with.
+        let (zoom, pan) = (view_zoom, view_pan);
+        let to_canvas = |p: Pos2| {
+            pos2(
+                ((p.x - rect.left() - pan.x) / (travel.x * zoom)).clamp(0.0, 1.0),
+                ((p.y - top - pan.y) / (travel.y * zoom)).clamp(0.0, 1.0),
+            )
+        };
         let only_wires = !self.patcher_sel.is_empty()
             && self
                 .patcher_sel
@@ -4784,6 +4818,7 @@ impl RackPanel {
                 self.patcher_menu = false;
                 match labels[i] {
                     "Add module" => {
+                        self.patcher_place = self.patcher_paste.map(|p| (card_id, to_canvas(p)));
                         self.patcher_insert = Some(InsertAt::Into(card_id));
                     }
                     "Select All" => {
@@ -4795,6 +4830,9 @@ impl RackPanel {
                             .collect();
                     }
                     op => {
+                        if op == "Paste" {
+                            self.patcher_place = self.patcher_paste.map(|p| (card_id, to_canvas(p)));
+                        }
                         // A copy takes the wires between the selected effects with it, not only the selected wires.
                         let mut wires = selected_wires;
                         if op == "Copy" || op == "Clone" {
