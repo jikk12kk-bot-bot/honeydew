@@ -233,6 +233,8 @@ pub struct HoneydewApp {
     row_drag: bool,
     /// Channel params moved that the undo history does not have yet ([`History::sync`]).
     params_moved: bool,
+    /// A multi-channel action in progress: its edits make no step of their own, and it ends in one ([`Self::batched`]).
+    song_batch: bool,
     /// The edits in plugins' own windows not ended yet, by (channel id, instance id): the module as the edit found it,
     /// and how many of its param gestures are open (`app::plugins`).
     plugin_edits: std::collections::HashMap<(i32, i32), (crate::song::ModuleInstance, u32)>,
@@ -383,6 +385,7 @@ impl Default for HoneydewApp {
             links: Default::default(),
             row_drag: false,
             params_moved: false,
+            song_batch: false,
             plugin_edits: std::collections::HashMap::new(),
             plugin_stepped: None,
             quitting: false,
@@ -765,7 +768,21 @@ impl HoneydewApp {
     /// - Replaced (a whole new song): starts a new undo history, turns Preview off, resets the navigation, the slots'
     ///   state but the clipboard, the clip selection and the timeline scroll (they belong to the old song), selects
     ///   the first channel after the master, stops the transport and rebuilds.
+    /// Runs `f` as one edit: the song changes it makes are one undo step, with one rebuild, at the end.
+    pub(crate) fn batched(&mut self, tick: u64, f: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.song_batch, true);
+        f(self);
+        self.song_batch = outer;
+        if !outer {
+            self.song_edited(SongEdit::Final, tick);
+        }
+    }
+
     fn song_edited(&mut self, edit: SongEdit, tick: u64) {
+        // Inside a batch the edits wait for its end, which records them as one step.
+        if self.song_batch {
+            return;
+        }
         // Linked clips play the same content again: an edit to one is made to the others.
         if edit == SongEdit::Replaced {
             self.links.clear();
@@ -3160,8 +3177,22 @@ impl HoneydewApp {
             };
             targets.sort_unstable_by(|a, b| b.cmp(a));
             targets.dedup();
-            for target in targets.iter().copied() {
-                self.track_op(target, lane, op, tick);
+            if targets.len() > 1 && op == TrackOp::DeleteChannel {
+                // One question for the whole selection, and one undo step when it is yes.
+                let ids: Vec<i32> = (targets.iter())
+                    .filter_map(|&t| self.song.channels.get(t).map(|c| c.id))
+                    .collect();
+                self.ask_delete_channels(ids);
+            } else if targets.len() > 1 {
+                self.batched(tick, |app| {
+                    for target in targets.iter().copied() {
+                        app.track_op(target, lane, op, tick);
+                    }
+                });
+            } else {
+                for target in targets.iter().copied() {
+                    self.track_op(target, lane, op, tick);
+                }
             }
             if targets.len() > 1 {
                 self.main_screen.multi.clear();

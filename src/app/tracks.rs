@@ -41,6 +41,8 @@ const BURNING: &str = "Burning notes to track...";
 pub(super) enum Asked {
     /// `Delete channel?` (or the FX channel's question): yes deletes it.
     DeleteChannel(i32),
+    /// `Delete the selected channels?` for the channels with these ids: yes deletes them all, as one step.
+    DeleteChannels(Vec<i32>),
     /// `Delete this track and its clips?` for track `lane` of the channel with id `channel`: yes deletes it.
     DeleteTrack { channel: i32, lane: usize },
     /// `Replace sample...`'s `Replace the sample in N clips?` (issue #64): yes gives every clip playing `from` the file
@@ -58,7 +60,7 @@ impl Asked {
     /// Its message's tag.
     fn tag(&self) -> &'static str {
         match self {
-            Self::DeleteChannel(_) => DELETE_CHANNEL_TAG,
+            Self::DeleteChannel(_) | Self::DeleteChannels(_) => DELETE_CHANNEL_TAG,
             Self::DeleteTrack { .. } => DELETE_TRACK_TAG,
             Self::ReplaceSample { .. } => REPLACE_TAG,
             Self::ClearRack { .. } => CLEAR_RACK_TAG,
@@ -740,6 +742,12 @@ impl HoneydewApp {
     }
 
     /// Deletes channel `index` (not the master).
+    /// Asks once to delete the channels `ids` (a multi-select's), and deletes them as one step on yes.
+    pub(super) fn ask_delete_channels(&mut self, ids: Vec<i32>) {
+        let question = "Delete the selected channels? This action cannot be undone.";
+        self.ask(Asked::DeleteChannels(ids), DELETE_CHANNEL_TAG, question);
+    }
+
     pub(super) fn delete_channel(&mut self, index: usize, tick: u64) {
         if index == 0 || index >= self.song.channels.len() {
             return;
@@ -836,6 +844,19 @@ impl HoneydewApp {
         };
         let index = |id: i32| self.song.channels.iter().position(|c| c.id == id);
         match asked {
+            Asked::DeleteChannels(ids) => {
+                if yes {
+                    let mut channels: Vec<usize> = ids.iter().filter_map(|id| index(*id)).collect();
+                    channels.sort_unstable_by(|a, b| b.cmp(a));
+                    self.batched(tick, |app| {
+                        for channel in channels {
+                            if channel > 0 && channel < app.song.channels.len() {
+                                app.song.delete_channel(channel);
+                            }
+                        }
+                    });
+                }
+            }
             Asked::DeleteChannel(id) => {
                 if let Some(channel) = index(id).filter(|_| yes) {
                     self.delete_channel(channel, tick);
