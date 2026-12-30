@@ -3685,7 +3685,14 @@ impl RackPanel {
             header_row(card * ppp, u, preset_w, false, has_popout).map(|r| r / ppp);
         // The module-name label (its cell in the header row) takes the card's own gestures, not the header's buttons.
         let header_id = base.with("header");
-        let mut held = ui.interact(name, header_id, Sense::click());
+        // In the Patcher the name label takes no press (a node moves by its drag, and a header long press does not reorder
+        // the rack): only an FX Chain node's name still takes a tap, which opens its own Patcher.
+        let in_patcher_node = self.patcher_drawing && module.type_id != honeydew_audio::fx_chain::FX_CHAIN;
+        let mut held = ui.interact(
+            name,
+            header_id,
+            if in_patcher_node { Sense::hover() } else { Sense::click() },
+        );
         let header = gesture::press(ui, &mut held, m, Vec2::length);
         let double_tap = widgets::double_tap(ui, header_id, &held);
         let mut edits = CardEdits {
@@ -5098,7 +5105,8 @@ impl RackPanel {
                 ui.painter().rect_filled(bar, 0.0, ink);
             }
             let header = edits.header;
-            if header.long && header.held {
+            // A Patcher card never reorders the rack: its header's long press does nothing here.
+            if header.long && header.held && !self.patcher_drawing {
                 let origin = ui.input(|i| i.pointer.press_origin());
                 self.drag = Some(Drag {
                     id,
