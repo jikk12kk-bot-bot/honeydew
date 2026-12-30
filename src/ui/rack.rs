@@ -2038,8 +2038,8 @@ fn patcher_height(
         return height;
     }
     let _ = (rack, panel, chain);
-    // FX Chains are compact rack cards; the graph and inspector live on their own page.
-    let height = 4.5;
+    // A Patcher card shows a preview of its graph in its body (`patcher_preview`): tall enough to read it.
+    let height = 10.0;
     heights.insert(chain, height);
     height
 }
@@ -4241,6 +4241,8 @@ impl RackPanel {
         // own edges, above it or below, are not cut off.
         let clip = ui.clip_rect();
         let painter = ui.painter_at(clip);
+        // The edit view's border: a line round the canvas, in the channel colour, so the canvas reads as a whole.
+        painter.rect_stroke(rect.shrink(2.5), 0.0, Stroke::new(5.0, ink), StrokeKind::Inside);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);
@@ -5067,24 +5069,12 @@ impl RackPanel {
             .filter_map(|&id| rack.get(id).cloned())
             .collect();
         let mut graph_edits = CardEdits::default();
-        let card_edits = {
-            let Some(module) = rack.get_mut(chain) else {
-                return;
-            };
-            let outer = ui.clip_rect();
-            ui.set_clip_rect(outer.intersect(body));
-            let was = std::mem::replace(&mut self.patcher_drawing, true);
-            // The card's canvas is a preview of the graph: a disabled UI takes no touches; the edit button opens the
-            // graph to edit (`Overlay::PatcherFull`).
-            let card_edits = ui
-                .add_enabled_ui(false, |ui| {
-                    self.patcher_canvas(ui, cx, body, module, &mut graph_edits, &mut cards, ink)
-                })
-                .inner;
-            self.patcher_drawing = was;
-            ui.set_clip_rect(outer);
-            card_edits
-        };
+        // The card's body is a preview of the graph, as VS Code's minimap is of the code: no touches, no zoom. The edit
+        // button opens the graph to edit (`Overlay::PatcherFull`).
+        if let Some(module) = rack.get(chain) {
+            self.patcher_preview(ui, cx, body, module, ink);
+        }
+        let card_edits: Vec<(i32, CardEdits)> = Vec::new();
         for card in cards {
             if let Some(i) = rack.index_of(card.instance_id) {
                 rack.modules[i] = card;
@@ -5101,6 +5091,53 @@ impl RackPanel {
             actions.open_browser = Some(at);
         }
         actions.float = self.patcher_float.take().or(actions.float);
+    }
+
+    /// The card's preview of the graph: each node a small box and each wire a line, scaled into `rect` (the card's
+    /// body). It paints only: it takes no touches and has no zoom.
+    fn patcher_preview(&self, ui: &Ui, cx: &UiCtx, rect: Rect, module: &ModuleInstance, ink: Color32) {
+        use honeydew_audio::fx_chain::FxEdge;
+        let blob = module.file.custom_data.as_deref();
+        let ids: Vec<i32> = (self.patcher_members.get(&module.instance_id))
+            .map(|members| members.iter().map(|(id, _)| *id).collect())
+            .unwrap_or_default();
+        let mut edges: Vec<FxEdge> = crate::song::fx_chains::graph(blob);
+        edges.extend(crate::song::fx_chains::midi_graph(blob));
+        let saved: HashMap<i32, Pos2> = (crate::song::fx_chains::graph_positions(blob).into_iter())
+            .map(|p| (p.instance_id, pos2(p.x, p.y)))
+            .collect();
+        let unit = cx.m.u(1.0);
+        let inner = rect.shrink(0.4 * unit);
+        let count = ids.len().max(1) as f32;
+        // INPUT and OUTPUT are narrow boxes at either end; an effect is a box of the body's share.
+        let size = |id: i32| match id <= 0 {
+            true => vec2(0.08 * inner.width(), 0.22 * inner.height()),
+            false => vec2(0.2 * inner.width(), 0.3 * inner.height()),
+        };
+        let mut boxes: HashMap<i32, Rect> = HashMap::new();
+        for (i, &id) in ids.iter().chain([0, -1].iter()).enumerate() {
+            let normal = match saved.get(&id) {
+                Some(at) => *at,
+                None => pos2(0.1 + 0.8 * i as f32 / count, 0.5),
+            };
+            let travel = inner.size() - size(id);
+            let top_left = inner.min + vec2(normal.x * travel.x.max(0.0), normal.y * travel.y.max(0.0));
+            boxes.insert(id, Rect::from_min_size(top_left, size(id)));
+        }
+        let painter = ui.painter_at(ui.clip_rect().intersect(rect));
+        let line = Stroke::new(1.0 * unit, ink);
+        for edge in &edges {
+            let (Some(from), Some(to)) = (boxes.get(&edge.from), boxes.get(&edge.to)) else {
+                continue;
+            };
+            painter.line_segment([from.right_center(), to.left_center()], line);
+        }
+        for (id, node) in &boxes {
+            if *id == 0 || *id == -1 || ids.contains(id) {
+                painter.rect_filled(*node, 1.5 * unit, ink.gamma_multiply(0.2));
+                painter.rect_stroke(*node, 1.5 * unit, line, StrokeKind::Inside);
+            }
+        }
     }
 
     fn embedded_cards(

@@ -2605,6 +2605,7 @@ impl HoneydewApp {
                         o,
                         Overlay::Rack(_)
                             | Overlay::Patcher { .. }
+                            | Overlay::PatcherFull { .. }
                             | Overlay::KeyboardSettings
                             | Overlay::Displayer
                     )
