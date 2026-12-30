@@ -1928,6 +1928,9 @@ pub struct RackPanel {
     swipe_anchor: f32,
     /// The swiped card's top as it was drawn last frame (screen points).
     swipe_top: f32,
+    /// The furthest x the swipe reached in its current direction (screen points): a turn back by a third of a card
+    /// flips a selecting swipe to deselect, and the reverse, so a swipe is not stuck in its first direction.
+    swipe_extreme: f32,
     /// The pinned card's top (device px, at no scroll) as the last frame drew it.
     pin_top: Option<f32>,
     /// The card a swipe or a reorder's hold minimised the cards for: its place is kept on screen as they change size.
@@ -4070,19 +4073,39 @@ impl RackPanel {
                     self.swipe_select = Some((id, true));
                     self.swipe_anchor = centre - card.top();
                     self.swipe_top = card.top();
+                    self.swipe_extreme = pos.x;
                 } else if d.x < -far {
                     self.swipe_select = Some((id, false));
                     self.swipe_anchor = centre - card.top();
                     self.swipe_top = card.top();
+                    self.swipe_extreme = pos.x;
                 }
             }
-            Some((_, select)) => {
+            Some((swiping, select)) => {
+                let mut select = select;
+                if swiping == id {
+                    self.swipe_top = card.top();
+                    // A turn back by a third of a card, from the furthest the swipe went, flips it: right then left
+                    // deselects, left then right selects, without lifting the finger.
+                    let far = card.width() / 3.0;
+                    if select {
+                        self.swipe_extreme = self.swipe_extreme.max(pos.x);
+                        if pos.x < self.swipe_extreme - far {
+                            select = false;
+                            self.swipe_extreme = pos.x;
+                        }
+                    } else {
+                        self.swipe_extreme = self.swipe_extreme.min(pos.x);
+                        if pos.x > self.swipe_extreme + far {
+                            select = true;
+                            self.swipe_extreme = pos.x;
+                        }
+                    }
+                    self.swipe_select = Some((swiping, select));
+                }
                 // The cards between where the swipe began and where the finger is take the swipe's change. A card the
                 // finger has turned back from goes back to how it was before the swipe touched it.
                 // Only the cards between where the swipe began and the finger, so a plain swipe takes its own card.
-                if self.swipe_select.is_some_and(|(swiping, _)| swiping == id) {
-                    self.swipe_top = card.top();
-                }
                 let anchor = self.swipe_top + self.swipe_anchor;
                 let (lo, hi) = (anchor.min(pos.y), anchor.max(pos.y));
                 if card.bottom() >= lo && card.top() <= hi {
@@ -4407,6 +4430,18 @@ impl RackPanel {
             let accent = colors.accent.to_color32();
             // The dots read as ports (0.36 U radius, 0.72 U across).
             let port_radius = 0.36 * unit;
+            // The whole card is the node's grab, registered before the card is drawn: its controls win their own taps
+            // (the toggle, the ⋮ menu, the mix), and a drag anywhere else on the card moves the node. INPUT and OUTPUT
+            // are grabbed by their box.
+            let grab = node_rect;
+            // A touch target at least 2 U tall, whatever the zoom: a node shrunk by the zoom is still easy to grab.
+            let grab =
+                Rect::from_min_size(grab.min, vec2(grab.width(), grab.height().max(2.0 * unit)));
+            let body = ui.interact(
+                grab,
+                ui.id().with(("fx graph node", card_id, id)),
+                Sense::click_and_drag(),
+            );
             if id > 0 {
                 // The whole card, drawn at the node's scale: its controls take their own taps; the header moves it.
                 let scaled = cx.m.scaled(NODE_SCALE * view_zoom);
@@ -4472,17 +4507,6 @@ impl RackPanel {
             if id != -1 {
                 draw_port(&painter, out_port, port_radius, out_kind, color(out_kind));
             }
-            // The whole node is its grab: an effect's card controls do not take taps in the Patcher, so a drag
-            // anywhere on the card moves it. INPUT and OUTPUT are grabbed by their dot, which is drawn over.
-            let grab = node_rect;
-            // A touch target at least 2 U tall, whatever the zoom: a node shrunk by the zoom is still easy to grab.
-            let grab =
-                Rect::from_min_size(grab.min, vec2(grab.width(), grab.height().max(2.0 * unit)));
-            let body = ui.interact(
-                grab,
-                ui.id().with(("fx graph node", card_id, id)),
-                Sense::click_and_drag(),
-            );
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
             let now = ui.input(|input| input.time);
             let press = ui.input(|input| input.pointer.press_start_time());
