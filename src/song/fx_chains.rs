@@ -252,7 +252,7 @@ pub fn patcher_used(blob: Option<&[u8]>) -> bool {
     blob.is_some_and(|blob| {
         [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG]
             .iter()
-            .any(|tag| blob.windows(4).any(|window| window == tag))
+            .any(|tag| blob.windows(4).any(|window| window == *tag))
     })
 }
 

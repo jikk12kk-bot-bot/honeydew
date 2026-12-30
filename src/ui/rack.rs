@@ -3911,7 +3911,6 @@ impl RackPanel {
         // this one win), so nothing behind it, the view or the logo, is pressed through it.
         ui.set_clip_rect(rect);
         ui.interact(rect, ui.id().with("patcher page"), Sense::click_and_drag());
-        let u = cx.m.u(1.0);
         let colors = &cx.theme.colors;
         // Over the background as the views are: the Displayer's backdrop blends it in.
         let fill = crate::ui::views::displayer::backdrop(ui.ctx(), colors.background.to_color32());
