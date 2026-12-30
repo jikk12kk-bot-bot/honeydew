@@ -710,11 +710,10 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
     }
 }
 
-/// `Clear Rack`: removes every module of the channel's own rack, instruments and plugin instruments too (the drum pads'
-/// modules are their own racks, and stay).
+/// `Clear Rack`: removes every module of the channel's rack, instruments and plugin instruments included.
 pub fn clear(rack: &mut Rack) -> Outcome {
     let before = rack.modules.len();
-    rack.modules.retain(|m| m.pad.is_some());
+    rack.modules.clear();
     if rack.modules.len() < before {
         Outcome::ChainChanged
     } else {

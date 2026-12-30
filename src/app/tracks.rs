@@ -30,8 +30,8 @@ const DELETE_TRACK_TAG: &str = "delete track";
 const DELETE_TRACK_QUESTION: &str = "Delete this track and its clips?";
 const REPLACE_TAG: &str = "replace sample";
 pub(super) const CLEAR_RACK_TAG: &str = "clear rack";
-/// `Clear Rack`'s question: the effects go, the instrument stays.
-const CLEAR_RACK_QUESTION: &str = "Clear this rack? Its effects go; its instrument stays.";
+/// `Clear Rack`'s question: every module of the rack goes.
+const CLEAR_RACK_QUESTION: &str = "Clear this rack? Every module in it goes.";
 /// `Burn Notes to Track`'s loading screen.
 const BURNING: &str = "Burning notes to track...";
 
@@ -891,7 +891,7 @@ impl HoneydewApp {
         self.ask(asked, CLEAR_RACK_TAG, CLEAR_RACK_QUESTION);
     }
 
-    /// Clears the effects of channel `channel`'s rack (its instrument stays), as the rack's `Clear Rack` always did.
+    /// Clears every module of channel `channel`'s rack, its instrument included.
     /// Modules that automation lanes target make the app ask `Delete automation?` first ([`hold_removal`]). Without
     /// those, the clear makes no undo step and rebuilds the engine, as before.
     fn clear_rack(&mut self, channel: usize, tick: u64) {
