@@ -5101,7 +5101,22 @@ impl RackPanel {
         let ids: Vec<i32> = (self.patcher_members.get(&module.instance_id))
             .map(|members| members.iter().map(|(id, _)| *id).collect())
             .unwrap_or_default();
-        let mut edges: Vec<FxEdge> = crate::song::fx_chains::graph(blob);
+        let midi_ids = self
+            .patcher_midi_members
+            .get(&module.instance_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut audio = crate::song::fx_chains::graph(blob);
+        // As the edit view draws it: a chain with no saved wiring is wired in series, as it plays.
+        if audio.is_empty() && !crate::song::fx_chains::patcher_used(blob) {
+            let mut previous = 0;
+            for &id in ids.iter().filter(|id| !midi_ids.contains(*id)) {
+                audio.push(FxEdge { from: previous, to: id });
+                previous = id;
+            }
+            audio.push(FxEdge { from: previous, to: -1 });
+        }
+        let mut edges = audio;
         edges.extend(crate::song::fx_chains::midi_graph(blob));
         let saved: HashMap<i32, Pos2> = (crate::song::fx_chains::graph_positions(blob).into_iter())
             .map(|p| (p.instance_id, pos2(p.x, p.y)))
