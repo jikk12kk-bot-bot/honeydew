@@ -1833,31 +1833,39 @@ mod tests {
 mod follow_tests {
     use super::*;
 
+    fn full(channel: usize, chain: i32) -> Overlay {
+        Overlay::PatcherFull { channel, chain }
+    }
+
+    fn floating(channel: usize, chain: i32) -> Overlay {
+        Overlay::Patcher { channel, chain }
+    }
+
     #[test]
     fn an_open_full_patcher_follows_the_selected_channel() {
-        let mut overlays = vec![Overlay::PatcherFull { channel: 0, chain: 5 }];
+        let mut overlays = vec![full(0, 5)];
         follow_selected_channel(&mut overlays, 2, Some(9));
-        assert_eq!(overlays, vec![Overlay::PatcherFull { channel: 2, chain: 9 }]);
+        assert_eq!(overlays, vec![full(2, 9)]);
     }
 
     #[test]
     fn an_open_floating_patcher_follows_the_selected_channel() {
-        let mut overlays = vec![Overlay::Patcher { channel: 0, chain: 5 }];
+        let mut overlays = vec![floating(0, 5)];
         follow_selected_channel(&mut overlays, 1, Some(7));
-        assert_eq!(overlays, vec![Overlay::Patcher { channel: 1, chain: 7 }]);
+        assert_eq!(overlays, vec![floating(1, 7)]);
     }
 
     #[test]
     fn a_patcher_closes_when_the_selected_channel_has_none() {
-        let mut overlays = vec![Overlay::PatcherFull { channel: 0, chain: 5 }, Overlay::Displayer];
+        let mut overlays = vec![full(0, 5), Overlay::Displayer];
         follow_selected_channel(&mut overlays, 2, None);
         assert_eq!(overlays, vec![Overlay::Displayer]);
     }
 
     #[test]
     fn a_patcher_on_the_selected_channel_stays_as_it_is() {
-        let mut overlays = vec![Overlay::PatcherFull { channel: 2, chain: 9 }];
+        let mut overlays = vec![full(2, 9)];
         follow_selected_channel(&mut overlays, 2, None);
-        assert_eq!(overlays, vec![Overlay::PatcherFull { channel: 2, chain: 9 }]);
+        assert_eq!(overlays, vec![full(2, 9)]);
     }
 }
