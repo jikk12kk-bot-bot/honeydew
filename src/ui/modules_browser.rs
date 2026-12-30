@@ -506,8 +506,9 @@ pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
     // The FX Chains as they are, before a `Replace` takes its module out.
     let held = rack.chains_held();
     let (next_to, joins) = at.place(rack);
-    if let (InsertAt::Replace(_), Some(i)) = (at, next_to) {
-        rack.modules.remove(i);
+    if let (InsertAt::Replace(id), Some(_)) = (at, next_to) {
+        // A Patcher replaced goes with what is inside it (`Rack::remove_chain`); other modules are removed alone.
+        rack.remove_chain(id);
     }
     let note = |id| params::module_spec(id).is_some_and(|s| s.role == Role::NoteEffect);
     let index = next_to.unwrap_or_else(|| {
@@ -566,7 +567,7 @@ pub fn add_plugin(
     let added = crate::plugins::add(rack, channel_id, uid, index)?;
     rack.join_chains(held, added, joins);
     if let Some(id) = replaced {
-        rack.remove(id);
+        rack.remove_chain(id);
     }
     Ok(added)
 }
