@@ -98,6 +98,8 @@ const NODE_W_U: f32 = 12.0;
 /// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
 const BOX_W: f32 = 4.0;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
+/// The Patcher's drop grid, as a share of the canvas: a node dropped with Snap on lands on its multiples.
+const PATCHER_GRID: f32 = 0.05;
 /// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
 const ZOOM_MIN: f32 = 0.25;
 const ZOOM_MAX: f32 = 4.0;
@@ -1956,6 +1958,8 @@ pub struct RackPanel {
     patcher_pick: Option<i32>,
     /// The module node currently being moved on the canvas.
     patcher_drag: Option<i32>,
+    /// The Patcher's Snap is off: a node dropped on the canvas stays where it is. On by default, as the editors'.
+    patcher_snap_off: bool,
     /// The single node whose full controls are shown in the Patcher page inspector.
     patcher_inspect: Option<(i32, i32)>,
     /// The open full-page Patcher chain, if any.
@@ -4059,13 +4063,16 @@ impl RackPanel {
                     return;
                 }
                 let far = card.width() / 3.0;
+                // The span counts from the rack's centre line, not from where the swipe began: the cards between
+                // the centre and the finger take the swipe's change, whichever card it started on.
+                let centre = ui.clip_rect().center().y;
                 if d.x > far {
                     self.swipe_select = Some((id, true));
-                    self.swipe_anchor = origin.y - card.top();
+                    self.swipe_anchor = centre - card.top();
                     self.swipe_top = card.top();
                 } else if d.x < -far {
                     self.swipe_select = Some((id, false));
-                    self.swipe_anchor = origin.y - card.top();
+                    self.swipe_anchor = centre - card.top();
                     self.swipe_top = card.top();
                 }
             }
@@ -4537,6 +4544,31 @@ impl RackPanel {
             }
             if body.drag_stopped() && self.patcher_drag == Some(id) {
                 self.patcher_drag = None;
+                // The magnet: a node dropped with Snap on lands on the grid (1/20 of the canvas), and so do the
+                // selected nodes that moved with it.
+                if !self.patcher_snap_off
+                    && let Some(saved) = self.patcher_positions.get_mut(&key)
+                {
+                    let selected_card = id > 0 && self.patcher_sel.contains(&PatchSel::Node(id));
+                    let movers: Vec<i32> = if selected_card {
+                        (self.patcher_sel.iter())
+                            .filter_map(|item| match item {
+                                PatchSel::Node(node) if *node > 0 => Some(*node),
+                                _ => None,
+                            })
+                            .collect()
+                    } else {
+                        vec![id]
+                    };
+                    for mover in movers {
+                        if let Some(at) = saved.get_mut(&mover) {
+                            *at = pos2(
+                                ((at.x / PATCHER_GRID).round() * PATCHER_GRID).clamp(0.0, max_x(mover)),
+                                ((at.y / PATCHER_GRID).round() * PATCHER_GRID).clamp(0.0, max_y(mover)),
+                            );
+                        }
+                    }
+                }
                 let saved: Vec<_> = self
                     .patcher_positions
                     .get(&key)
@@ -4924,6 +4956,20 @@ impl RackPanel {
                 cx.m.font_id(FontSize::Pt10),
                 muted,
             );
+        }
+        // The Snap button in the page's top-left corner, as the editors' ruler cell: a tap turns the drop magnet on or
+        // off. Drawn last, so it takes its touches over the canvas.
+        let u = cx.m.u(1.0);
+        let cell = Rect::from_min_size(rect.min + vec2(0.3 * u, 0.3 * u), vec2(1.6 * u, 1.6 * u));
+        let snap = widgets::snap_button(
+            ui,
+            Id::new(("patcher snap", module.instance_id)),
+            cell,
+            (!self.patcher_snap_off, ink),
+            cx,
+        );
+        if let Some(widgets::SnapTouch::Toggle) = snap {
+            self.patcher_snap_off = !self.patcher_snap_off;
         }
         card_edits
     }
