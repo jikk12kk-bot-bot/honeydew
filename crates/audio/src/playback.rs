@@ -682,6 +682,10 @@ impl PlaybackChannel {
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the run's effects, sidechain keys and instrument sources, its workspaces and its block"
+    )]
     fn run_inner(
         effects: &mut [EffectInstance],
         keys: &[(usize, OwnedStereoBuffer)],
