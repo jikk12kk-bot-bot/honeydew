@@ -5495,17 +5495,6 @@ impl RackPanel {
             };
             let mut items = card_menu(minimized, module.type_id, full_range(module), keyed);
             let selecting = self.selected_modules.contains(&id);
-            // Column 0, row 6: Cut holds column 1, row 6.
-            items.push(PopupItem::new(
-                CardAction::ToggleSelection,
-                0,
-                6,
-                if selecting {
-                    "Unselect module"
-                } else {
-                    "Select module"
-                },
-            ));
             // A module floats once (0.0.26): its `Float` is dimmed while it has a window, the window's own and the side
             // rack's (0.0.30).
             if self.floating || self.floated.contains(&(channel.id, id)) {
@@ -5525,6 +5514,20 @@ impl RackPanel {
             if instrument(module.type_id) == Some(SynthKind::DwSampler) {
                 items.extend(builder_item(full_range(module)));
             }
+            // Select module takes the first free row of column 0, so the menu has no gap there (Cut is in column 1).
+            let row = (0..)
+                .find(|r| !items.iter().any(|i| i.col == 0 && i.row == *r))
+                .unwrap_or(0);
+            items.push(PopupItem::new(
+                CardAction::ToggleSelection,
+                0,
+                row,
+                if selecting {
+                    "Unselect module"
+                } else {
+                    "Select module"
+                },
+            ));
             let menu_id = ui.id().with(("rack card menu", id));
             let r = popup::show(ctx, menu_id, at, screen, &items, cx);
             if r.close {
