@@ -257,8 +257,8 @@ fn take_moved(to: &mut SamplerSlot, from: &SamplerSlot, was: &SamplerSlot) -> bo
 }
 
 /// Gives `to` what of `from` no undo step covers, copying `to` only when some of it differs; whether it did. That is:
-/// - its rack, whole: the modules, their params and card state, and the last instance id, so that no id comes back
-///   (the rack and presets are not covered by undo);
+/// - its last rack instance id, the larger of the two, so that no module id comes back across undo branches (the
+///   rack itself is covered by undo: its modules, params and Patcher wires are in each step);
 /// - its own params and its sends' values, by target (a control bound to a channel param saves no undo step);
 /// - its pads' params and samples, by slot id (pad params are rack state), and its kit's last slot id, so that no pad
 ///   id comes back either.
@@ -296,15 +296,19 @@ fn keep_live(to: &mut Arc<Channel>, from: &Channel) -> bool {
         .collect();
     let last = |c: &Channel| c.drum_kit.as_ref().map(|k| k.file.last_slot_id);
     let last = (last(to).zip(last(from))).and_then(|(t, f)| (f > t).then_some(f));
-    let same = to.rack == from.rack && to.params == from.params;
-    if same && sends.is_empty() && pads.is_empty() && last.is_none() {
+    let last_module = (from.rack.last_instance_id > to.rack.last_instance_id)
+        .then_some(from.rack.last_instance_id);
+    let same = to.params == from.params;
+    if same && sends.is_empty() && pads.is_empty() && last.is_none() && last_module.is_none() {
         return false;
     }
     let to = Arc::make_mut(to);
     if let (Some(kit), Some(last)) = (&mut to.drum_kit, last) {
         kit.file.last_slot_id = last;
     }
-    to.rack.clone_from(&from.rack);
+    if let Some(last) = last_module {
+        to.rack.last_instance_id = last;
+    }
     to.params = from.params;
     for (i, f) in sends {
         let t = &mut to.file.sends[i];
@@ -1440,31 +1444,45 @@ mod tests {
     }
 
     #[test]
-    fn rack_edits_make_no_step_and_no_undo_or_redo_changes_a_rack() {
-        // The rack and presets are not covered by undo: delete a module, pick one, undo the delete: the rack stays.
+    fn rack_edits_are_steps_and_undo_and_redo_restore_them() {
+        // The rack is covered by undo: a delete, an add and a knob of a module each make a step, and an undo takes
+        // each back, the module ids never coming back across a branch.
         let (start, n) = rack_song();
         let mut history = History::new(&start);
         let mut edited = start.clone();
         edited.channels[n].name = "Edited".into();
-        history.edited(&edited, true);
+        assert!(history.edited(&edited, true));
         let mut deleted = edited.clone();
         deleted.channels[n].rack.modules.clear();
-        assert!(!history.edited(&deleted, true), "a delete is no step");
+        assert!(history.edited(&deleted, true), "a delete is a step");
         let mut picked = deleted.clone();
         let rack = &mut picked.channels[n].rack;
         (rack.modules, rack.last_instance_id) = (vec![ModuleInstance::new(6, 3)], 3);
-        history.rack_state(&picked);
-        assert_eq!(history.steps(), 1);
-        let undone = history.undo().unwrap();
-        assert_eq!(undone.channels[n].name, start.channels[n].name);
-        assert_eq!(undone.channels[n].rack, picked.channels[n].rack);
-        // A channel an undo brings back keeps the rack it went with.
+        assert!(history.edited(&picked, true), "an add is a step");
+        let before_add = history.undo().unwrap();
+        assert_eq!(before_add.channels[n].rack, deleted.channels[n].rack);
+        let before_delete = history.undo().unwrap();
+        assert_eq!(before_delete.channels[n].name, "Edited");
+        assert_eq!(before_delete.channels[n].rack, start.channels[n].rack);
         history.redo();
-        let mut gone = history.current.song();
-        gone.delete_channel(n);
-        assert!(history.edited(&gone, true));
-        let back = history.undo().unwrap();
-        assert_eq!(back.channels[n].rack, picked.channels[n].rack);
+        history.redo();
+        assert_eq!(history.current.song().channels[n].rack, picked.channels[n].rack);
+        // The id counter keeps going past the module an undo took away, so the next module gets a new id.
+        assert_eq!(history.current.song().channels[n].rack.last_instance_id, 3);
+    }
+
+    #[test]
+    fn a_rack_knob_gesture_is_one_step_that_undo_reverts() {
+        let (start, n) = rack_song();
+        let mut history = History::new(&start);
+        let mut turned = start.clone();
+        turned.channels[n].rack.get_mut(2).unwrap().common.0[1] = 0.2;
+        assert!(history.edited(&turned, true));
+        let undone = history.undo().unwrap();
+        assert_eq!(
+            knobs(&undone, n).3,
+            start.channels[n].rack.get(2).unwrap().common.0[1]
+        );
     }
 
     #[test]
