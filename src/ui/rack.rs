@@ -98,8 +98,6 @@ const NODE_W_U: f32 = 12.0;
 /// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
 const BOX_W: f32 = 4.0;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
-/// The Patcher's drop grid, as a share of the canvas: a node dropped with Snap on lands on its multiples.
-const PATCHER_GRID: f32 = 0.05;
 /// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
 const ZOOM_MIN: f32 = 0.25;
 const ZOOM_MAX: f32 = 4.0;
@@ -1963,7 +1961,6 @@ pub struct RackPanel {
     /// The module node currently being moved on the canvas.
     patcher_drag: Option<i32>,
     /// The Patcher's Snap is off: a node dropped on the canvas stays where it is. On by default, as the editors'.
-    patcher_snap_off: bool,
     /// The single node whose full controls are shown in the Patcher page inspector.
     patcher_inspect: Option<(i32, i32)>,
     /// The open full-page Patcher chain, if any.
@@ -3827,13 +3824,16 @@ impl RackPanel {
             crate::ui::tooltip::tip(ui, popout, "Open editor", None);
         }
         if full {
-            let b = icon_button(base.with("full screen"), popout, IconId::Expand);
+            // A Patcher card's button is an edit button: it opens the graph to edit, not a maximise.
+            let patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
+            let icon = if patcher { IconId::Pencil } else { IconId::Expand };
+            let b = icon_button(base.with("full screen"), popout, icon);
             let pressed = widgets::button(ui, cx, &b, true).clicked();
-            match module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
+            match patcher {
                 true => edits.open_patcher |= pressed,
                 false => edits.full = pressed,
             }
-            crate::ui::tooltip::tip(ui, popout, "Full screen", None);
+            crate::ui::tooltip::tip(ui, popout, if patcher { "Edit" } else { "Full screen" }, None);
         }
         let b = icon_button(base.with("menu"), menu, IconId::Menu);
         if widgets::button(ui, cx, &b, true).clicked() {
@@ -4243,8 +4243,6 @@ impl RackPanel {
         let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
         // The canvas's border: a line round its edge, so the canvas reads as a whole. The nodes are drawn over it.
-        ui.painter_at(clip)
-            .rect_stroke(rect.shrink(2.5), 0.0, Stroke::new(5.0, ink), StrokeKind::Inside);
         // An effect is a full card; INPUT and OUTPUT are dots (their rects below).
         // An effect is its whole card at `NODE_SCALE` of the rack's; INPUT and OUTPUT are dots.
         let w = NODE_W_U * unit;
@@ -4572,31 +4570,6 @@ impl RackPanel {
             }
             if body.drag_stopped() && self.patcher_drag == Some(id) {
                 self.patcher_drag = None;
-                // The magnet: a node dropped with Snap on lands on the grid (1/20 of the canvas), and so do the
-                // selected nodes that moved with it.
-                if !self.patcher_snap_off
-                    && let Some(saved) = self.patcher_positions.get_mut(&key)
-                {
-                    let selected_card = id > 0 && self.patcher_sel.contains(&PatchSel::Node(id));
-                    let movers: Vec<i32> = if selected_card {
-                        (self.patcher_sel.iter())
-                            .filter_map(|item| match item {
-                                PatchSel::Node(node) if *node > 0 => Some(*node),
-                                _ => None,
-                            })
-                            .collect()
-                    } else {
-                        vec![id]
-                    };
-                    for mover in movers {
-                        if let Some(at) = saved.get_mut(&mover) {
-                            *at = pos2(
-                                ((at.x / PATCHER_GRID).round() * PATCHER_GRID).clamp(0.0, max_x(mover)),
-                                ((at.y / PATCHER_GRID).round() * PATCHER_GRID).clamp(0.0, max_y(mover)),
-                            );
-                        }
-                    }
-                }
                 let saved: Vec<_> = self
                     .patcher_positions
                     .get(&key)
@@ -5029,20 +5002,6 @@ impl RackPanel {
                 ui.data_mut(|d| d.insert_temp(slider_id, value));
             }
         }
-        // The Snap button in the page's top-left corner, as the editors' ruler cell: a tap turns the drop magnet on or
-        // off. Drawn last, so it takes its touches over the canvas.
-        let u = cx.m.u(1.0);
-        let cell = Rect::from_min_size(rect.min + vec2(0.3 * u, 0.3 * u), vec2(1.6 * u, 1.6 * u));
-        let snap = widgets::snap_button(
-            ui,
-            Id::new(("patcher snap", module.instance_id)),
-            cell,
-            (!self.patcher_snap_off, ink),
-            cx,
-        );
-        if let Some(widgets::SnapTouch::Toggle) = snap {
-            self.patcher_snap_off = !self.patcher_snap_off;
-        }
         card_edits
     }
 
@@ -5079,8 +5038,13 @@ impl RackPanel {
             let outer = ui.clip_rect();
             ui.set_clip_rect(outer.intersect(body));
             let was = std::mem::replace(&mut self.patcher_drawing, true);
-            let card_edits =
-                self.patcher_canvas(ui, cx, body, module, &mut graph_edits, &mut cards, ink);
+            // The card's canvas is a preview of the graph: a disabled UI takes no touches; the edit button opens the
+            // graph to edit (`Overlay::PatcherFull`).
+            let card_edits = ui
+                .add_enabled_ui(false, |ui| {
+                    self.patcher_canvas(ui, cx, body, module, &mut graph_edits, &mut cards, ink)
+                })
+                .inner;
             self.patcher_drawing = was;
             ui.set_clip_rect(outer);
             card_edits

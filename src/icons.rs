@@ -108,6 +108,8 @@ pub enum IconId {
     Displayer = 90,
     /// The transport's play-from-saved button (0.0.33): a play triangle over a row of saved blocks, the last empty.
     SavedPlay = 91,
+    /// A pencil: a Patcher card's edit button, which opens its graph to edit (0.0.40).
+    Pencil = 92,
 }
 
 impl IconId {
@@ -126,7 +128,7 @@ impl IconId {
             RightStickHorizontal, LeftStickClick, RightStickClick, PadMenu, PadView, FavoriteOff,
             FavoriteOn, AddSmall, Confirm, Done, Filter, Music, Download, Randomize, CloudSync,
             SnapOff, SoloClip, Undo, Redo, Knob, Hide, Stop, GraphLane, ChevronDown, RackTab,
-            Expand, Displayer, SavedPlay,
+            Expand, Displayer, SavedPlay, Pencil,
         ]
     };
 }
@@ -804,6 +806,11 @@ pub fn icon_shapes(id: IconId, square: Rect, color: Color32) -> Vec<Shape> {
             p.poly(&[(24.0, 35.0), (31.0, 26.5), (38.5, 35.0)]);
             p.poly(&[(9.5, 35.0), (19.0, 21.5), (28.5, 35.0)]);
             p.disc(33.0, 16.5, 3.0);
+        }
+        // A pencil: a shaft from the bottom left to the top right, its tip below.
+        Pencil => {
+            p.line(&[(12.0, 36.0), (31.0, 17.0)], 4.5);
+            p.poly(&[(30.0, 11.0), (37.0, 18.0), (34.0, 21.0), (27.0, 14.0)]);
         }
         // A play triangle over four blocks: three saved, the last still empty.
         SavedPlay => {
