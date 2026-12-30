@@ -974,7 +974,7 @@ impl Slots {
             }
             Overlay::PatcherFull { channel, chain } => {
                 // The keyboard's default height: pulling the keyboard does not squeeze the page.
-                let area = crate::ui::main_screen::Regions::new(app.regions.screen, &app.cx.m).area;
+                let area = crate::ui::main_screen::Regions::new(app.regions.screen, app.cx.m).area;
                 top.then(|| {
                     rack::show_patcher_full(
                         &mut self.rack,

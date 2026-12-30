@@ -4204,6 +4204,7 @@ impl RackPanel {
     }
 
     /// Patcher-style graph editor for an FX Chain: drag wires between ports or tap output then input.
+    #[allow(clippy::too_many_arguments)]
     fn patcher_canvas(
         &mut self,
         ui: &mut Ui,
@@ -5219,6 +5220,7 @@ impl RackPanel {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn embedded_cards(
         &mut self,
         ui: &mut Ui,
