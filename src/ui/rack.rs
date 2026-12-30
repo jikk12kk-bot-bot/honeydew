@@ -5155,7 +5155,6 @@ impl RackPanel {
         module: &ModuleInstance,
         ink: Color32,
     ) {
-        use honeydew_audio::fx_chain::FxEdge;
         let blob = module.file.custom_data.as_deref();
         let ids: Vec<i32> = (self.patcher_members.get(&module.instance_id))
             .map(|members| members.iter().map(|(id, _)| *id).collect())
