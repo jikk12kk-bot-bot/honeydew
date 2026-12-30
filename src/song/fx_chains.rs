@@ -1,5 +1,7 @@
 //! FX Chains in a rack (0.0.39): which effects each chain holds, and the rack's edits that keep them held.
 //!
+//! An FX Chain is the Patcher the user sees: the name is only a display name, and the saved type stays `FX Chain`.
+//!
 //! A chain ([`honeydew_audio::fx_chain`]) holds the audio effects after it in its rack (the channel's, or a drum pad's),
 //! as many as its `HOLDS` count says; a chain in it is one of them, its own effects counted too, and holds no more than
 //! is left of the outer one (the engine cuts it there). The count follows the effects, not their places:

@@ -1,4 +1,4 @@
-//! FX Chain ([`honeydew_audio::fx_chain`]), Honeydew's own container (0.0.38): its params, in the engine's order. Both
+//! FX Chain ([`honeydew_audio::fx_chain`]), shown to the user as the Patcher, Honeydew's own container (0.0.38): its params, in the engine's order. Both
 //! counts are nameless, so no control or automation: 0.0.38's `Effects` only an older save's upgrade reads
 //! (`flm::read`), and what the chain holds the rack keeps up to date as effects go in and out (`song::fx_chains`).
 

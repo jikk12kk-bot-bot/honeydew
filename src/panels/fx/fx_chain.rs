@@ -1,4 +1,4 @@
-//! FX Chain (`honeydew_audio::fx_chain`), Honeydew's own panel (0.0.38). The rack draws the 15 U Patcher node canvas
+//! FX Chain (`honeydew_audio::fx_chain`), shown as the Patcher, Honeydew's own panel (0.0.38). The rack draws the 15 U Patcher node canvas
 //! instead of this fallback body. Enable bypasses the routed effects, and the card's Mix, Post Gain and Wet Pan blend
 //! the group with the dry sound.
 
