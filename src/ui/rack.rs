@@ -1990,6 +1990,8 @@ pub struct RackPanel {
     patcher_place: Option<(i32, Pos2)>,
     /// A long press on the canvas is being held, so it is not also a tap.
     patcher_long: bool,
+    /// The `patcher_paste` menu opened by a wire dragged from a port into empty canvas: `Paste` and `Add module` only.
+    patcher_drop: bool,
     /// A node's fine-tune button was pressed: its module opens in its own editor (a floating window) this frame.
     patcher_float: Option<i32>,
     /// The node whose fine-tune is open full size on the Patcher page, its card in place of the canvas; the page's X
@@ -4019,6 +4021,7 @@ impl RackPanel {
                 let wires = self.patcher_clip_wires.clone();
                 paste_graph(rack, chain, &copies, &wires);
                 self.patcher_paste = None;
+                self.patcher_drop = false;
                 self.patcher_sel.clear();
                 true
             }
@@ -4637,6 +4640,17 @@ impl RackPanel {
                                 .min_by(|a, b| a.1.total_cmp(&b.1))
                                 .map(|(node, _)| node)
                         });
+                    // A wire dropped in empty canvas opens `Paste` or `Add module` where it was let go.
+                    if from.is_some()
+                        && to.is_none()
+                        && let Some(pointer) = ui.input(|input| input.pointer.interact_pos())
+                        && !nodes.iter().any(|(_, r)| r.contains(pointer))
+                    {
+                        self.patcher_sel.clear();
+                        self.patcher_menu = false;
+                        self.patcher_paste = Some(pointer);
+                        self.patcher_drop = true;
+                    }
                     if let (Some(from), Some(to)) = (from, to) {
                         requested_wire = Some((from, to));
                     }
@@ -4759,6 +4773,7 @@ impl RackPanel {
                         // (`Paste`, `Add module`) shows at once, anchored where the finger rests, not on release.
                         self.patcher_sel.clear();
                         self.patcher_paste = Some(at);
+                        self.patcher_drop = false;
                         self.patcher_row.hold_at(at);
                         self.patcher_marquee = Some((at, at));
                     }
@@ -4777,6 +4792,7 @@ impl RackPanel {
                     None => {
                         self.patcher_sel.clear();
                         self.patcher_paste = None;
+                        self.patcher_drop = false;
                     }
                 }
             }
@@ -4809,6 +4825,7 @@ impl RackPanel {
                 self.patcher_marquee = None;
                 if self.patcher_sel.is_empty() {
                     self.patcher_paste = Some(to);
+                    self.patcher_drop = false;
                 }
             }
         }
@@ -4861,6 +4878,10 @@ impl RackPanel {
         }
         let labels: Vec<&str> = if self.patcher_sel.is_empty() {
             match self.patcher_paste {
+                Some(_) if self.patcher_drop => match self.patcher_clip.is_empty() {
+                    true => vec!["Add module"],
+                    false => vec!["Paste", "Add module"],
+                },
                 Some(_) if !self.patcher_clip.is_empty() => {
                     vec!["Paste", "Select All", "Add module"]
                 }
@@ -4870,7 +4891,11 @@ impl RackPanel {
         } else if !self.patcher_menu {
             Vec::new()
         } else if only_wires {
-            vec!["Delete"]
+            // A wire's long press offers `Add module` between its two nodes, for one wire.
+            match selected_wires.len() {
+                1 => vec!["Add module", "Delete"],
+                _ => vec!["Delete"],
+            }
         } else {
             vec!["Copy", "Delete", "Clone"]
         };
@@ -4896,12 +4921,22 @@ impl RackPanel {
             {
                 self.patcher_menu = false;
                 match labels[i] {
+                    "Add module" if only_wires => {
+                        if let [(from, to)] = selected_wires[..] {
+                            self.patcher_insert = Some(InsertAt::Between {
+                                chain: card_id,
+                                from,
+                                to,
+                            });
+                        }
+                    }
                     "Add module" => {
                         self.patcher_place = self.patcher_paste.map(|p| (card_id, to_canvas(p)));
                         self.patcher_insert = Some(InsertAt::Into(card_id));
                     }
                     "Select All" => {
                         self.patcher_paste = None;
+                        self.patcher_drop = false;
                         self.patcher_sel = member_ids
                             .iter()
                             .map(|&id| PatchSel::Node(id))
