@@ -981,6 +981,13 @@ impl Slots {
                     egui::pos2(screen.left(), screen.top()),
                     egui::pos2(screen.right(), default.transport.top()),
                 );
+                // The keyboard's live top: the zoom bar follows it (`ui/rack.rs`).
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new(crate::ui::rack::PATCHER_KEYS_TOP),
+                        app.regions.transport.top(),
+                    )
+                });
                 top.then(|| {
                     rack::show_patcher_full(
                         &mut self.rack,

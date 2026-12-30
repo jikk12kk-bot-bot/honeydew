@@ -77,6 +77,9 @@ pub use group::{GroupAction, GroupCard, GroupShown};
 mod tests;
 
 // Sizes in U unless noted.
+/// The keyboard's live top, which a Patcher's edit view stores in the frame data for its zoom bar.
+pub const PATCHER_KEYS_TOP: &str = "patcher keys top";
+
 /// The header at the top, its 2 px border included: in a full-screen rack, and in a side one.
 const HEADER_FULL: f32 = 1.75;
 const HEADER_SIDE: f32 = 1.3;
@@ -4728,8 +4731,15 @@ impl RackPanel {
         }
         // The zoom in figures: − and + step it, and a tap on the figure resets it to 100 %. Drawn last, so no node
         // under them takes their taps. Each step keeps the canvas's centre in place.
+        // The bar sits just above the keyboard's top, which the edit view reports each frame (`views/mod.rs`); pulled
+        // down past the canvas's bottom, it stays at the canvas's bottom.
+        let keys_top = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(egui::Id::new(PATCHER_KEYS_TOP)))
+            .unwrap_or(rect.bottom())
+            .min(rect.bottom());
         let bar = |x: f32, w: f32| {
-            Rect::from_min_size(pos2(x, rect.bottom() - 1.5 * unit), vec2(w, 1.1 * unit))
+            Rect::from_min_size(pos2(x, keys_top - 1.5 * unit), vec2(w, 1.1 * unit))
         };
         let minus = bar(rect.left() + 0.4 * unit, 1.2 * unit);
         let figure = bar(minus.right() + 0.15 * unit, 2.4 * unit);
