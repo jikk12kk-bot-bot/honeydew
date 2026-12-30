@@ -1956,7 +1956,7 @@ pub struct RackPanel {
     patcher_heights: HashMap<i32, f32>,
     /// This frame's visible FX Chain card rects, including nested chains, for drag-and-drop targets.
     patcher_rects: HashMap<i32, Rect>,
-    /// Each FX Chain's number in its rack, from 1: its card and its Patcher page name it so, `FX Chain 2`.
+    /// Each FX Chain's number in its rack, from 1: its card and its Patcher page name it so, `Patcher 2`.
     chain_numbers: HashMap<i32, usize>,
     /// First output endpoint picked while drawing a Patcher wire.
     patcher_pick: Option<i32>,
@@ -3748,7 +3748,7 @@ impl RackPanel {
         let numbered = self
             .chain_numbers
             .get(&module.instance_id)
-            .map(|n| format!("FX Chain {n}"));
+            .map(|n| format!("Patcher {n}"));
         let label = match &numbered {
             Some(name) => name.as_str(),
             None if plugin => module.title(),

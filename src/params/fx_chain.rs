@@ -16,7 +16,8 @@ static PARAM_SPECS: [P; PARAMS] = {
 /// The module. Not in [`super::modules`]: that is the song format's effects.
 pub static MODULE: ModuleSpec = ModuleSpec::effect(
     f::FX_CHAIN,
-    "FX Chain",
+    // Shown as Patcher; the unique name stays, as the saved songs know it.
+    "Patcher",
     "FX Chain",
     false,
     &PARAM_SPECS,
