@@ -51,7 +51,16 @@ jobs:
           if [ "$result" -ne 0 ]; then
             # The whole diff goes to the run's summary page; the annotation shows its first lines.
             { echo "## cargo fmt --check: full diff"; echo '```diff'; cat /tmp/fmt.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            head -n 40 /tmp/fmt.log | python3 -c 'import sys; s = sys.stdin.read(); s = s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); print("::error::cargo fmt --check failed (the full diff is on the run summary page): " + s)'
+            python3 - <<'PY'
+          # GitHub keeps at most 4096 characters per annotation and shows 10 per step, so the diff goes in parts of
+          # 3800 characters. The whole diff is on the run summary page.
+          s = open('/tmp/fmt.log', errors='replace').read()
+          def esc(x):
+              return x.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          parts = [s[i:i + 3800] for i in range(0, len(s), 3800)] or ['']
+          for n, part in enumerate(parts[:10], 1):
+              print('::error::cargo fmt --check failed, part %d of %d (full diff on the run summary page): %s' % (n, len(parts), esc(part)))
+          PY
           fi
           exit "$result"
       - name: Clippy with diagnostic annotations
