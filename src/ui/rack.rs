@@ -4735,7 +4735,7 @@ impl RackPanel {
         // down past the canvas's bottom, it stays at the canvas's bottom.
         let keys_top = ui
             .ctx()
-            .data(|d| d.get_temp::<f32>(egui::Id::new(PATCHER_KEYS_TOP)))
+            .data(|d| d.get_temp::<f32>(Id::new(PATCHER_KEYS_TOP)))
             .unwrap_or(rect.bottom())
             .min(rect.bottom());
         let bar = |x: f32, w: f32| {
