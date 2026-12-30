@@ -43,6 +43,9 @@ pub struct PlaybackChannel {
     keys: Vec<(usize, OwnedStereoBuffer)>,
     /// Bounded workspaces, one per nesting level, for Patcher graph nodes (never allocated in the callback).
     graph_work: Vec<[Vec<f32>; 2]>,
+    /// The sound each instrument inside a Patcher made this block, by instance id ([`Self::instrument_buffers`]): the
+    /// Patcher's graph reads it at the instrument's node, as it reads an effect's output.
+    instrument_sources: Vec<(i32, [Vec<f32>; 2])>,
 }
 
 pub struct AudioPlayback {
@@ -65,6 +68,7 @@ impl AudioPlayback {
                     chain: usize::MAX,
                     keys: Vec::new(),
                     graph_work: Vec::new(),
+                    instrument_sources: Vec::new(),
                 })
                 .collect(),
         }
@@ -89,11 +93,13 @@ impl AudioPlayback {
         if effect.fx_graph_len() > 0 {
             channel.prepare_graph_workspace();
         }
+        let members = effect.fx_graph_members();
         channel.effects.push(EffectInstance {
             id: instance_id,
             effect,
             key: None,
         });
+        channel.reserve_instruments(&members);
         Ok(())
     }
 
@@ -164,6 +170,7 @@ impl AudioPlayback {
         if entry.effect.fx_graph_len() > 0 {
             channel.prepare_graph_workspace();
         }
+        channel.reserve_instruments(members);
     }
 
     /// Sets the strength of each wire of FX Chain `instance_id` of channel `channel`, in the order of its saved graph.
@@ -495,6 +502,50 @@ impl PlaybackChannel {
         self.chain
     }
 
+    /// Allocates the buffers of each of `members` that is an instrument (not an effect of this channel), when its graph is
+    /// set: the audio callback then only uses them ([`Self::instrument_buffers`]).
+    fn reserve_instruments(&mut self, members: &[i32]) {
+        for &id in members {
+            let known = self.effects.iter().any(|entry| entry.id == id)
+                || self.instrument_sources.iter().any(|(source, _)| *source == id);
+            if !known {
+                self.instrument_sources
+                    .push((id, std::array::from_fn(|_| vec![0.0; 8192])));
+            }
+        }
+    }
+
+    /// Instrument `id`'s buffers for this block (`frames`, up to a graph's block): the instrument renders into them, and
+    /// its Patcher's graph reads them ([`Self::run_inner`]). Allocated once per instrument, never in the callback's
+    /// steady state.
+    pub fn instrument_buffers(&mut self, id: i32, frames: usize) -> [&mut [f32]; 2] {
+        let at = match self.instrument_sources.iter().position(|(source, _)| *source == id) {
+            Some(at) => at,
+            None => {
+                let buffers = std::array::from_fn(|_| vec![0.0; 8192]);
+                self.instrument_sources.push((id, buffers));
+                self.instrument_sources.len() - 1
+            }
+        };
+        let frames = frames.min(8192);
+        let [left, right] = &mut self.instrument_sources[at].1;
+        [&mut left[..frames], &mut right[..frames]]
+    }
+
+    /// Whether the boundary before effect `at` lies inside an FX Chain's run: an instrument there is a node of that
+    /// chain, rendered by its graph ([`Self::instrument_buffers`]) rather than into the channel's audio at its position.
+    pub fn inside_chain(&self, at: usize) -> bool {
+        for (start, entry) in self.effects.iter().enumerate() {
+            if let Some(span) = entry.effect.chain_span()
+                && start < at
+                && at <= start + span
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn prepare_graph_workspace(&mut self) {
         if self.graph_work.is_empty() {
             self.graph_work = (0..32)
@@ -615,6 +666,7 @@ impl PlaybackChannel {
         Self::run_inner(
             &mut self.effects,
             &self.keys,
+            &self.instrument_sources,
             &mut self.graph_work,
             effects,
             left,
@@ -626,6 +678,7 @@ impl PlaybackChannel {
     fn run_inner(
         effects: &mut [EffectInstance],
         keys: &[(usize, OwnedStereoBuffer)],
+        sources: &[(i32, [Vec<f32>; 2])],
         workspaces: &mut [[Vec<f32>; 2]],
         range: std::ops::Range<usize>,
         left: &mut [f32],
@@ -673,6 +726,13 @@ impl PlaybackChannel {
                                     &mut right_workspace[0][..frames],
                                 );
                                 effects[at].effect.fx_graph_copy_work(left_work, right_work);
+                                // An instrument's node carries its own sound, made this block, not its wires' input.
+                                let source = sources.iter().find(|(source, _)| *source == id);
+                                if let Some((_, source)) = source {
+                                    let frames = frames.min(source[0].len()).min(source[1].len());
+                                    left_work[..frames].copy_from_slice(&source[0][..frames]);
+                                    right_work[..frames].copy_from_slice(&source[1][..frames]);
+                                }
                                 // An instrument is not an effect: it runs nothing, and its output is its input.
                                 let position = effects[inner.clone()]
                                     .iter()
@@ -688,6 +748,7 @@ impl PlaybackChannel {
                                     Self::run_inner(
                                         effects,
                                         keys,
+                                        sources,
                                         nested,
                                         node_at..node_end,
                                         left_work,
@@ -703,6 +764,7 @@ impl PlaybackChannel {
                         Self::run_inner(
                             effects,
                             keys,
+                            sources,
                             workspaces,
                             inner.clone(),
                             left,

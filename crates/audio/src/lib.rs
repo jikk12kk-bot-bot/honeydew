@@ -794,6 +794,14 @@ impl AudioEffect {
         matches!(&self.processor, Processor::FxChain(state) if state.silent())
     }
 
+    /// The ids of the nodes of this FX Chain's graph (effects and instruments), or none for another module.
+    pub fn fx_graph_members(&self) -> Vec<i32> {
+        match &self.processor {
+            Processor::FxChain(state) => state.graph_members().to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn fx_graph_len(&self) -> usize {
         match &self.processor {
             Processor::FxChain(state) => state.graph_len(),
