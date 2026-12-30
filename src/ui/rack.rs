@@ -5140,7 +5140,8 @@ impl RackPanel {
             boxes.insert(id, Rect::from_min_size(top_left, size(id)));
         }
         let painter = ui.painter_at(ui.clip_rect().intersect(rect));
-        let line = Stroke::new(1.0 * unit, ink);
+        // Thin lines: a wire and a box's outline are a fraction of a U, so a small box stays a box.
+        let line = Stroke::new(0.08 * unit, ink);
         for edge in &edges {
             let (Some(from), Some(to)) = (boxes.get(&edge.from), boxes.get(&edge.to)) else {
                 continue;
@@ -5149,8 +5150,8 @@ impl RackPanel {
         }
         for (id, node) in &boxes {
             if *id == 0 || *id == -1 || ids.contains(id) {
-                painter.rect_filled(*node, 1.5 * unit, ink.gamma_multiply(0.2));
-                painter.rect_stroke(*node, 1.5 * unit, line, StrokeKind::Inside);
+                painter.rect_filled(*node, 0.3 * unit, ink.gamma_multiply(0.2));
+                painter.rect_stroke(*node, 0.3 * unit, line, StrokeKind::Inside);
             }
         }
     }
