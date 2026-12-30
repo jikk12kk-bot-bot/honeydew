@@ -837,7 +837,7 @@ mod tests {
     }
 
     #[test]
-    fn an_untracked_pick_stays_through_an_undo_of_another_channels_edit() {
+    fn an_untracked_pick_is_undone_with_the_rack_when_undoing_another_channels_edit() {
         // The rack and presets are not covered by undo.
         let start = song_with(2);
         let n = start.channels.len();
@@ -850,11 +850,11 @@ mod tests {
         history.rack_state(&picked);
         let undone = history.undo().unwrap();
         assert_eq!(undone.channels[n - 2].name, start.channels[n - 2].name);
-        assert_eq!(undone.channels[n - 1].name, "Picked");
-        // Redo brings the edit back with the pick.
+        // Undo reverts the pick with the rack (undo covers the rack since 0.0.39).
+        assert_eq!(undone.channels[n - 1].name, start.channels[n - 1].name);
+        // Redo brings the edit back.
         let redone = history.redo().unwrap();
         assert_eq!(redone.channels[n - 2].name, "Edited");
-        assert_eq!(redone.channels[n - 1].name, "Picked");
     }
 
     /// A song with one Drums channel (the last) on the default kit, and that channel's index.
