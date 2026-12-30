@@ -451,9 +451,9 @@ fn a_note_effect_param_moved_in_the_frame_of_its_rebuild_makes_no_undo_step() {
 }
 
 #[test]
-fn an_undo_after_a_delete_and_a_pick_leaves_the_rack_as_it_is() {
-    // The rack and presets are not covered by undo: delete a module, pick one, undo: the undo takes back the edit
-    // before them, and the rack stays.
+fn an_undo_after_a_delete_and_a_pick_takes_the_pick_back() {
+    // A browser pick adds a module: an undo step, like the rack's Add module. Delete a module, pick one, undo: the undo
+    // takes the pick back, the delete stays, and redo brings the pick back.
     let mut rig = with_effects(&[6, 11]);
     rig.app.song.channels[2].name = "Before".into();
     rig.app.song_edited(SongEdit::Final, 0);
@@ -473,8 +473,8 @@ fn an_undo_after_a_delete_and_a_pick_leaves_the_rack_as_it_is() {
     close_picker(&mut rig);
     close_picker(&mut rig);
     rig.frame(z(egui::Modifiers::NONE));
-    assert_ne!(rig.app.song.channels[2].name, "Before", "the rename undone");
-    assert_eq!(rig.app.song.channels[2].rack, rack);
+    assert_eq!(types(&rig, 2), [11], "the pick undone");
+    assert_eq!(rig.app.song.channels[2].name, "Before");
     rig.frame(z(egui::Modifiers::SHIFT));
     assert_eq!(rig.app.song.channels[2].rack, rack);
 }

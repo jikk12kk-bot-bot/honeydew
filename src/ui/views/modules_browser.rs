@@ -227,6 +227,8 @@ fn apply(
     action: BrowserAction,
 ) -> Option<Nav> {
     let before = app.song.channels.get(channel).cloned();
+    let replaces_card = matches!(at, InsertAt::Replace(_));
+    let is_pick = matches!(action, BrowserAction::Pick(_) | BrowserAction::Plugin(_));
     let edited = match (action, app.song.channels.get_mut(channel)) {
         (BrowserAction::Pick(type_id), Some(ch)) => {
             let target = at;
@@ -293,12 +295,13 @@ fn apply(
                 });
                 return Some(Nav::Close);
             }
-            None if matches!(action, BrowserAction::Pick(_) | BrowserAction::Plugin(_)) => {
-                // A pick marks the song changed, with no undo step.
+            // A pick that replaces a card marks the song changed, with no undo step (as it always did).
+            None if is_pick && replaces_card => {
                 app.files.song_changed();
                 app.pick_loaded();
                 return None;
             }
+            // Any other pick adds a module: an undo step, like the rack's Add module.
             None => app.song_edited(true),
         }
     }
