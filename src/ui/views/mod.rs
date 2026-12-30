@@ -109,6 +109,8 @@ pub enum Overlay {
     Rack(usize),
     /// The dedicated Patcher page for FX Chain `chain` on `channel`.
     Patcher { channel: usize, chain: i32 },
+    /// The Patcher of FX Chain `chain` on `channel`, full screen (its card's full screen button).
+    PatcherFull { channel: usize, chain: i32 },
     /// The Modules browser, adding to `channel`'s rack at `at`.
     ModulesBrowser { channel: usize, at: InsertAt },
     /// A message in the popup style: header `lines`, then `OK`, or the two choices of `confirm`
@@ -961,6 +963,20 @@ impl Slots {
             // Hidden while what it opened (the sample picker) or a message shows over it.
             Overlay::LemonEditor { channel, module } => {
                 top.then(|| lemon_editor::show(&mut self.lemon_editor, ui, app, *channel, *module))?
+            }
+            Overlay::PatcherFull { channel, chain } => {
+                let area = app.regions.area;
+                top.then(|| {
+                    rack::show_patcher_full(
+                        &mut self.rack,
+                        ui,
+                        app,
+                        *channel,
+                        *chain,
+                        &mut self.clipboard,
+                        area,
+                    )
+                })?
             }
             Overlay::SectionSettings { section, name } => {
                 section_settings::show(ui, app, *section, name)

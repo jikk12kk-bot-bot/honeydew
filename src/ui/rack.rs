@@ -2518,6 +2518,7 @@ impl RackPanel {
         // FX Chains have no inline inspector: all edits happen on the dedicated Patcher page.
         self.patcher_inspect = None;
         for (chain, rect) in patcher_cards {
+            self.patcher_body(ui, cx, rect, chain, &mut channel.rack, ink, &mut actions);
             self.embedded_cards(
                 ui,
                 cx,
@@ -3671,8 +3672,8 @@ impl RackPanel {
         // Issue #68: a Lemon card showing its editor has the full screen button in that cell.
         // Not in the Patcher: its cards have no maximize.
         let full = !self.patcher_drawing
-            && lemon.is_some()
-            && crate::plugins::lemon_open(self.channel_id, id).is_some();
+            && (module.type_id == honeydew_audio::fx_chain::FX_CHAIN
+                || (lemon.is_some() && crate::plugins::lemon_open(self.channel_id, id).is_some()));
         let has_popout = window.is_some() || full;
         // A built-in Lemon plugin has the preset button too: the preset picker, over its presets and the user's
         // ([`crate::plugins::presets`]), as a native module's.
@@ -3826,7 +3827,11 @@ impl RackPanel {
         }
         if full {
             let b = icon_button(base.with("full screen"), popout, IconId::Expand);
-            edits.full = widgets::button(ui, cx, &b, true).clicked();
+            let pressed = widgets::button(ui, cx, &b, true).clicked();
+            match module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
+                true => edits.open_patcher |= pressed,
+                false => edits.full = pressed,
+            }
             crate::ui::tooltip::tip(ui, popout, "Full screen", None);
         }
         let b = icon_button(base.with("menu"), menu, IconId::Menu);
@@ -3863,24 +3868,7 @@ impl RackPanel {
         if shown && ui_height(module.type_id).is_some() {
             let content = content_rect(card * ppp, self.card_height(module), u) / ppp;
             if module.type_id == honeydew_audio::fx_chain::FX_CHAIN {
-                let count = self.patcher_members.get(&id).map_or(0, Vec::len);
-                let button_rect = Rect::from_min_size(
-                    pos2(content.left() + m.u(0.35), content.top() + m.u(0.2)),
-                    vec2((content.width() - m.u(0.7)).max(1.0), m.u(1.55)),
-                );
-                if ui
-                    .put(button_rect, eframe::egui::Button::new("Open Patcher  ›"))
-                    .clicked()
-                {
-                    edits.open_patcher = true;
-                }
-                ui.painter().text(
-                    pos2(content.center().x, button_rect.bottom() + m.u(0.35)),
-                    Align2::CENTER_CENTER,
-                    format!("{count} nodes · Audio + MIDI routing"),
-                    m.font_id(FontSize::Pt10),
-                    text,
-                );
+                // Its body is the Patcher's canvas, drawn by the rack (`patcher_body`).
             } else if plugin {
                 let key = (self.channel, id);
                 let state = self.plugin_cards.entry(key).or_default();
@@ -4251,11 +4239,10 @@ impl RackPanel {
         let painter = ui.painter_at(clip);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
-        let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
         // The canvas's border: a line round its edge, so the canvas reads as a whole. The nodes are drawn over it.
         ui.painter_at(clip)
-            .rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0, muted), StrokeKind::Inside);
+            .rect_stroke(rect.shrink(2.5), 0.0, Stroke::new(5.0, ink), StrokeKind::Inside);
         // An effect is a full card; INPUT and OUTPUT are dots (their rects below).
         // An effect is its whole card at `NODE_SCALE` of the rack's; INPUT and OUTPUT are dots.
         let w = NODE_W_U * unit;
@@ -5056,6 +5043,60 @@ impl RackPanel {
     /// Draws only the selected node's full module card as a canvas inspector. Other modules remain graph nodes rather
     /// than becoming a stacked rack below the canvas.
     #[allow(clippy::too_many_arguments)]
+    /// Draws FX Chain `chain`'s Patcher canvas in its card's body (`parent_rect`, the card's whole rect), as the Patcher
+    /// page draws it, with the body's own edits: the card shows its nodes and wires, its full screen button opens them.
+    fn patcher_body(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        parent_rect: Rect,
+        chain: i32,
+        rack: &mut Rack,
+        ink: Color32,
+        actions: &mut RackActions,
+    ) {
+        let (ppp, u) = (cx.m.ppp(), cx.m.u_px());
+        let Some(parent) = rack.get(chain) else {
+            return;
+        };
+        let body = content_rect(parent_rect * ppp, self.card_height(parent), u) / ppp;
+        let node_ids = crate::song::fx_chains::patcher_nodes(rack, chain);
+        let mut cards: Vec<ModuleInstance> = node_ids
+            .iter()
+            .filter_map(|&id| rack.get(id).cloned())
+            .collect();
+        let mut graph_edits = CardEdits::default();
+        let card_edits = {
+            let Some(module) = rack.get_mut(chain) else {
+                return;
+            };
+            let outer = ui.clip_rect();
+            ui.set_clip_rect(outer.intersect(body));
+            let was = std::mem::replace(&mut self.patcher_drawing, true);
+            let card_edits =
+                self.patcher_canvas(ui, cx, body, module, &mut graph_edits, &mut cards, ink);
+            self.patcher_drawing = was;
+            ui.set_clip_rect(outer);
+            card_edits
+        };
+        for card in cards {
+            if let Some(i) = rack.index_of(card.instance_id) {
+                rack.modules[i] = card;
+            }
+        }
+        for (id, edits) in card_edits {
+            if let Some(i) = rack.index_of(id) {
+                self.absorb(actions, i, &rack.modules[i], edits);
+            }
+        }
+        actions.settings |= graph_edits.stored;
+        actions.replace_song |= graph_edits.replace_song;
+        if let Some(at) = self.patcher_insert.take() {
+            actions.open_browser = Some(at);
+        }
+        actions.float = self.patcher_float.take().or(actions.float);
+    }
+
     fn embedded_cards(
         &mut self,
         ui: &mut Ui,

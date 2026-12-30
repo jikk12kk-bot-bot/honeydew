@@ -1089,7 +1089,7 @@ impl HoneydewApp {
                 }
                 true
             }
-            Overlay::Patcher { channel, .. } => rekey(channel),
+            Overlay::Patcher { channel, .. } | Overlay::PatcherFull { channel, .. } => rekey(channel),
             // A new channel's place: above the channel at `at`.
             Overlay::PresetPicker {
                 target: PresetTarget::NewChannel(at),

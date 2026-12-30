@@ -2,7 +2,7 @@
 //! playable; the view is laid out left of it. It slides in and out ([`State::slide`]). It draws in the background
 //! layer, below the Modules browser's `Order::Middle` backdrop.
 
-use eframe::egui::{self, Rect, UiBuilder};
+use eframe::egui::{self, Rect, UiBuilder, pos2, vec2};
 
 /// The Patcher page's rect, kept in the frame data for the app's hit tests ([`patcher_page`]).
 const PATCHER_PAGE: &str = "patcher page rect";
@@ -316,6 +316,34 @@ pub fn show_patcher_window(
     nav
 }
 
+/// Draws FX Chain `chain`'s Patcher full screen in `shown` (its card's full screen button, as a Lemon card's editor): the
+/// canvas, and a close X at the top right that returns to the rack.
+pub fn show_patcher_full(
+    state: &mut State,
+    ui: &mut egui::Ui,
+    app: &mut AppCtx,
+    channel: usize,
+    chain: i32,
+    clipboard: &mut Vec<ModuleInstance>,
+    shown: Rect,
+) -> Option<Nav> {
+    if let Some(nav) = show_patcher_window(state, ui, app, channel, chain, clipboard, shown) {
+        return Some(nav);
+    }
+    let m = app.cx.m;
+    let x = Rect::from_min_size(
+        pos2(shown.right() - m.u(1.5), shown.top()),
+        vec2(m.u(1.5), m.u(1.5)),
+    );
+    let cx = crate::ui::UiCtx {
+        theme: app.cx.theme,
+        m: app.cx.m,
+    };
+    let text = cx.theme.colors.text.to_color32();
+    let close = crate::ui::buttons::close_x(ui, &cx, ui.id().with("patcher full close"), x, (text, 0.4), 0.6);
+    close.clicked().then_some(Nav::Close)
+}
+
 /// [`show`] at `place`: the whole rack, or one module alone (a floating window's, which shows no drum pad's rack).
 pub fn show_in(
     state: &mut State,
@@ -562,10 +590,9 @@ pub fn show_in(
     if let Some(module) = actions.module_sample {
         return Some(Nav::Open(Overlay::ModuleSamplePicker { channel, module }));
     }
-    // The Patcher opens in a floating module window of its own (0.0.31), as a card's `Float` does; the window's body
-    // is the Patcher's canvas ([`show_patcher_window`]).
+    // The Patcher opens full screen, as a Lemon card's editor does ([`show_patcher_full`]).
     if let Some(chain) = actions.open_patcher {
-        state.float = Some((channel_id, chain));
+        return Some(Nav::Open(Overlay::PatcherFull { channel, chain }));
     }
     if let Some(at) = actions.open_browser {
         return Some(Nav::Open(Overlay::ModulesBrowser { channel, at }));
