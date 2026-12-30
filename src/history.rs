@@ -338,6 +338,10 @@ fn take_untracked(to: &Channel, from: &Channel, was: &Channel) -> Option<Channel
     let (mut name, mut preset) = (to.name.clone(), to.file.preset_name.clone());
     let mut changed = mv(&mut name, &from.name, &was.name);
     changed |= mv(&mut preset, &from.file.preset_name, &was.file.preset_name);
+    // A pick's rack (a module, a module preset, a rack preset): the rack is covered by undo now, but a pick is not a
+    // step of its own, so the steps before an edit of this channel keep it too.
+    let mut rack = to.rack.clone();
+    changed |= mv(&mut rack, &from.rack, &was.rack);
     // A kit is small next to its channel's clips.
     let mut kit = to.drum_kit.clone();
     if let (Some(t), Some(f), Some(w)) = (&mut kit, &from.drum_kit, &was.drum_kit) {
@@ -351,6 +355,7 @@ fn take_untracked(to: &Channel, from: &Channel, was: &Channel) -> Option<Channel
     changed.then(|| {
         let mut new = Channel {
             name,
+            rack,
             drum_kit: kit,
             ..to.clone()
         };

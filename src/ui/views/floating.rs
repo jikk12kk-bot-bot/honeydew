@@ -358,6 +358,11 @@ pub fn show(
             } else {
                 rack::show_in(&mut w.rack, &mut card_ui, app, channel, clipboard, None, place)
             };
+            // The Patcher's canvas has the cards' outline, in the channel colour, round its edges.
+            if is_patcher {
+                ui.painter()
+                    .rect_stroke(view, 0.0, Stroke::new(1.5, ink), StrokeKind::Inside);
+            }
             if let Some(pill) = pill {
                 let lc = w.rack.lemon_card(channel, w.instance_id);
                 let painter = ui.painter().with_clip_rect(view.intersect(clip));
