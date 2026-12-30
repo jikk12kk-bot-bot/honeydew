@@ -2635,6 +2635,7 @@ impl HoneydewApp {
                 if full {
                     self.main_screen.panel_hidden = false;
                 }
+                self.main_screen.patcher_edit = full;
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,

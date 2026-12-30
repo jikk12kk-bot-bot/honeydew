@@ -655,6 +655,9 @@ pub struct MainScreen {
     pub panel_hidden: bool,
     /// The user's `panel_hidden` setting, kept while a maximized Patcher window holds the keyboard shown (0.0.31).
     pub(crate) hidden_for_patcher: Option<bool>,
+    /// A Patcher is in its edit view: the keyboard bar is pulled up and down by its drag only; a tap does not shut or
+    /// show it (set each frame by `app.rs`).
+    pub(crate) patcher_edit: bool,
     /// The keyboard settings strip was open as the last frame was laid out (`app/panel.rs`).
     pub(crate) strip_open: bool,
     /// The last touch on the master's keys, which play nothing, in egui time: its notice shows for 2 s.
@@ -1897,7 +1900,7 @@ impl MainScreen {
             knobs,
             scroll_left: regions.transport.left() + wheels_w,
         };
-        if panel_resize::tap(ui, &zone, m) && actions.panel_sizes.is_none() {
+        if panel_resize::tap(ui, &zone, m) && actions.panel_sizes.is_none() && !self.patcher_edit {
             let s = input.settings;
             let (screen_h, c) = (regions.screen.height(), self.collapsed(m));
             let (preferred, recent) = (m.u(s.preferred_kbd_size), m.u(s.recent_kbd_size));
