@@ -97,7 +97,7 @@ const SWIPE_NUDGE_U: f32 = 0.6;
 /// A card's header row; a minimized card is only that.
 const CARD_HEADER: f32 = 1.5;
 /// A Patcher node is its whole card, `NODE_W_U` U wide: `NODE_SCALE` of the rack's card width.
-const NODE_W_U: f32 = 12.0;
+const NODE_W_U: f32 = 8.0;
 /// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
 const BOX_W: f32 = 4.0;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
@@ -4247,7 +4247,6 @@ impl RackPanel {
         let midi_color = cx.theme.colors.text.to_color32();
         let members = all_members;
         let member_ids: Vec<i32> = all_ids.clone();
-        let audio_ids: Vec<i32> = all_ids.iter().copied().filter(|&id| !is_midi(id)).collect();
         let midi_node_ids: Vec<i32> = all_ids.iter().copied().filter(|&id| is_midi(id)).collect();
         // The audio graph's nodes: the audio nodes and the instruments (their audio out).
         let audio_graph_ids: Vec<i32> = all_ids
@@ -4268,23 +4267,6 @@ impl RackPanel {
         }
         if stale(&midi_edges, &midi_node_ids) {
             midi_edges.clear();
-        }
-        // A chain with no saved graph is wired serially, as it plays; one whose wires were all removed shows none.
-        if audio_edges.is_empty()
-            && !crate::song::fx_chains::patcher_used(module.file.custom_data.as_deref())
-        {
-            let mut previous = 0;
-            for &id in &audio_ids {
-                audio_edges.push(FxEdge {
-                    from: previous,
-                    to: id,
-                });
-                previous = id;
-            }
-            audio_edges.push(FxEdge {
-                from: previous,
-                to: -1,
-            });
         }
         let edges: Vec<FxEdge> = audio_edges
             .iter()
@@ -5178,27 +5160,8 @@ impl RackPanel {
         let ids: Vec<i32> = (self.patcher_members.get(&module.instance_id))
             .map(|members| members.iter().map(|(id, _)| *id).collect())
             .unwrap_or_default();
-        let midi_ids = self
-            .patcher_midi_members
-            .get(&module.instance_id)
-            .cloned()
-            .unwrap_or_default();
-        let mut audio = crate::song::fx_chains::graph(blob);
-        // As the edit view draws it: a chain with no saved wiring is wired in series, as it plays.
-        if audio.is_empty() && !crate::song::fx_chains::patcher_used(blob) {
-            let mut previous = 0;
-            for &id in ids.iter().filter(|id| !midi_ids.contains(*id)) {
-                audio.push(FxEdge {
-                    from: previous,
-                    to: id,
-                });
-                previous = id;
-            }
-            audio.push(FxEdge {
-                from: previous,
-                to: -1,
-            });
-        }
+        // A Patcher with no saved wiring is silent: its preview shows no audio wires.
+        let audio = crate::song::fx_chains::graph(blob);
         let mut edges = audio;
         edges.extend(crate::song::fx_chains::midi_graph(blob));
         let saved: HashMap<i32, Pos2> = (crate::song::fx_chains::graph_positions(blob).into_iter())

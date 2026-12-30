@@ -268,8 +268,9 @@ fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
             let edges = crate::song::fx_chains::graph(blob);
             let members = crate::song::fx_chains::graph_members(&ch.rack, id);
             audio.set_fx_graph(channel, id, &members, &edges);
-            // A chain a Patcher has saved to is silent unless its graph plays: its wires, or none; never serial.
-            let silent = crate::song::fx_chains::patcher_used(blob);
+            // A Patcher's chain is silent unless its graph plays: its wires, or none (saved or not); never serial.
+            let patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
+            let silent = patcher || crate::song::fx_chains::patcher_used(blob);
             audio.set_fx_graph_silent(channel, id, silent);
             // Each wire's strength, by the wire's index in the graph just set (1.0 for a wire never set).
             audio.set_fx_graph_gains(

@@ -2953,6 +2953,14 @@ impl HoneydewApp {
                 let panel = (!self.main_screen.panel_hidden)
                     .then(|| regions.transport.union(regions.keyboard));
                 views::displayer::chrome_starts(&mut self.slots.displayer, ui, panel);
+                // An open Patcher edit view fills the screen behind the transport and the keys, which are drawn over it.
+                if self.nav.overlays.iter().any(|o| matches!(o, Overlay::PatcherFull { .. })) {
+                    ui.painter().rect_filled(
+                        regions.screen,
+                        0.0,
+                        self.theme.colors.background.to_color32(),
+                    );
+                }
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
                 views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
