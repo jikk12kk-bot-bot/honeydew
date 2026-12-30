@@ -4240,6 +4240,7 @@ impl RackPanel {
         let painter = ui.painter_at(clip);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
+        let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
         // The canvas's border: a line round its edge, so the canvas reads as a whole. The nodes are drawn over it.
         ui.painter_at(clip)
