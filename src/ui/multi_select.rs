@@ -343,7 +343,8 @@ impl Group {
         };
         for &((channel_id, _), id) in ids {
             if let Some(ch) = song.channels.iter_mut().find(|c| c.id == channel_id) {
-                ch.rack.remove(id);
+                // A Patcher goes with what is inside it (`Rack::remove_chain`); other modules are removed alone.
+                ch.rack.remove_chain(id);
             }
         }
         self.items.remove(index);
