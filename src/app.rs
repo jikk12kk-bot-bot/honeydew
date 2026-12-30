@@ -2706,6 +2706,26 @@ impl HoneydewApp {
                 // Keep the Settings MCP status in sync with the bridge that is actually running. The bridge is
                 // restarted after settings changes in `keep_settings`, so the next frame reflects bind failures too.
                 (self.slots.settings_tab).set_mcp_status(mcp_status, mcp_activity);
+                // An open Patcher follows the selected channel: it shows that channel's first FX Chain (the Patcher),
+                // or closes when the channel has none.
+                let selected = self.selected_channel;
+                let first_chain = self.song.channels.get(selected).and_then(|c| {
+                    c.rack
+                        .modules
+                        .iter()
+                        .find(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+                        .map(|m| m.instance_id)
+                });
+                self.nav.overlays.retain_mut(|o| match o {
+                    Overlay::Patcher { channel, chain } if *channel != selected => match first_chain {
+                        Some(first) => {
+                            (*channel, *chain) = (selected, first);
+                            true
+                        }
+                        None => false,
+                    },
+                    _ => true,
+                });
                 let mut app = AppCtx {
                     cx,
                     regions,
