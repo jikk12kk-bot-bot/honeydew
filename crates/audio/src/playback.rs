@@ -507,7 +507,10 @@ impl PlaybackChannel {
     fn reserve_instruments(&mut self, members: &[i32]) {
         for &id in members {
             let known = self.effects.iter().any(|entry| entry.id == id)
-                || self.instrument_sources.iter().any(|(source, _)| *source == id);
+                || self
+                    .instrument_sources
+                    .iter()
+                    .any(|(source, _)| *source == id);
             if !known {
                 self.instrument_sources
                     .push((id, std::array::from_fn(|_| vec![0.0; 8192])));
@@ -519,7 +522,11 @@ impl PlaybackChannel {
     /// its Patcher's graph reads them ([`Self::run_inner`]). Allocated once per instrument, never in the callback's
     /// steady state.
     pub fn instrument_buffers(&mut self, id: i32, frames: usize) -> [&mut [f32]; 2] {
-        let at = match self.instrument_sources.iter().position(|(source, _)| *source == id) {
+        let at = match self
+            .instrument_sources
+            .iter()
+            .position(|(source, _)| *source == id)
+        {
             Some(at) => at,
             None => {
                 let buffers = std::array::from_fn(|_| vec![0.0; 8192]);
