@@ -4316,7 +4316,7 @@ impl RackPanel {
         // logo (top right) and the editor's tab (top middle), so no node hides under one. The border is the page's.
         let area = Rect::from_min_max(
             rect.min + vec2(0.3 * unit, 2.0 * unit),
-            rect.max - vec2(2.2 * unit, 0.3 * unit),
+            rect.max - vec2(0.3 * unit, 0.3 * unit),
         );
         // The border is the limit a node stays inside: a thin line round the area, in the grid colour.
         painter.rect_stroke(
@@ -5233,8 +5233,8 @@ impl RackPanel {
         }
         for (id, node) in &boxes {
             if *id == 0 || *id == -1 || ids.contains(id) {
-                painter.rect_filled(*node, 0.3 * unit, ink.gamma_multiply(0.2));
-                painter.rect_stroke(*node, 0.3 * unit, line, StrokeKind::Inside);
+                painter.rect_filled(*node, 0.0, ink.gamma_multiply(0.2));
+                painter.rect_stroke(*node, 0.0, line, StrokeKind::Inside);
             }
         }
     }
