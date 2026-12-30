@@ -76,6 +76,11 @@ pub fn toggle_edge(members: &[i32], edges: &mut Vec<FxEdge>, from: i32, to: i32)
 
 /// A validated execution order for a graph. Invalid, cyclic, or dangling graphs are rejected and callers fall back to
 /// the legacy serial order instead of silencing a project.
+/// The strength of wire `index`: its entry in `gains`, or 1.0 when there is none.
+fn gain_at(gains: &[f32], index: usize) -> f32 {
+    gains.get(index).copied().unwrap_or(1.0)
+}
+
 pub fn graph_order(members: &[i32], edges: &[FxEdge]) -> Option<Vec<i32>> {
     use std::collections::{HashMap, VecDeque};
 
@@ -161,6 +166,8 @@ pub fn upgrade(params: &mut [f32], saved: usize) {
 pub struct ChainState {
     ring: [Vec<f32>; 2],
     graph: Vec<FxEdge>,
+    /// Each wire's strength, by its index in `graph` (1.0 when absent): what the wire carries is scaled by it.
+    gains: Vec<f32>,
     graph_members: Vec<i32>,
     graph_order: Vec<i32>,
     graph_buffers: Vec<[Vec<f32>; 2]>,
@@ -185,6 +192,7 @@ impl ChainState {
         Self {
             ring: std::array::from_fn(|_| vec![0.0; RING]),
             graph: Vec::new(),
+            gains: Vec::new(),
             graph_members: Vec::new(),
             graph_order: Vec::new(),
             graph_buffers: Vec::new(),
@@ -221,6 +229,7 @@ impl ChainState {
     /// Replaces routing and allocates its bounded scratch buffers off the audio thread.
     pub fn set_graph(&mut self, members: &[i32], edges: &[FxEdge]) {
         self.graph.clear();
+        self.gains.clear();
         self.graph_members.clear();
         self.graph_order.clear();
         self.graph_buffers.clear();
@@ -232,6 +241,13 @@ impl ChainState {
                 .map(|_| std::array::from_fn(|_| vec![0.0; 8192]))
                 .collect();
         }
+    }
+
+    /// Sets each wire's strength, by its index in the graph the last [`Self::set_graph`] took: 1.0 is the wire as it
+    /// is, 0.0 mutes it, 2.0 doubles it. A missing or non-finite strength is 1.0.
+    pub fn set_graph_gains(&mut self, gains: &[f32]) {
+        self.gains.clear();
+        self.gains.extend(gains.iter().map(|g| if g.is_finite() { g.clamp(0.0, 2.0) } else { 1.0 }));
     }
 
     /// Marks the chain silent when its saved wiring is empty ([`Self::silent`]).
@@ -248,6 +264,7 @@ impl ChainState {
     pub fn take_graph(&mut self, built: &mut Self) {
         std::mem::swap(&mut self.silent, &mut built.silent);
         std::mem::swap(&mut self.graph, &mut built.graph);
+        std::mem::swap(&mut self.gains, &mut built.gains);
         std::mem::swap(&mut self.graph_members, &mut built.graph_members);
         std::mem::swap(&mut self.graph_order, &mut built.graph_order);
         std::mem::swap(&mut self.graph_buffers, &mut built.graph_buffers);
@@ -328,17 +345,18 @@ impl ChainState {
         for work in &mut self.graph_work {
             work[..frames].fill(0.0);
         }
-        for edge in self.graph.iter().filter(|edge| edge.to == id) {
+        for (index, edge) in self.graph.iter().enumerate().filter(|(_, edge)| edge.to == id) {
+            let gain = gain_at(&self.gains, index);
             if edge.from == 0 {
                 for (work, source) in self.graph_work.iter_mut().zip(input.iter()) {
                     for (out, &sample) in work[..frames].iter_mut().zip(source[..frames].iter()) {
-                        *out += sample;
+                        *out += sample * gain;
                     }
                 }
             } else if let Some(source) = self.graph_members.iter().position(|&n| n == edge.from) {
                 for (work, samples) in self.graph_work.iter_mut().zip(&self.graph_buffers[source]) {
                     for (out, &sample) in work[..frames].iter_mut().zip(samples[..frames].iter()) {
-                        *out += sample;
+                        *out += sample * gain;
                     }
                 }
             }
@@ -369,17 +387,18 @@ impl ChainState {
         for side in &mut output {
             side[..frames].fill(0.0);
         }
-        for edge in self.graph.iter().filter(|edge| edge.to == -1) {
+        for (wire, edge) in self.graph.iter().enumerate().filter(|(_, edge)| edge.to == -1) {
+            let gain = gain_at(&self.gains, wire);
             if let Some(index) = self.graph_members.iter().position(|&n| n == edge.from) {
                 for (out, source) in output.iter_mut().zip(&self.graph_buffers[index]) {
                     for (dst, &sample) in out[..frames].iter_mut().zip(source[..frames].iter()) {
-                        *dst += sample;
+                        *dst += sample * gain;
                     }
                 }
             } else if edge.from == 0 {
                 for (out, source) in output.iter_mut().zip(&self.graph_source) {
                     for (dst, &sample) in out[..frames].iter_mut().zip(source[..frames].iter()) {
-                        *dst += sample;
+                        *dst += sample * gain;
                     }
                 }
             }

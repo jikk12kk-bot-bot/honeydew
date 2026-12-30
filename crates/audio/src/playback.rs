@@ -166,6 +166,16 @@ impl AudioPlayback {
         }
     }
 
+    /// Sets the strength of each wire of FX Chain `instance_id` of channel `channel`, in the order of its saved graph.
+    pub fn set_fx_graph_gains(&mut self, channel: usize, instance_id: i32, gains: &[f32]) {
+        let Some(channel) = self.channels.get_mut(channel) else {
+            return;
+        };
+        if let Some(entry) = channel.effects.iter_mut().find(|entry| entry.id == instance_id) {
+            entry.effect.set_fx_graph_gains(gains);
+        }
+    }
+
     /// Marks FX Chain `instance_id` of channel `channel` silent when its saved wiring is empty.
     pub fn set_fx_graph_silent(&mut self, channel: usize, instance_id: i32, silent: bool) {
         let Some(channel) = self.channels.get_mut(channel) else {

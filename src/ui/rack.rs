@@ -4407,7 +4407,7 @@ impl RackPanel {
                     .patcher_sel
                     .contains(&PatchSel::Wire(edge.from, edge.to))
                 {
-                    colors.accent.to_color32()
+                    ink
                 } else if wire_midi(edge.from, edge.to) == Some(true) {
                     midi_color
                 } else {
@@ -4426,7 +4426,8 @@ impl RackPanel {
         for (id, node_rect) in nodes.iter().copied() {
             let selected =
                 self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
-            let accent = colors.accent.to_color32();
+            // The Patcher's colour is the channel's (the rack pill's): the selection, the ports and the wires take it.
+            let accent = ink;
             // The dots read as ports (0.36 U radius, 0.72 U across).
             let port_radius = 0.36 * unit;
             // The whole card is the node's grab, registered before the card is drawn: its controls win their own taps
@@ -4637,7 +4638,7 @@ impl RackPanel {
                 {
                     painter.line_segment(
                         [start, pointer],
-                        Stroke::new(3.5, colors.accent.to_color32()),
+                        Stroke::new(3.5, ink),
                     );
                     ui.ctx().request_repaint();
                 }
@@ -4979,6 +4980,44 @@ impl RackPanel {
                 cx.m.font_id(FontSize::Pt10),
                 muted,
             );
+        }
+        // A selected wire's strength: with exactly one wire selected, a slider over the canvas's bottom edge (0–200 %,
+        // 100 % at its middle). It drags freely; release makes the one undo step.
+        if let [PatchSel::Wire(from, to)] = self.patcher_sel.as_slice() {
+            let (from, to) = (*from, *to);
+            let slider_id = Id::new(("patcher wire strength", module.instance_id, from, to));
+            let saved = crate::song::fx_chains::wire_gains(module.file.custom_data.as_deref())
+                .into_iter()
+                .find(|(f, t, _)| (*f, *t) == (from, to))
+                .map_or(1.0, |(_, _, gain)| gain);
+            let mut value = ui
+                .data(|d| d.get_temp::<f32>(slider_id))
+                .unwrap_or(saved / 2.0);
+            let width = (rect.width() * 0.6).min(14.0 * unit);
+            let cell = Rect::from_center_size(
+                pos2(rect.center().x, rect.bottom() - 1.4 * unit),
+                vec2(width, 1.6 * unit),
+            );
+            let control = widgets::Control::new(slider_id, cell, "Strength", ink, 0.5);
+            let response = widgets::h_slider(ui, cx, &control, &mut value, |v| {
+                format!("{:.0}%", v * 200.0)
+            });
+            if response.drag_stopped() || (response.changed() && !response.dragged()) {
+                ui.data_mut(|d| d.remove::<f32>(slider_id));
+                let gain = value * 2.0;
+                if (gain - saved).abs() > 1e-4 {
+                    crate::song::fx_chains::store_wire_gain(
+                        &mut module.file.custom_data,
+                        from,
+                        to,
+                        gain,
+                    );
+                    edits.stored = true;
+                    edits.replace_song = true;
+                }
+            } else if response.dragged() || response.changed() {
+                ui.data_mut(|d| d.insert_temp(slider_id, value));
+            }
         }
         // The Snap button in the page's top-left corner, as the editors' ruler cell: a tap turns the drop magnet on or
         // off. Drawn last, so it takes its touches over the canvas.

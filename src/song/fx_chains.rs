@@ -35,6 +35,8 @@ const LAYOUT_TAG: &[u8; 4] = b"HFXP";
 const MIDI_TAG: &[u8; 4] = b"HFXM";
 /// The instrument and note effect ids a Patcher added ([`hold_patcher_midi`]), in the order they were added.
 const NODE_TAG: &[u8; 4] = b"HFXN";
+/// Each audio wire's strength, where it is not the wire as it is: from, to (i32 each) and the strength (f32).
+const WIRE_TAG: &[u8; 4] = b"HFXW";
 
 /// A node's normalized top-left position in its patcher canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,7 +48,7 @@ pub struct NodePosition {
 
 fn payload<'a>(blob: &'a [u8], tag: &[u8; 4], stride: usize) -> Option<&'a [u8]> {
     let at = blob.windows(4).rposition(|window| window == tag)?;
-    let end = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG]
+    let end = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG, WIRE_TAG]
         .into_iter()
         .filter(|other| *other != tag)
         .filter_map(|other| blob[at + 4..].windows(4).position(|window| window == other))
@@ -60,7 +62,7 @@ fn payload<'a>(blob: &'a [u8], tag: &[u8; 4], stride: usize) -> Option<&'a [u8]>
 }
 
 fn strip_app_trailers(data: &mut Vec<u8>) {
-    let at = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG]
+    let at = [GRAPH_TAG, LAYOUT_TAG, MIDI_TAG, NODE_TAG, WIRE_TAG]
         .into_iter()
         .filter_map(|tag| data.windows(4).rposition(|window| window == tag))
         .min();
@@ -79,6 +81,37 @@ pub fn graph(blob: Option<&[u8]>) -> Vec<honeydew_audio::fx_chain::FxEdge> {
         .map(|pair| honeydew_audio::fx_chain::FxEdge {
             from: i32::from_le_bytes(pair[..4].try_into().expect("four bytes")),
             to: i32::from_le_bytes(pair[4..].try_into().expect("four bytes")),
+        })
+        .collect()
+}
+
+/// Reads each audio wire's strength that was set away from 1.0: from, to and the strength.
+pub fn wire_gains(blob: Option<&[u8]>) -> Vec<(i32, i32, f32)> {
+    let Some(bytes) = blob.and_then(|blob| payload(blob, WIRE_TAG, 12)) else {
+        return Vec::new();
+    };
+    bytes
+        .chunks_exact(12)
+        .map(|entry| {
+            (
+                i32::from_le_bytes(entry[..4].try_into().expect("four bytes")),
+                i32::from_le_bytes(entry[4..8].try_into().expect("four bytes")),
+                f32::from_le_bytes(entry[8..].try_into().expect("four bytes")),
+            )
+        })
+        .collect()
+}
+
+/// The strength of each of `edges`, by its index: the saved one, or 1.0 for a wire that has none.
+pub fn gains_for(blob: Option<&[u8]>, edges: &[honeydew_audio::fx_chain::FxEdge]) -> Vec<f32> {
+    let saved = wire_gains(blob);
+    edges
+        .iter()
+        .map(|edge| {
+            saved
+                .iter()
+                .find(|(from, to, _)| *from == edge.from && *to == edge.to)
+                .map_or(1.0, |(_, _, gain)| *gain)
         })
         .collect()
 }
@@ -264,6 +297,7 @@ fn store_graph_and_positions(
     midi_edges: &[honeydew_audio::fx_chain::FxEdge],
     nodes: &[i32],
     explicit: bool,
+    gains: &[(i32, i32, f32)],
 ) {
     let data = blob.get_or_insert_with(Vec::new);
     strip_app_trailers(data);
@@ -303,6 +337,23 @@ fn store_graph_and_positions(
             data.extend_from_slice(&edge.to.to_le_bytes());
         }
     }
+    // Only the strengths of wires still saved, and only those set away from 1.0.
+    let gains: Vec<_> = gains
+        .iter()
+        .filter(|(from, to, gain)| {
+            *gain != 1.0 && edges.iter().any(|edge| edge.from == *from && edge.to == *to)
+        })
+        .take(usize::from(u16::MAX))
+        .collect();
+    if !gains.is_empty() {
+        data.extend_from_slice(WIRE_TAG);
+        data.extend_from_slice(&(gains.len() as u16).to_le_bytes());
+        for (from, to, gain) in gains {
+            data.extend_from_slice(&from.to_le_bytes());
+            data.extend_from_slice(&to.to_le_bytes());
+            data.extend_from_slice(&gain.clamp(0.0, 2.0).to_le_bytes());
+        }
+    }
 }
 
 /// Writes graph wiring without changing the module's existing CSTM payload or node layout.
@@ -310,8 +361,9 @@ pub fn store_graph(blob: &mut Option<Vec<u8>>, edges: &[honeydew_audio::fx_chain
     let positions = graph_positions(blob.as_deref());
     let midi_edges = midi_graph(blob.as_deref());
     let nodes = patcher_midi(blob.as_deref());
+    let gains = wire_gains(blob.as_deref());
     // Wires written here are the Patcher's: removing them all saves an empty, silent graph.
-    store_graph_and_positions(blob, edges, &positions, &midi_edges, &nodes, true);
+    store_graph_and_positions(blob, edges, &positions, &midi_edges, &nodes, true, &gains);
 }
 
 /// Persists free node positions with the current wiring and without touching the original CSTM payload.
@@ -320,7 +372,22 @@ pub fn store_graph_positions(blob: &mut Option<Vec<u8>>, positions: &[NodePositi
     let midi_edges = midi_graph(blob.as_deref());
     let nodes = patcher_midi(blob.as_deref());
     let explicit = patcher_used(blob.as_deref());
-    store_graph_and_positions(blob, &edges, positions, &midi_edges, &nodes, explicit);
+    let gains = wire_gains(blob.as_deref());
+    store_graph_and_positions(blob, &edges, positions, &midi_edges, &nodes, explicit, &gains);
+}
+
+/// Sets the strength of audio wire `from` → `to` of the chain's graph (1.0 is the wire as it is). The other wires,
+/// positions and MIDI wires are kept.
+pub fn store_wire_gain(blob: &mut Option<Vec<u8>>, from: i32, to: i32, gain: f32) {
+    let edges = graph(blob.as_deref());
+    let positions = graph_positions(blob.as_deref());
+    let midi_edges = midi_graph(blob.as_deref());
+    let nodes = patcher_midi(blob.as_deref());
+    let explicit = patcher_used(blob.as_deref());
+    let mut gains = wire_gains(blob.as_deref());
+    gains.retain(|(f, t, _)| (*f, *t) != (from, to));
+    gains.push((from, to, gain));
+    store_graph_and_positions(blob, &edges, &positions, &midi_edges, &nodes, explicit, &gains);
 }
 
 /// Writes Patcher MIDI edges without touching saved audio wires or node positions.
@@ -332,7 +399,8 @@ pub fn store_midi_graph(
     let positions = graph_positions(blob.as_deref());
     let nodes = patcher_midi(blob.as_deref());
     let explicit = patcher_used(blob.as_deref());
-    store_graph_and_positions(blob, &edges, &positions, midi_edges, &nodes, explicit);
+    let gains = wire_gains(blob.as_deref());
+    store_graph_and_positions(blob, &edges, &positions, midi_edges, &nodes, explicit, &gains);
 }
 
 /// The instrument and note effect ids a Patcher added to this chain, in the order they were added. A rack's own
@@ -368,7 +436,8 @@ pub fn hold_patcher_midi(rack: &mut Rack, chain: i32, id: i32) {
     let positions = graph_positions(blob.as_deref());
     let midi_edges = midi_graph(blob.as_deref());
     let explicit = patcher_used(blob.as_deref());
-    store_graph_and_positions(blob, &edges, &positions, &midi_edges, &nodes, explicit);
+    let gains = wire_gains(blob.as_deref());
+    store_graph_and_positions(blob, &edges, &positions, &midi_edges, &nodes, explicit, &gains);
 }
 
 /// The direct nodes held by `chain`, treating a nested FX Chain and its own contents as one parent-graph node.
@@ -680,6 +749,14 @@ impl Rack {
                 .collect();
             // A copied chain with no wires stays silent, as its source is.
             let explicit = patcher_used(custom_data);
+            let mapped_gains: Vec<_> = wire_gains(custom_data)
+                .into_iter()
+                .filter_map(|(from, to, gain)| {
+                    let from = if from == 0 { 0 } else { remap(from)? };
+                    let to = if to == -1 { -1 } else { remap(to)? };
+                    Some((from, to, gain))
+                })
+                .collect();
             if let Some(module) = self.get_mut(chain_id) {
                 store_graph_and_positions(
                     &mut module.file.custom_data,
@@ -688,6 +765,7 @@ impl Rack {
                     &mapped_midi,
                     &mapped_nodes,
                     explicit,
+                    &mapped_gains,
                 );
             }
             held.retain(|(c, _)| *c != chain_id);

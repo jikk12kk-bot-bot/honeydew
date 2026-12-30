@@ -271,6 +271,8 @@ fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
             // A chain a Patcher has saved to is silent unless its graph plays: its wires, or none; never serial.
             let silent = crate::song::fx_chains::patcher_used(blob);
             audio.set_fx_graph_silent(channel, id, silent);
+            // Each wire's strength, by the wire's index in the graph just set (1.0 for a wire never set).
+            audio.set_fx_graph_gains(channel, id, &crate::song::fx_chains::gains_for(blob, &edges));
         }
     }
 }

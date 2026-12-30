@@ -776,6 +776,13 @@ impl AudioEffect {
         }
     }
 
+    /// Sets the strength of each wire of the graph last set, by its index there ([`fx_chain::ChainState::set_graph_gains`]).
+    pub fn set_fx_graph_gains(&mut self, gains: &[f32]) {
+        if let Processor::FxChain(state) = &mut self.processor {
+            state.set_graph_gains(gains);
+        }
+    }
+
     /// Marks an FX Chain whose saved wiring is empty as silent, so it does not fall back to serial routing.
     pub fn set_fx_graph_silent(&mut self, silent: bool) {
         if let Processor::FxChain(state) = &mut self.processor {
