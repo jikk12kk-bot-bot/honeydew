@@ -269,8 +269,10 @@ fn notes(
             let module = song.channels[channel].rack.get(chain)?;
             let blob = module.file.custom_data.as_deref();
             let edges = crate::song::fx_chains::midi_graph(blob);
-            // A chain a Patcher has saved to takes MIDI only along its MIDI wires: with none, no note reaches it.
-            (!edges.is_empty() || crate::song::fx_chains::patcher_used(blob)).then_some(edges)
+            // A Patcher takes MIDI only along its MIDI wires: with none (saved or not), no note reaches its chain.
+            let patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
+            (patcher || !edges.is_empty() || crate::song::fx_chains::patcher_used(blob))
+                .then_some(edges)
         });
     if let Some(edges) = midi_edges {
         route_midi(

@@ -4318,8 +4318,13 @@ impl RackPanel {
             rect.min + vec2(0.3 * unit, 2.0 * unit),
             rect.max - vec2(2.2 * unit, 0.3 * unit),
         );
-        // The border is the limit a node stays inside: a line round the area, in the channel colour.
-        painter.rect_stroke(area, 0.0, Stroke::new(5.0, ink), StrokeKind::Inside);
+        // The border is the limit a node stays inside: a thin line round the area, in the grid colour.
+        painter.rect_stroke(
+            area,
+            0.0,
+            Stroke::new(1.5, colors.grid.to_color32()),
+            StrokeKind::Inside,
+        );
         let top = area.top();
         let travel = vec2(area.width().max(1.0), area.height().max(1.0));
         // A node's size in points at zoom 1: INPUT and OUTPUT are boxes, an effect its card.
@@ -5186,18 +5191,32 @@ impl RackPanel {
             .collect();
         let unit = cx.m.u(1.0);
         let inner = rect.shrink(0.4 * unit);
-        let count = ids.len().max(1) as f32;
         // INPUT and OUTPUT are narrow boxes at either end; an effect is a box of the body's share.
         let size = |id: i32| match id <= 0 {
             true => vec2(0.08 * inner.width(), 0.22 * inner.height()),
             false => vec2(0.2 * inner.width(), 0.3 * inner.height()),
         };
+        // Unsaved: INPUT at the left edge, OUTPUT at the right, the effects spread between them. Every position is kept
+        // in the body, so no box runs past the card.
+        let n = ids.len();
+        let fallback = |id: i32| -> Pos2 {
+            match id {
+                0 => pos2(0.0, 0.5),
+                -1 => pos2(1.0, 0.5),
+                _ => {
+                    let i = ids.iter().position(|&x| x == id).unwrap_or(0) as f32;
+                    let x = match n {
+                        0 | 1 => 0.5,
+                        _ => 0.15 + 0.7 * i / (n - 1) as f32,
+                    };
+                    pos2(x, 0.5)
+                }
+            }
+        };
         let mut boxes: HashMap<i32, Rect> = HashMap::new();
-        for (i, &id) in ids.iter().chain([0, -1].iter()).enumerate() {
-            let normal = match saved.get(&id) {
-                Some(at) => *at,
-                None => pos2(0.1 + 0.8 * i as f32 / count, 0.5),
-            };
+        for &id in ids.iter().chain([0, -1].iter()) {
+            let at = saved.get(&id).copied().unwrap_or_else(|| fallback(id));
+            let normal = pos2(at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0));
             let travel = inner.size() - size(id);
             let top_left =
                 inner.min + vec2(normal.x * travel.x.max(0.0), normal.y * travel.y.max(0.0));

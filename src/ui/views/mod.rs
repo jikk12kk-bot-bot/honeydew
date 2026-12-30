@@ -973,8 +973,14 @@ impl Slots {
                 top.then(|| lemon_editor::show(&mut self.lemon_editor, ui, app, *channel, *module))?
             }
             Overlay::PatcherFull { channel, chain } => {
-                // The keyboard's default height: pulling the keyboard does not squeeze the page.
-                let area = crate::ui::main_screen::Regions::new(app.regions.screen, app.cx.m).area;
+                // The canvas fills the screen's width, from its top down to the keyboard's default top: pulling the
+                // keyboard does not change it.
+                let screen = app.regions.screen;
+                let default = crate::ui::main_screen::Regions::new(screen, app.cx.m);
+                let area = egui::Rect::from_min_max(
+                    egui::pos2(screen.left(), screen.top()),
+                    egui::pos2(screen.right(), default.transport.top()),
+                );
                 top.then(|| {
                     rack::show_patcher_full(
                         &mut self.rack,
