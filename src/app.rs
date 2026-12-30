@@ -2723,18 +2723,7 @@ impl HoneydewApp {
                         .find(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
                         .map(|m| m.instance_id)
                 });
-                self.nav.overlays.retain_mut(|o| match o {
-                    Overlay::Patcher { channel, chain } if *channel != selected => {
-                        match first_chain {
-                            Some(first) => {
-                                (*channel, *chain) = (selected, first);
-                                true
-                            }
-                            None => false,
-                        }
-                    }
-                    _ => true,
-                });
+                views::follow_selected_channel(&mut self.nav.overlays, selected, first_chain);
                 let mut app = AppCtx {
                     cx,
                     regions,

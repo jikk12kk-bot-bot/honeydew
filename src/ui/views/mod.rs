@@ -1439,6 +1439,29 @@ fn held_clip(
     (l.kind == kind && key.clip(song).is_some()).then_some(key)
 }
 
+/// The follow of a channel switch: each open Patcher (the floating one or the full page) now shows `selected`'s first
+/// Patcher, `first_chain`, or closes when that channel has none.
+pub fn follow_selected_channel(
+    overlays: &mut Vec<Overlay>,
+    selected: usize,
+    first_chain: Option<i32>,
+) {
+    overlays.retain_mut(|o| match o {
+        Overlay::Patcher { channel, chain } | Overlay::PatcherFull { channel, chain }
+            if *channel != selected =>
+        {
+            match first_chain {
+                Some(first) => {
+                    (*channel, *chain) = (selected, first);
+                    true
+                }
+                None => false,
+            }
+        }
+        _ => true,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1803,5 +1826,38 @@ mod tests {
         let labels = MenuTab::ALL.map(MenuTab::label);
         // No SHOP and no SYNC tab; UPDATES (#66) natively.
         assert_eq!(labels, ["SONGS", "PROJECT", "SETTINGS", "UPDATES"]);
+    }
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    #[test]
+    fn an_open_full_patcher_follows_the_selected_channel() {
+        let mut overlays = vec![Overlay::PatcherFull { channel: 0, chain: 5 }];
+        follow_selected_channel(&mut overlays, 2, Some(9));
+        assert_eq!(overlays, vec![Overlay::PatcherFull { channel: 2, chain: 9 }]);
+    }
+
+    #[test]
+    fn an_open_floating_patcher_follows_the_selected_channel() {
+        let mut overlays = vec![Overlay::Patcher { channel: 0, chain: 5 }];
+        follow_selected_channel(&mut overlays, 1, Some(7));
+        assert_eq!(overlays, vec![Overlay::Patcher { channel: 1, chain: 7 }]);
+    }
+
+    #[test]
+    fn a_patcher_closes_when_the_selected_channel_has_none() {
+        let mut overlays = vec![Overlay::PatcherFull { channel: 0, chain: 5 }, Overlay::Displayer];
+        follow_selected_channel(&mut overlays, 2, None);
+        assert_eq!(overlays, vec![Overlay::Displayer]);
+    }
+
+    #[test]
+    fn a_patcher_on_the_selected_channel_stays_as_it_is() {
+        let mut overlays = vec![Overlay::PatcherFull { channel: 2, chain: 9 }];
+        follow_selected_channel(&mut overlays, 2, None);
+        assert_eq!(overlays, vec![Overlay::PatcherFull { channel: 2, chain: 9 }]);
     }
 }
