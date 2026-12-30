@@ -4321,13 +4321,6 @@ impl RackPanel {
             rect.min + vec2(0.3 * unit, 2.0 * unit),
             rect.max - vec2(0.3 * unit, 0.3 * unit),
         );
-        // The border is the limit a node stays inside: a thin line round the area, in the grid colour.
-        painter.rect_stroke(
-            area,
-            0.0,
-            Stroke::new(1.5, colors.grid.to_color32()),
-            StrokeKind::Inside,
-        );
         let top = area.top();
         let travel = vec2(area.width().max(1.0), area.height().max(1.0));
         // A node's size in points at zoom 1: INPUT and OUTPUT are boxes, an effect its card.
@@ -4392,6 +4385,18 @@ impl RackPanel {
             .get(&view_key)
             .copied()
             .unwrap_or((1.0, eframe::egui::Vec2::ZERO));
+        // The border is the limit a node stays inside, and it moves with the view: the area as the zoom and pan place it
+        // (the nodes use the same mapping). A thin line in the grid colour, drawn before the nodes.
+        let limit = Rect::from_min_size(
+            pos2(area.left() + view_pan.x, area.top() + view_pan.y),
+            vec2(area.width().max(1.0), area.height().max(1.0)) * view_zoom,
+        );
+        painter.rect_stroke(
+            limit,
+            0.0,
+            Stroke::new(1.5, colors.grid.to_color32()),
+            StrokeKind::Inside,
+        );
         let background = ui.interact(
             rect,
             ui.id().with(("fx graph background", module.instance_id)),
