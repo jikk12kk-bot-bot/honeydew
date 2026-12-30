@@ -157,6 +157,11 @@ fn last_rects(ctx: &egui::Context) -> std::sync::Arc<Vec<(u64, Rect)>> {
         .unwrap_or_default()
 }
 
+/// A Patcher window is open maximized and shown (0.0.31): the keyboard panel stays shown under it.
+pub fn patcher_maximized(state: &State) -> bool {
+    state.windows.iter().any(|w| w.maximized && !w.minimized)
+}
+
 /// The pointer is over a floating window (as the windows were last drawn): the views and racks under it take none of
 /// its touches.
 pub fn covered(ctx: &egui::Context, at: Pos2) -> bool {

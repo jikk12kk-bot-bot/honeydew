@@ -2617,6 +2617,22 @@ impl HoneydewApp {
                 let grabbed =
                     self.main_screen
                         .grab(ui, &metrics, covered && !front, screen.height());
+                // A maximized Patcher window keeps the keyboard panel shown: the user's setting is remembered while it is
+                // open and put back when it closes.
+                let full = views::patcher_maximized(&self.slots.floating);
+                match (full, self.main_screen.hidden_for_patcher) {
+                    (true, None) => {
+                        self.main_screen.hidden_for_patcher = Some(self.main_screen.panel_hidden);
+                    }
+                    (false, Some(was)) => {
+                        self.main_screen.panel_hidden = was;
+                        self.main_screen.hidden_for_patcher = None;
+                    }
+                    _ => {}
+                }
+                if full {
+                    self.main_screen.panel_hidden = false;
+                }
                 let (mut regions, strip) = panel::panel_layout(
                     ui.ctx(),
                     screen,

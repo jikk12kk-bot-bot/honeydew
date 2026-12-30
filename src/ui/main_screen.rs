@@ -653,6 +653,8 @@ pub struct MainScreen {
     /// The keyboard panel (transport bar and keyboard) is hidden: the transport's ↘ hid it, and the `↖` shows it
     /// again ([`Self::show_keyboard_button`]).
     pub panel_hidden: bool,
+    /// The user's `panel_hidden` setting, kept while a maximized Patcher window holds the keyboard shown (0.0.31).
+    pub(crate) hidden_for_patcher: Option<bool>,
     /// The keyboard settings strip was open as the last frame was laid out (`app/panel.rs`).
     pub(crate) strip_open: bool,
     /// The last touch on the master's keys, which play nothing, in egui time: its notice shows for 2 s.

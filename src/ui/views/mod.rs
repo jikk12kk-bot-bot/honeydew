@@ -1323,6 +1323,11 @@ fn multi_added(
 /// are open over the views, and every one of them is a side picker (the Modules browser, a preset, SoundFont or sample
 /// picker). The rack, the keyboard settings strip and the Displayer's panel do not count; any other overlay covers the
 /// panel as before.
+/// A maximized Patcher window is open: the keyboard panel stays shown (see [`floating::patcher_maximized`]).
+pub fn patcher_maximized(floating: &floating::State) -> bool {
+    floating::patcher_maximized(floating)
+}
+
 pub fn panel_in_front(overlays: &[Overlay]) -> bool {
     let over = |o: &&Overlay| {
         !matches!(
