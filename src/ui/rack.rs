@@ -4788,7 +4788,8 @@ impl RackPanel {
             {
                 self.patcher_menu = false;
                 match near_wire(at) {
-                    Some(item) => toggle_selected(&mut self.patcher_sel, item),
+                    // A tap selects nothing: a wire is selected by a long press or an area select.
+                    Some(_) => {}
                     None => {
                         self.patcher_sel.clear();
                         self.patcher_paste = None;
