@@ -49,11 +49,19 @@ jobs:
           cargo fmt -p honeydew -p honeydew-audio --check 2>&1 | tee /tmp/fmt.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
-            # One annotation carrying the whole diff (GitHub keeps only the first 10 annotations per step).
-            python3 -c 'import sys; s = open("/tmp/fmt.log", errors="replace").read(); s = s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); print("::error::cargo fmt --check " + s)'
-            while IFS= read -r line; do echo "::error::$line"; done < /tmp/fmt.log
+            # The whole diff goes to the run's summary page (no size limit like an annotation's), and the log is kept
+            # as an artifact; the annotation shows its first lines.
+            { echo "## cargo fmt --check: full diff"; echo '```diff'; cat /tmp/fmt.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            head -n 40 /tmp/fmt.log | python3 -c 'import sys; s = sys.stdin.read(); s = s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); print("::error::cargo fmt --check failed (full diff in the run summary and the fmt-diff artifact): " + s)'
           fi
           exit "$result"
+      - name: Upload the fmt diff
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fmt-diff
+          path: /tmp/fmt.log
+          if-no-files-found: ignore
       - name: Clippy with diagnostic annotations
         shell: bash
         run: |
