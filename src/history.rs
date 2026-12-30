@@ -1471,7 +1471,10 @@ mod tests {
         assert_eq!(before_delete.channels[n].rack, start.channels[n].rack);
         history.redo();
         history.redo();
-        assert_eq!(history.current.song().channels[n].rack, picked.channels[n].rack);
+        assert_eq!(
+            history.current.song().channels[n].rack,
+            picked.channels[n].rack
+        );
         // The id counter keeps going past the module an undo took away, so the next module gets a new id.
         assert_eq!(history.current.song().channels[n].rack.last_instance_id, 3);
     }

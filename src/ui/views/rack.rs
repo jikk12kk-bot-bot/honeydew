@@ -344,7 +344,14 @@ pub fn show_patcher_full(
         m: app.cx.m,
     };
     let text = cx.theme.colors.text.to_color32();
-    let close = crate::ui::buttons::close_x(ui, &cx, ui.id().with("patcher full close"), x, (text, 0.4), 0.6);
+    let close = crate::ui::buttons::close_x(
+        ui,
+        &cx,
+        ui.id().with("patcher full close"),
+        x,
+        (text, 0.4),
+        0.6,
+    );
     close.clicked().then_some(Nav::Close)
 }
 

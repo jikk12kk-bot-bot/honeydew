@@ -243,7 +243,11 @@ pub fn show(
             shown_h
         };
         let shown_h = (shown_h * ppp).round() / ppp;
-        let foot_h = if w.minimized || maximized { 0.0 } else { foot_h };
+        let foot_h = if w.minimized || maximized {
+            0.0
+        } else {
+            foot_h
+        };
         let size = vec2(width, title_h + shown_h + foot_h);
         if maximized {
             w.at = room.left_top();
@@ -361,7 +365,15 @@ pub fn show(
                     view,
                 )
             } else {
-                rack::show_in(&mut w.rack, &mut card_ui, app, channel, clipboard, None, place)
+                rack::show_in(
+                    &mut w.rack,
+                    &mut card_ui,
+                    app,
+                    channel,
+                    clipboard,
+                    None,
+                    place,
+                )
             };
             // The Patcher's canvas has the cards' outline, in the channel colour, round its edges.
             if is_patcher {
@@ -539,14 +551,19 @@ fn title_bar(
         let (s, c) = (h * 0.22, r.center());
         match on {
             true => {
-                let back = Rect::from_center_size(c + vec2(s * 0.4, -s * 0.4), Vec2::splat(s * 1.6));
-                let front = Rect::from_center_size(c + vec2(-s * 0.4, s * 0.4), Vec2::splat(s * 1.6));
-                ui.painter().rect_stroke(back, 0.0, stroke, StrokeKind::Middle);
-                ui.painter().rect_stroke(front, 0.0, stroke, StrokeKind::Middle);
+                let back =
+                    Rect::from_center_size(c + vec2(s * 0.4, -s * 0.4), Vec2::splat(s * 1.6));
+                let front =
+                    Rect::from_center_size(c + vec2(-s * 0.4, s * 0.4), Vec2::splat(s * 1.6));
+                ui.painter()
+                    .rect_stroke(back, 0.0, stroke, StrokeKind::Middle);
+                ui.painter()
+                    .rect_stroke(front, 0.0, stroke, StrokeKind::Middle);
             }
             false => {
                 let square = Rect::from_center_size(c, Vec2::splat(s * 2.0));
-                ui.painter().rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
+                ui.painter()
+                    .rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
             }
         }
         chrome.maximize = response.clicked();

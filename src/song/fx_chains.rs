@@ -343,7 +343,10 @@ fn store_graph_and_positions(
     let gains: Vec<_> = gains
         .iter()
         .filter(|(from, to, gain)| {
-            *gain != 1.0 && edges.iter().any(|edge| edge.from == *from && edge.to == *to)
+            *gain != 1.0
+                && edges
+                    .iter()
+                    .any(|edge| edge.from == *from && edge.to == *to)
         })
         .take(usize::from(u16::MAX))
         .collect();
@@ -375,7 +378,15 @@ pub fn store_graph_positions(blob: &mut Option<Vec<u8>>, positions: &[NodePositi
     let nodes = patcher_midi(blob.as_deref());
     let explicit = patcher_used(blob.as_deref());
     let gains = wire_gains(blob.as_deref());
-    store_graph_and_positions(blob, &edges, positions, &midi_edges, &nodes, explicit, &gains);
+    store_graph_and_positions(
+        blob,
+        &edges,
+        positions,
+        &midi_edges,
+        &nodes,
+        explicit,
+        &gains,
+    );
 }
 
 /// Sets the strength of audio wire `from` → `to` of the chain's graph (1.0 is the wire as it is). The other wires,
@@ -389,7 +400,15 @@ pub fn store_wire_gain(blob: &mut Option<Vec<u8>>, from: i32, to: i32, gain: f32
     let mut gains = wire_gains(blob.as_deref());
     gains.retain(|(f, t, _)| (*f, *t) != (from, to));
     gains.push((from, to, gain));
-    store_graph_and_positions(blob, &edges, &positions, &midi_edges, &nodes, explicit, &gains);
+    store_graph_and_positions(
+        blob,
+        &edges,
+        &positions,
+        &midi_edges,
+        &nodes,
+        explicit,
+        &gains,
+    );
 }
 
 /// Writes Patcher MIDI edges without touching saved audio wires or node positions.
@@ -402,7 +421,9 @@ pub fn store_midi_graph(
     let nodes = patcher_midi(blob.as_deref());
     let explicit = patcher_used(blob.as_deref());
     let gains = wire_gains(blob.as_deref());
-    store_graph_and_positions(blob, &edges, &positions, midi_edges, &nodes, explicit, &gains);
+    store_graph_and_positions(
+        blob, &edges, &positions, midi_edges, &nodes, explicit, &gains,
+    );
 }
 
 /// The instrument and note effect ids a Patcher added to this chain, in the order they were added. A rack's own
@@ -419,7 +440,8 @@ pub fn patcher_midi(blob: Option<&[u8]>) -> Vec<i32> {
 
 /// Whether a module of this type is a Patcher's MIDI node: an instrument or a note effect.
 pub fn is_midi_type(type_id: u16) -> bool {
-    params::module_spec(type_id).is_some_and(|spec| matches!(spec.role, Role::NoteEffect | Role::Instrument))
+    params::module_spec(type_id)
+        .is_some_and(|spec| matches!(spec.role, Role::NoteEffect | Role::Instrument))
 }
 
 /// Records that the Patcher of FX Chain `chain` added the module `id` (an instrument or note effect), so that the
@@ -439,7 +461,15 @@ pub fn hold_patcher_midi(rack: &mut Rack, chain: i32, id: i32) {
     let midi_edges = midi_graph(blob.as_deref());
     let explicit = patcher_used(blob.as_deref());
     let gains = wire_gains(blob.as_deref());
-    store_graph_and_positions(blob, &edges, &positions, &midi_edges, &nodes, explicit, &gains);
+    store_graph_and_positions(
+        blob,
+        &edges,
+        &positions,
+        &midi_edges,
+        &nodes,
+        explicit,
+        &gains,
+    );
 }
 
 /// The direct nodes held by `chain`, treating a nested FX Chain and its own contents as one parent-graph node.
@@ -463,12 +493,18 @@ pub fn graph_members(rack: &Rack, chain: i32) -> Vec<i32> {
 /// The non-audio nodes a Patcher MIDI canvas shows: the instruments and note effects its own Add Module added
 /// ([`hold_patcher_midi`]), that are still in the rack.
 pub fn midi_nodes(rack: &Rack, chain: i32) -> Vec<i32> {
-    let Some(blob) = rack.get(chain).map(|module| module.file.custom_data.clone()) else {
+    let Some(blob) = rack
+        .get(chain)
+        .map(|module| module.file.custom_data.clone())
+    else {
         return Vec::new();
     };
     patcher_midi(blob.as_deref())
         .into_iter()
-        .filter(|id| rack.get(*id).is_some_and(|module| is_midi_type(module.type_id)))
+        .filter(|id| {
+            rack.get(*id)
+                .is_some_and(|module| is_midi_type(module.type_id))
+        })
         .collect()
 }
 
@@ -973,7 +1009,10 @@ mod tests {
         assert_eq!(held_by(&r, chain), [a]);
         // Up from under the chain's last effect: over the chain, not into it.
         assert!(r.step(b, true));
-        assert_eq!((order(&r), held_by(&r, chain)), (vec![b, chain, a], vec![a]));
+        assert_eq!(
+            (order(&r), held_by(&r, chain)),
+            (vec![b, chain, a], vec![a])
+        );
         // The top one cannot go up.
         assert!(!r.step(b, true));
         // The last one down: out of the chain, in place; then nothing under it.
@@ -987,7 +1026,10 @@ mod tests {
         let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 1), (FX[1], 0)]);
         let (a, chain, b) = (ids[0], ids[1], ids[2]);
         assert!(r.step(a, false));
-        assert_eq!((order(&r), held_by(&r, chain)), (vec![chain, b, a], vec![b]));
+        assert_eq!(
+            (order(&r), held_by(&r, chain)),
+            (vec![chain, b, a], vec![b])
+        );
         // An empty chain: a step down passes it, a step up from just under it goes in.
         let (mut r, ids) = rack(&[(FX[0], 0), (FX_CHAIN, 0)]);
         let (a, chain) = (ids[0], ids[1]);

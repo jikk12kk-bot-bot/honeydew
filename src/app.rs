@@ -2621,7 +2621,11 @@ impl HoneydewApp {
                 // A maximized Patcher window keeps the keyboard panel shown: the user's setting is remembered while it is
                 // open and put back when it closes.
                 let full = views::patcher_maximized(&self.slots.floating)
-                    || self.nav.overlays.iter().any(|o| matches!(o, Overlay::PatcherFull { .. }));
+                    || self
+                        .nav
+                        .overlays
+                        .iter()
+                        .any(|o| matches!(o, Overlay::PatcherFull { .. }));
                 match (full, self.main_screen.hidden_for_patcher) {
                     (true, None) => {
                         self.main_screen.hidden_for_patcher = Some(self.main_screen.panel_hidden);
@@ -2719,13 +2723,15 @@ impl HoneydewApp {
                         .map(|m| m.instance_id)
                 });
                 self.nav.overlays.retain_mut(|o| match o {
-                    Overlay::Patcher { channel, chain } if *channel != selected => match first_chain {
-                        Some(first) => {
-                            (*channel, *chain) = (selected, first);
-                            true
+                    Overlay::Patcher { channel, chain } if *channel != selected => {
+                        match first_chain {
+                            Some(first) => {
+                                (*channel, *chain) = (selected, first);
+                                true
+                            }
+                            None => false,
                         }
-                        None => false,
-                    },
+                    }
                     _ => true,
                 });
                 let mut app = AppCtx {
@@ -2764,7 +2770,8 @@ impl HoneydewApp {
                     Overlay::Patcher { channel, chain } => Some((*channel, *chain)),
                     _ => None,
                 });
-                let editor = patcher.is_some() || !matches!(self.nav.view, View::Playlist | View::Mixer);
+                let editor =
+                    patcher.is_some() || !matches!(self.nav.view, View::Playlist | View::Mixer);
                 let view_rect = app.regions.editor;
                 let split = &mut self.main_screen.split;
                 let step = crate::ui::anim::step(ui.ctx(), crate::ui::anim::PANEL_KEEP);
@@ -2816,11 +2823,20 @@ impl HoneydewApp {
                             navs.extend(self.slots.patcher(ui, &mut app, channel, chain, shown));
                             ui.set_clip_rect(clip);
                             // The band, shadow and close ribbon of the clip editors; the ribbon's tap closes the Patcher.
-                            let channel_color = app.song.channels.get(*app.selected).map_or(
-                                cx.theme.colors.menu_fill,
-                                |c| crate::theme::channel_color(c.hue, cx.theme),
+                            let channel_color = app
+                                .song
+                                .channels
+                                .get(*app.selected)
+                                .map_or(cx.theme.colors.menu_fill, |c| {
+                                    crate::theme::channel_color(c.hue, cx.theme)
+                                });
+                            split::band(
+                                ui.painter(),
+                                view_rect,
+                                shown.top(),
+                                channel_color.to_color32(),
+                                &metrics,
                             );
-                            split::band(ui.painter(), view_rect, shown.top(), channel_color.to_color32(), &metrics);
                             split::shadow(ui.painter(), top, &metrics);
                             let split = &mut self.main_screen.split;
                             let screen = app.regions.screen.right();
@@ -2866,7 +2882,8 @@ impl HoneydewApp {
                                     ui.set_clip_rect(clip.intersect(shown));
                                     // The mixer's channel strips are the mixer's own: with the Patcher open they are not drawn
                                     // under it.
-                                    let is_patcher = |o: &Overlay| matches!(o, Overlay::Patcher { .. });
+                                    let is_patcher =
+                                        |o: &Overlay| matches!(o, Overlay::Patcher { .. });
                                     let patcher_open = self.nav.overlays.iter().any(is_patcher);
                                     if !(view == View::Mixer && patcher_open) {
                                         navs.extend(self.slots.view(view, ui, &mut app));
@@ -2900,7 +2917,10 @@ impl HoneydewApp {
                                     ) {
                                         navs.push(Nav::Collapse);
                                         if focus::within(ui.ctx(), egui::Id::new(focus::EDITOR)) {
-                                            focus::move_to(ui.ctx(), egui::Id::new(focus::PLAYLIST));
+                                            focus::move_to(
+                                                ui.ctx(),
+                                                egui::Id::new(focus::PLAYLIST),
+                                            );
                                         }
                                     }
                                 });

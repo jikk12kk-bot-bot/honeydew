@@ -681,7 +681,15 @@ impl Slots {
         chain: i32,
         shown: egui::Rect,
     ) -> Option<Nav> {
-        rack::show_patcher(&mut self.rack, ui, app, channel, chain, &mut self.clipboard, shown)
+        rack::show_patcher(
+            &mut self.rack,
+            ui,
+            app,
+            channel,
+            chain,
+            &mut self.clipboard,
+            shown,
+        )
     }
 
     pub fn view(&mut self, view: View, ui: &mut egui::Ui, app: &mut AppCtx) -> Option<Nav> {

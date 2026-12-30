@@ -2339,12 +2339,20 @@ impl RackPanel {
         // size the scroll moves by how far that card's top moved, from its top as the last frame drew it (so a reorder's
         // landing does not count).
         let collapsed = self.swipe_select.is_some() || self.drag.is_some();
-        if let Some(id) = self.swipe_select.map(|(id, _)| id).or(self.drag.map(|d| d.id)) {
+        if let Some(id) = self
+            .swipe_select
+            .map(|(id, _)| id)
+            .or(self.drag.map(|d| d.id))
+        {
             self.collapse_pin = Some(id);
         }
         if collapsed != self.collapsed_prev {
             if let (Some(was), Some(id)) = (self.pin_top, self.collapse_pin)
-                && let Some(i) = channel.rack.modules.iter().position(|m| m.instance_id == id)
+                && let Some(i) = channel
+                    .rack
+                    .modules
+                    .iter()
+                    .position(|m| m.instance_id == id)
             {
                 let now = flow_sends(rack, 0.0, u, input, &heights, sends).cards[i].top();
                 self.scroll += (now - was) / ppp;
@@ -2451,7 +2459,10 @@ impl RackPanel {
                 continue;
             }
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
-            let nudge = self.swipe_nudge.get(&id).map_or(0.0, |(shown, _)| shown * u * ppp);
+            let nudge = self
+                .swipe_nudge
+                .get(&id)
+                .map_or(0.0, |(shown, _)| shown * u * ppp);
             let drift = nudge;
             let card = card.translate(vec2(drift, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
@@ -2460,7 +2471,15 @@ impl RackPanel {
             }
             // While a swipe or a reorder is on, every card shows minimised: the rack's layout does the same.
             let collapsed = self.swipe_select.is_some() || self.drag.is_some();
-            let edits = self.card(ui, cx, card, module, collapsed, ink, if input { 1 } else { 2 });
+            let edits = self.card(
+                ui,
+                cx,
+                card,
+                module,
+                collapsed,
+                ink,
+                if input { 1 } else { 2 },
+            );
             // A module an FX Chain holds has a bar in the channel colour down its left edge.
             if chained.contains(&id) {
                 let corner = m.u(CARD_CORNER);
@@ -2621,7 +2640,11 @@ impl RackPanel {
 
         // The pinned card's top in the layout drawn this frame, for the next frame's change of size (a gesture that began
         // in this frame pins its card now).
-        if let Some(id) = self.swipe_select.map(|(id, _)| id).or(self.drag.map(|d| d.id)) {
+        if let Some(id) = self
+            .swipe_select
+            .map(|(id, _)| id)
+            .or(self.drag.map(|d| d.id))
+        {
             self.collapse_pin = Some(id);
         }
         self.pin_top = self.collapse_pin.and_then(|id| {
@@ -2631,7 +2654,11 @@ impl RackPanel {
                     false => self.card_height_in(m, collapsed),
                 })
                 .collect();
-            let i = channel.rack.modules.iter().position(|m| m.instance_id == id)?;
+            let i = channel
+                .rack
+                .modules
+                .iter()
+                .position(|m| m.instance_id == id)?;
             Some(flow_sends(rack, 0.0, u, input, &drawn, sends).cards[i].top())
         });
         let title = self.title(&channel.name);
@@ -2743,7 +2770,10 @@ impl RackPanel {
     ) {
         let Some(mut drag) = self.drag else {
             // A swipe held in the view's top or bottom band scrolls the rack toward that edge, as a held drag does.
-            if let Some(finger) = self.swipe_select.and_then(|_| ui.input(|i| i.pointer.latest_pos())) {
+            if let Some(finger) = self
+                .swipe_select
+                .and_then(|_| ui.input(|i| i.pointer.latest_pos()))
+            {
                 self.edge_scroll(ui, cx, f, view, finger);
             }
             return;
@@ -2774,7 +2804,8 @@ impl RackPanel {
             return;
         }
         // A card released over the open Patcher is not moved in the rack: a drop there does nothing.
-        if crate::ui::views::rack::patcher_page(ui.ctx()).is_some_and(|page| page.contains(finger)) {
+        if crate::ui::views::rack::patcher_page(ui.ctx()).is_some_and(|page| page.contains(finger))
+        {
             return;
         }
         let Some(i) = rack.index_of(drag.id) else {
@@ -3688,11 +3719,16 @@ impl RackPanel {
         let header_id = base.with("header");
         // In the Patcher the name label takes no press (a node moves by its drag, and a header long press does not reorder
         // the rack): only an FX Chain node's name still takes a tap, which opens its own Patcher.
-        let in_patcher_node = self.patcher_drawing && module.type_id != honeydew_audio::fx_chain::FX_CHAIN;
+        let in_patcher_node =
+            self.patcher_drawing && module.type_id != honeydew_audio::fx_chain::FX_CHAIN;
         let mut held = ui.interact(
             name,
             header_id,
-            if in_patcher_node { Sense::hover() } else { Sense::click() },
+            if in_patcher_node {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
         );
         let header = gesture::press(ui, &mut held, m, Vec2::length);
         let double_tap = widgets::double_tap(ui, header_id, &held);
@@ -3827,14 +3863,23 @@ impl RackPanel {
         if full {
             // A Patcher card's button is an edit button: it opens the graph to edit, not a maximise.
             let patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
-            let icon = if patcher { IconId::Pencil } else { IconId::Expand };
+            let icon = if patcher {
+                IconId::Pencil
+            } else {
+                IconId::Expand
+            };
             let b = icon_button(base.with("full screen"), popout, icon);
             let pressed = widgets::button(ui, cx, &b, true).clicked();
             match patcher {
                 true => edits.open_patcher |= pressed,
                 false => edits.full = pressed,
             }
-            crate::ui::tooltip::tip(ui, popout, if patcher { "Edit" } else { "Full screen" }, None);
+            crate::ui::tooltip::tip(
+                ui,
+                popout,
+                if patcher { "Edit" } else { "Full screen" },
+                None,
+            );
         }
         let b = icon_button(base.with("menu"), menu, IconId::Menu);
         if widgets::button(ui, cx, &b, true).clicked() {
@@ -4116,7 +4161,11 @@ impl RackPanel {
                         self.selected_modules.remove(&id);
                     }
                     // Selected eases right, deselected left, and both hold until the swipe is let go.
-                    let aim = if select { SWIPE_NUDGE_U } else { -SWIPE_NUDGE_U };
+                    let aim = if select {
+                        SWIPE_NUDGE_U
+                    } else {
+                        -SWIPE_NUDGE_U
+                    };
                     self.swipe_nudge.entry(id).or_insert((0.0, 0.0)).1 = aim;
                 } else if let Some(was) = self.swipe_orig.remove(&id) {
                     if was {
@@ -4217,7 +4266,9 @@ impl RackPanel {
             midi_edges.clear();
         }
         // A chain with no saved graph is wired serially, as it plays; one whose wires were all removed shows none.
-        if audio_edges.is_empty() && !crate::song::fx_chains::patcher_used(module.file.custom_data.as_deref()) {
+        if audio_edges.is_empty()
+            && !crate::song::fx_chains::patcher_used(module.file.custom_data.as_deref())
+        {
             let mut previous = 0;
             for &id in &audio_ids {
                 audio_edges.push(FxEdge {
@@ -4366,7 +4417,10 @@ impl RackPanel {
             .chain(std::iter::once(-1))
         {
             let stored = positions.get(&id).copied().unwrap_or(pos2(0.5, 0.5));
-            let normalized = pos2(stored.x.clamp(0.0, max_x(id)), stored.y.clamp(0.0, max_y(id)));
+            let normalized = pos2(
+                stored.x.clamp(0.0, max_x(id)),
+                stored.y.clamp(0.0, max_y(id)),
+            );
             let size = size_of(id);
             nodes.push((
                 id,
@@ -4437,7 +4491,10 @@ impl RackPanel {
             // belongs to the card (a plugin's keys, its controls), not to the node. INPUT and OUTPUT are their boxes.
             let grab = match id > 0 {
                 true => {
-                    let strip = cx.m.scaled(NODE_SCALE * view_zoom).u(CARD_HEADER).max(2.0 * unit);
+                    let strip =
+                        cx.m.scaled(NODE_SCALE * view_zoom)
+                            .u(CARD_HEADER)
+                            .max(2.0 * unit);
                     let strip = strip.min(node_rect.height());
                     Rect::from_min_size(node_rect.min, vec2(node_rect.width(), strip))
                 }
@@ -4530,12 +4587,7 @@ impl RackPanel {
                 }
                 ui.ctx().request_repaint();
             }
-            crate::ui::tooltip::tip(
-                ui,
-                node_rect,
-                "Drag to move · drag a port to wire",
-                None,
-            );
+            crate::ui::tooltip::tip(ui, node_rect, "Drag to move · drag a port to wire", None);
             if body.clicked() && id > 0 && !self.patcher_long {
                 self.patcher_menu = false;
                 self.patcher_inspect = Some((card_id, id));
@@ -4617,10 +4669,7 @@ impl RackPanel {
                         (self.patcher_pick, response.interact_pointer_pos())
                     && let Some(start) = port_center(from, true)
                 {
-                    painter.line_segment(
-                        [start, pointer],
-                        Stroke::new(3.5, ink),
-                    );
+                    painter.line_segment([start, pointer], Stroke::new(3.5, ink));
                     ui.ctx().request_repaint();
                 }
                 if is_output && response.drag_stopped() {
@@ -4947,7 +4996,8 @@ impl RackPanel {
                     }
                     op => {
                         if op == "Paste" {
-                            self.patcher_place = self.patcher_paste.map(|p| (card_id, to_canvas(p)));
+                            self.patcher_place =
+                                self.patcher_paste.map(|p| (card_id, to_canvas(p)));
                         }
                         // A copy takes the wires between the selected effects with it, not only the selected wires.
                         let mut wires = selected_wires;
@@ -5094,7 +5144,14 @@ impl RackPanel {
 
     /// The card's preview of the graph: each node a small box and each wire a line, scaled into `rect` (the card's
     /// body). It paints only: it takes no touches and has no zoom.
-    fn patcher_preview(&self, ui: &Ui, cx: &UiCtx, rect: Rect, module: &ModuleInstance, ink: Color32) {
+    fn patcher_preview(
+        &self,
+        ui: &Ui,
+        cx: &UiCtx,
+        rect: Rect,
+        module: &ModuleInstance,
+        ink: Color32,
+    ) {
         use honeydew_audio::fx_chain::FxEdge;
         let blob = module.file.custom_data.as_deref();
         let ids: Vec<i32> = (self.patcher_members.get(&module.instance_id))
@@ -5110,10 +5167,16 @@ impl RackPanel {
         if audio.is_empty() && !crate::song::fx_chains::patcher_used(blob) {
             let mut previous = 0;
             for &id in ids.iter().filter(|id| !midi_ids.contains(*id)) {
-                audio.push(FxEdge { from: previous, to: id });
+                audio.push(FxEdge {
+                    from: previous,
+                    to: id,
+                });
                 previous = id;
             }
-            audio.push(FxEdge { from: previous, to: -1 });
+            audio.push(FxEdge {
+                from: previous,
+                to: -1,
+            });
         }
         let mut edges = audio;
         edges.extend(crate::song::fx_chains::midi_graph(blob));
@@ -5135,7 +5198,8 @@ impl RackPanel {
                 None => pos2(0.1 + 0.8 * i as f32 / count, 0.5),
             };
             let travel = inner.size() - size(id);
-            let top_left = inner.min + vec2(normal.x * travel.x.max(0.0), normal.y * travel.y.max(0.0));
+            let top_left =
+                inner.min + vec2(normal.x * travel.x.max(0.0), normal.y * travel.y.max(0.0));
             boxes.insert(id, Rect::from_min_size(top_left, size(id)));
         }
         let painter = ui.painter_at(ui.clip_rect().intersect(rect));
@@ -5654,15 +5718,23 @@ impl RackPanel {
                 _ => vec![id],
             };
             if selected == Some(CardAction::Cut) {
-                let modules = group.iter().filter_map(|m| channel.rack.get(*m).cloned()).collect();
+                let modules = group
+                    .iter()
+                    .filter_map(|m| channel.rack.get(*m).cloned())
+                    .collect();
                 actions.copy = Some(with_live_states(channel.id, modules));
                 for target in group {
-                    if let Outcome::ChainChanged = self.act(&mut channel.rack, target, CardAction::Delete) {
+                    if let Outcome::ChainChanged =
+                        self.act(&mut channel.rack, target, CardAction::Delete)
+                    {
                         actions.replace_song = true;
                     }
                 }
             } else if selected == Some(CardAction::Copy) && group.len() > 1 {
-                let modules = group.iter().filter_map(|m| channel.rack.get(*m).cloned()).collect();
+                let modules = group
+                    .iter()
+                    .filter_map(|m| channel.rack.get(*m).cloned())
+                    .collect();
                 actions.copy = Some(with_live_states(channel.id, modules));
             } else {
                 for target in group {

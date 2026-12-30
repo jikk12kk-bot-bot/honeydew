@@ -247,7 +247,13 @@ impl ChainState {
     /// is, 0.0 mutes it, 2.0 doubles it. A missing or non-finite strength is 1.0.
     pub fn set_graph_gains(&mut self, gains: &[f32]) {
         self.gains.clear();
-        self.gains.extend(gains.iter().map(|g| if g.is_finite() { g.clamp(0.0, 2.0) } else { 1.0 }));
+        self.gains.extend(gains.iter().map(|g| {
+            if g.is_finite() {
+                g.clamp(0.0, 2.0)
+            } else {
+                1.0
+            }
+        }));
     }
 
     /// Marks the chain silent when its saved wiring is empty ([`Self::silent`]).
@@ -345,7 +351,12 @@ impl ChainState {
         for work in &mut self.graph_work {
             work[..frames].fill(0.0);
         }
-        for (index, edge) in self.graph.iter().enumerate().filter(|(_, edge)| edge.to == id) {
+        for (index, edge) in self
+            .graph
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge.to == id)
+        {
             let gain = gain_at(&self.gains, index);
             if edge.from == 0 {
                 for (work, source) in self.graph_work.iter_mut().zip(input.iter()) {
@@ -387,7 +398,12 @@ impl ChainState {
         for side in &mut output {
             side[..frames].fill(0.0);
         }
-        for (wire, edge) in self.graph.iter().enumerate().filter(|(_, edge)| edge.to == -1) {
+        for (wire, edge) in self
+            .graph
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge.to == -1)
+        {
             let gain = gain_at(&self.gains, wire);
             if let Some(index) = self.graph_members.iter().position(|&n| n == edge.from) {
                 for (out, source) in output.iter_mut().zip(&self.graph_buffers[index]) {

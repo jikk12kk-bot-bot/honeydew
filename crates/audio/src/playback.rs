@@ -171,7 +171,11 @@ impl AudioPlayback {
         let Some(channel) = self.channels.get_mut(channel) else {
             return;
         };
-        if let Some(entry) = channel.effects.iter_mut().find(|entry| entry.id == instance_id) {
+        if let Some(entry) = channel
+            .effects
+            .iter_mut()
+            .find(|entry| entry.id == instance_id)
+        {
             entry.effect.set_fx_graph_gains(gains);
         }
     }
@@ -181,7 +185,11 @@ impl AudioPlayback {
         let Some(channel) = self.channels.get_mut(channel) else {
             return;
         };
-        if let Some(entry) = channel.effects.iter_mut().find(|entry| entry.id == instance_id) {
+        if let Some(entry) = channel
+            .effects
+            .iter_mut()
+            .find(|entry| entry.id == instance_id)
+        {
             entry.effect.set_fx_graph_silent(silent);
         }
     }
@@ -548,7 +556,9 @@ impl PlaybackChannel {
                                 let node_end = effects[node_at]
                                     .effect
                                     .chain_span()
-                                    .map_or(node_at + 1, |count| (node_at + 1 + count).min(inner.end));
+                                    .map_or(node_at + 1, |count| {
+                                        (node_at + 1 + count).min(inner.end)
+                                    });
                                 Self::latency_inner(effects, node_at..node_end)
                             }
                             None => 0,
@@ -647,7 +657,8 @@ impl PlaybackChannel {
                         && (silent || !workspaces.is_empty());
                     if valid_graph {
                         if nodes > 0 {
-                            let (workspace, nested) = workspaces.split_first_mut().expect("checked");
+                            let (workspace, nested) =
+                                workspaces.split_first_mut().expect("checked");
                             for i in 0..nodes {
                                 let id = effects[at]
                                     .effect
@@ -671,7 +682,9 @@ impl PlaybackChannel {
                                     let node_end = effects[node_at]
                                         .effect
                                         .chain_span()
-                                        .map_or(node_at + 1, |span| (node_at + 1 + span).min(inner.end));
+                                        .map_or(node_at + 1, |span| {
+                                            (node_at + 1 + span).min(inner.end)
+                                        });
                                     Self::run_inner(
                                         effects,
                                         keys,
