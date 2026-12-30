@@ -2479,8 +2479,9 @@ impl RackPanel {
             if header.tap && select_modifier && !self.selected_modules.remove(&id) {
                 self.selected_modules.insert(id);
             }
-            self.swipe_select(ui, id, card, header);
-            headers.push(Rect::from_min_size(card.min, vec2(card.width(), m.u(CARD_HEADER))));
+            let strip = Rect::from_min_size(card.min, vec2(card.width(), m.u(CARD_HEADER)));
+            self.swipe_select(ui, id, card, header, strip);
+            headers.push(strip);
             if self.selected_modules.contains(&id) {
                 ui.painter().rect_stroke(
                     card.shrink(2.0),
@@ -4041,7 +4042,7 @@ impl RackPanel {
     /// selects once it has gone a third of the card's width, and it must be more sideways than up or down. With the
     /// finger still down, the cards its finger passes get the same change, and held in the view's top or bottom band the
     /// rack scrolls toward that edge (the further in, the faster, as the reorder does).
-    fn swipe_select(&mut self, ui: &Ui, id: i32, card: Rect, header: gesture::Press) {
+    fn swipe_select(&mut self, ui: &Ui, id: i32, card: Rect, header: gesture::Press, strip: Rect) {
         let (origin, pos, down) = ui.input(|i| {
             (
                 i.pointer.press_origin(),
@@ -4066,7 +4067,8 @@ impl RackPanel {
                 let swiping = !header.long
                     && !header.held
                     && self.drag.is_none()
-                    && card.contains(origin)
+                    // Only from the title strip: a swipe on the card's body (a plugin's keys) is the card's.
+                    && strip.contains(origin)
                     && d.x.abs() > 2.0 * d.y.abs();
                 if !swiping {
                     return;
