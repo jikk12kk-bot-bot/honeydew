@@ -4440,10 +4440,16 @@ impl RackPanel {
             // The whole card is the node's grab, registered before the card is drawn: its controls win their own taps
             // (the toggle, the ⋮ menu, the mix), and a drag anywhere else on the card moves the node. INPUT and OUTPUT
             // are grabbed by their box.
-            let grab = node_rect;
-            // A touch target at least 2 U tall, whatever the zoom: a node shrunk by the zoom is still easy to grab.
-            let grab =
-                Rect::from_min_size(grab.min, vec2(grab.width(), grab.height().max(2.0 * unit)));
+            // A card's grab is its title strip only (at least 2 U tall, whatever the zoom): a drag on the card's body
+            // belongs to the card (a plugin's keys, its controls), not to the node. INPUT and OUTPUT are their boxes.
+            let grab = match id > 0 {
+                true => {
+                    let strip = cx.m.scaled(NODE_SCALE * view_zoom).u(CARD_HEADER).max(2.0 * unit);
+                    let strip = strip.min(node_rect.height());
+                    Rect::from_min_size(node_rect.min, vec2(node_rect.width(), strip))
+                }
+                false => node_rect,
+            };
             let body = ui.interact(
                 grab,
                 ui.id().with(("fx graph node", card_id, id)),
@@ -4780,6 +4786,8 @@ impl RackPanel {
                         self.patcher_menu = true;
                         self.patcher_row.hold_at(at);
                     }
+                    // A press on a card (its keys, a plugin's pad) is the card's, not the canvas's.
+                    None if nodes.iter().any(|(_, r)| r.contains(at)) => {}
                     None => {
                         // A long press on empty canvas starts the area select: a slide boxes what it touches.
                         self.patcher_sel.clear();
