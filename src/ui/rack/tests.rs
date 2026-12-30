@@ -263,9 +263,8 @@ fn copy_leaves_the_rack_and_replace_opens_the_browser_on_the_card() {
 }
 
 #[test]
-fn clear_rack_keeps_only_the_instrument() {
-    // A synth channel: note effects, effects and a module of an unregistered type (17) go, the instrument stays
-    // with its id.
+fn clear_rack_removes_every_module_the_instrument_too() {
+    // A synth channel: note effects, effects, a module of an unregistered type (17) and the instrument all go.
     assert!(
         module_spec(17).is_none() && ui_height(17).is_none(),
         "17 is unregistered"
@@ -275,8 +274,7 @@ fn clear_rack_keeps_only_the_instrument() {
         r.add(t);
     }
     assert_eq!(clear(&mut r), Outcome::ChainChanged);
-    assert_eq!(order(&r), [3]);
-    assert_eq!(r.modules[0].type_id, 0);
+    assert!(r.modules.is_empty());
     assert_eq!(r.last_instance_id, 6, "ids are never reused");
     assert_eq!(clear(&mut r), Outcome::Nothing);
     // An effects-only channel ends empty.

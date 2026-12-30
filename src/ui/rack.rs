@@ -712,10 +712,11 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
     }
 }
 
-/// `Clear Rack`: removes every module but the instruments, plugin instruments too (#149).
+/// `Clear Rack`: removes every module of the channel's own rack, instruments and plugin instruments too (the drum pads'
+/// modules are their own racks, and stay).
 pub fn clear(rack: &mut Rack) -> Outcome {
     let before = rack.modules.len();
-    rack.modules.retain(|m| is_instrument_type(m.type_id));
+    rack.modules.retain(|m| m.pad.is_some());
     if rack.modules.len() < before {
         Outcome::ChainChanged
     } else {
@@ -4740,6 +4741,8 @@ impl RackPanel {
             PatchSel::Node(id) => all_ids.contains(id),
             PatchSel::Wire(from, to) => edges.iter().any(|e| e.from == *from && e.to == *to),
         });
+        // A wire is hit within 2.5 U of it (at least 8 points), so a finger finds it.
+        let reach = (2.5 * unit).max(8.0);
         let near_wire = |pointer: Pos2| {
             edges
                 .iter()
@@ -4748,7 +4751,7 @@ impl RackPanel {
                         (Some(a), Some(b)) => {
                             let (ab, ap) = (b - a, pointer - a);
                             let t = (ap.dot(ab) / ab.length_sq().max(1.0)).clamp(0.0, 1.0);
-                            (a + ab * t).distance(pointer) <= 8.0
+                            (a + ab * t).distance(pointer) <= reach
                         }
                         _ => false,
                     },
@@ -4778,9 +4781,11 @@ impl RackPanel {
                     // A press on a card (its keys, a plugin's pad) is the card's, not the canvas's.
                     None if nodes.iter().any(|(_, r)| r.contains(at)) => {}
                     None => {
-                        // A long press on empty canvas starts the area select: a slide boxes what it touches.
+                        // A long press on empty canvas starts the area select: a slide boxes what it touches. Its row
+                        // (`Paste`, `Add module`) shows at once, anchored where the finger rests, not on release.
                         self.patcher_sel.clear();
-                        self.patcher_paste = None;
+                        self.patcher_paste = Some(at);
+                        self.patcher_row.hold_at(at);
                         self.patcher_marquee = Some((at, at));
                     }
                 }
