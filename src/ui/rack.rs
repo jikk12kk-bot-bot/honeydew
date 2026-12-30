@@ -4241,8 +4241,6 @@ impl RackPanel {
         // own edges, above it or below, are not cut off.
         let clip = ui.clip_rect();
         let painter = ui.painter_at(clip);
-        // The edit view's border: a line round the canvas, in the channel colour, so the canvas reads as a whole.
-        painter.rect_stroke(rect.shrink(2.5), 0.0, Stroke::new(5.0, ink), StrokeKind::Inside);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
         let muted = colors.text.to_color32().gamma_multiply(0.55);
@@ -4269,6 +4267,8 @@ impl RackPanel {
             rect.min + vec2(0.3 * unit, 2.0 * unit),
             rect.max - vec2(2.2 * unit, 0.3 * unit),
         );
+        // The border is the limit a node stays inside: a line round the area, in the channel colour.
+        painter.rect_stroke(area, 0.0, Stroke::new(5.0, ink), StrokeKind::Inside);
         let top = area.top();
         let travel = vec2(area.width().max(1.0), area.height().max(1.0));
         // A node's size in points at zoom 1: INPUT and OUTPUT are boxes, an effect its card.
