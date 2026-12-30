@@ -271,6 +271,51 @@ pub fn show_patcher(
     nav
 }
 
+/// Draws FX Chain `chain`'s Patcher in `shown`, the body of its floating window (0.0.31): the nodes and wires, with the
+/// window's own rack state. A Patcher window is a module window like a plugin's: it opens with its channel and closes
+/// with it, and its maximize fills the room above the keyboard.
+pub fn show_patcher_window(
+    state: &mut State,
+    ui: &mut egui::Ui,
+    app: &mut AppCtx,
+    channel: usize,
+    chain: i32,
+    clipboard: &mut Vec<ModuleInstance>,
+    shown: Rect,
+) -> Option<Nav> {
+    if !app.song.channels.get(channel).is_some_and(|c| {
+        c.rack
+            .get(chain)
+            .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+    }) {
+        return Some(Nav::Close);
+    }
+    if state.panel.patcher_page != Some(chain) {
+        state.panel.patcher_full = None;
+    }
+    state.panel.patcher_page = Some(chain);
+    // A card released over the Patcher is not moved in the rack (`rack.rs`, `patcher_page`).
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new(PATCHER_PAGE), shown));
+    state.panel.patcher_drawing = true;
+    let nav = show_in(
+        state,
+        ui,
+        app,
+        channel,
+        clipboard,
+        None,
+        Place {
+            rect: shown,
+            id: ui.id().with(("patcher window", chain)),
+            solo: None,
+            m: None,
+        },
+    );
+    state.panel.patcher_drawing = false;
+    nav
+}
+
 /// [`show`] at `place`: the whole rack, or one module alone (a floating window's, which shows no drum pad's rack).
 pub fn show_in(
     state: &mut State,
@@ -517,8 +562,10 @@ pub fn show_in(
     if let Some(module) = actions.module_sample {
         return Some(Nav::Open(Overlay::ModuleSamplePicker { channel, module }));
     }
+    // The Patcher opens in a floating module window of its own (0.0.31), as a card's `Float` does; the window's body
+    // is the Patcher's canvas ([`show_patcher_window`]).
     if let Some(chain) = actions.open_patcher {
-        return Some(Nav::Open(Overlay::Patcher { channel, chain }));
+        state.float = Some((channel_id, chain));
     }
     if let Some(at) = actions.open_browser {
         return Some(Nav::Open(Overlay::ModulesBrowser { channel, at }));

@@ -62,6 +62,8 @@ pub struct Window {
     fit_px: Option<f32>,
     /// Collapsed to its title bar (0.0.26).
     minimized: bool,
+    /// A Patcher window fills the room above the keyboard (0.0.31; its title bar's maximize toggles it).
+    maximized: bool,
     /// A Lemon editor's virtual mouse is on, and where its Left and Right buttons were moved to (their centre as a
     /// fraction of the card's view; `None`: its bottom right corner), 0.0.27.
     mouse: bool,
@@ -100,6 +102,7 @@ impl State {
             body: None,
             fit_px: None,
             minimized: false,
+            maximized: false,
             mouse: false,
             buttons: None,
             key: self.next,
@@ -168,6 +171,8 @@ struct Chrome {
     restore: bool,
     /// The virtual mouse's switch was tapped (a Lemon editor's window).
     mouse: bool,
+    /// A Patcher window's maximize was tapped (0.0.31).
+    maximize: bool,
 }
 
 /// Draws the windows over the views and the racks, takes in the card `Float` of the side rack (`main`), and passes
@@ -207,8 +212,16 @@ pub fn show(
         let Some(module) = app.song.channels[channel].rack.get(w.instance_id) else {
             continue;
         };
+        // A Patcher window (its module is an FX Chain) shows the Patcher's canvas, which takes the room it has: its
+        // natural size is most of the room, and maximized it fills the room.
+        let is_patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
+        let maximized = is_patcher && w.maximized;
+        let width = if maximized { room.width() } else { width };
         let units = w.rack.card_units(module);
-        let natural = (units * wm.u_px()).round() / ppp;
+        let natural = match is_patcher {
+            true => room.height() * OPEN_SHARE,
+            false => (units * wm.u_px()).round() / ppp,
+        };
         let lemon = crate::ui::rack::lemon_plugin(module).is_some();
         let title = format!("{} · {}", app.song.channels[channel].name, module.title());
         let hue = app.song.channels[channel].hue;
@@ -219,9 +232,17 @@ pub fn show(
             true => 0.0,
             false => w.body.unwrap_or(opening).max(wm.u(LEAST)),
         };
+        let shown_h = if maximized {
+            (room.height() - title_h).max(wm.u(LEAST))
+        } else {
+            shown_h
+        };
         let shown_h = (shown_h * ppp).round() / ppp;
-        let foot_h = if w.minimized { 0.0 } else { foot_h };
+        let foot_h = if w.minimized || maximized { 0.0 } else { foot_h };
         let size = vec2(width, title_h + shown_h + foot_h);
+        if maximized {
+            w.at = room.left_top();
+        }
         // The title bar stays on screen; it may go under the keyboard panel (0.0.28).
         let min = pos2(screen.left() - width + m.u(3.0), screen.top());
         let max = pos2(screen.right() - m.u(3.0), screen.bottom() - title_h);
@@ -251,12 +272,24 @@ pub fn show(
         // The whole title bar moves the window, its buttons too (0.0.29): they take only taps, drawn over it, so a
         // window pushed to the side with only its buttons showing still comes back.
         let drag = ui.interact(bar, id.with("title"), Sense::drag());
-        if drag.dragged() {
+        if drag.dragged() && !maximized {
             w.at += drag.drag_delta();
         }
-        let chrome = title_bar(ui, &cx, id, bar, (title.as_str(), ink, w.minimized), mouse);
+        let maximize = is_patcher.then_some(maximized);
+        let chrome = title_bar(
+            ui,
+            &cx,
+            id,
+            bar,
+            (title.as_str(), ink, w.minimized),
+            mouse,
+            maximize,
+        );
         if chrome.mouse {
             w.mouse = !w.mouse;
+        }
+        if chrome.maximize {
+            w.maximized = !w.maximized;
         }
         if chrome.close {
             close = Some(w.key);
@@ -286,7 +319,7 @@ pub fn show(
             let card_w = (COLUMN * cm.u_px()).round() / ppp;
             let card_h = (units * cm.u_px()).round() / ppp;
             // A window the card cannot fill (the room is short) takes the card's height, so no strip shows under it.
-            if w.body.is_none() && card_h < shown_h - 0.5 {
+            if !is_patcher && w.body.is_none() && card_h < shown_h - 0.5 {
                 w.body = Some(card_h);
             }
             let left = ((view.center().x - card_w / 2.0) * ppp).round() / ppp;
@@ -312,15 +345,19 @@ pub fn show(
             };
             let mut card_ui = ui.new_child(UiBuilder::new().max_rect(view));
             card_ui.set_clip_rect(view.intersect(clip));
-            nav = rack::show_in(
-                &mut w.rack,
-                &mut card_ui,
-                app,
-                channel,
-                clipboard,
-                None,
-                place,
-            );
+            nav = if is_patcher {
+                rack::show_patcher_window(
+                    &mut w.rack,
+                    &mut card_ui,
+                    app,
+                    channel,
+                    w.instance_id,
+                    clipboard,
+                    view,
+                )
+            } else {
+                rack::show_in(&mut w.rack, &mut card_ui, app, channel, clipboard, None, place)
+            };
             if let Some(pill) = pill {
                 let lc = w.rack.lemon_card(channel, w.instance_id);
                 let painter = ui.painter().with_clip_rect(view.intersect(clip));
@@ -372,7 +409,8 @@ pub fn show(
                     (1.0, 1.0),
                 ),
             ];
-            for (name, grip, (sx, sy)) in parts {
+            // A maximized Patcher window has no edges to drag: it fills the room.
+            for (name, grip, (sx, sy)) in parts.into_iter().filter(|_| !maximized) {
                 let r = ui.interact(grip, id.with(name), Sense::drag());
                 if r.hovered() || r.dragged() {
                     ctx.set_cursor_icon(match (sx != 0.0, sy != 0.0) {
@@ -438,6 +476,7 @@ fn title_bar(
     bar: Rect,
     (title, ink, minimized): (&str, Color32, bool),
     mouse: Option<bool>,
+    maximize: Option<bool>,
 ) -> Chrome {
     let wm = cx.m;
     let h = bar.height();
@@ -478,6 +517,30 @@ fn title_bar(
     }
     // The virtual mouse's switch: lit (a `text` disc, the icon in the bar's colour) while it is on.
     let mut name_end = toggle.left();
+    // A Patcher window's maximize (0.0.31): two squares while it fills the room, one square otherwise.
+    if let Some(on) = maximize {
+        let r = toggle.translate(vec2(-h, 0.0));
+        name_end = r.left();
+        let response = ui.interact(r, id.with("maximize"), Sense::click());
+        if response.hovered() {
+            ui.painter()
+                .circle_filled(r.center(), h * 0.4, Color32::from_white_alpha(40));
+        }
+        let (s, c) = (h * 0.22, r.center());
+        match on {
+            true => {
+                let back = Rect::from_center_size(c + vec2(s * 0.4, -s * 0.4), Vec2::splat(s * 1.6));
+                let front = Rect::from_center_size(c + vec2(-s * 0.4, s * 0.4), Vec2::splat(s * 1.6));
+                ui.painter().rect_stroke(back, 0.0, stroke, StrokeKind::Middle);
+                ui.painter().rect_stroke(front, 0.0, stroke, StrokeKind::Middle);
+            }
+            false => {
+                let square = Rect::from_center_size(c, Vec2::splat(s * 2.0));
+                ui.painter().rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
+            }
+        }
+        chrome.maximize = response.clicked();
+    }
     if let Some(on) = mouse {
         let r = toggle.translate(vec2(-h, 0.0));
         name_end = r.left();
