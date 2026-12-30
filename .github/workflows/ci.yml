@@ -73,23 +73,26 @@ jobs:
           cargo clippy --message-format=json --workspace --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
+            # The rendered clippy messages, gzipped and base64-encoded, go in annotations of 3800 characters (up to
+            # 10). To read them: join the parts after "CLIPGZ n/N", base64-decode, gunzip.
             python3 - <<'PY'
-          import json
+          import base64, gzip, json
+          out = []
           for line in open('/tmp/clippy.log', errors='replace'):
               try:
                   record = json.loads(line)
               except json.JSONDecodeError:
+                  out.append(line)
                   continue
-              if record.get('reason') != 'compiler-message':
-                  continue
-              message = record['message']
-              if message['level'] not in ('warning', 'error'):
-                  continue
-              span = next((s for s in message.get('spans', []) if s.get('is_primary')), {})
-              where = f"{span.get('file_name', '')}:{span.get('line_start', '')} "
-              print(f"::error::{where}{message['message']}")
-              for child in message.get('children', []):
-                  print(f"::error::{child['message']}")
+              if record.get('reason') == 'compiler-message' and record['message'].get('rendered'):
+                  out.append(record['message']['rendered'])
+          raw = gzip.compress(''.join(out).encode(), 9)
+          b = base64.b64encode(raw).decode()
+          parts = [b[i:i + 3800] for i in range(0, len(b), 3800)] or ['']
+          for n, part in enumerate(parts[:10], 1):
+              print('::error::CLIPGZ %d/%d %s' % (n, len(parts), part))
+          if len(parts) > 10:
+              print('::error::CLIPGZ has %d parts; only the first 10 fit in annotations' % len(parts))
           PY
           fi
           exit "$result"

@@ -768,6 +768,7 @@ impl HoneydewApp {
     /// - Replaced (a whole new song): starts a new undo history, turns Preview off, resets the navigation, the slots'
     ///   state but the clipboard, the clip selection and the timeline scroll (they belong to the old song), selects
     ///   the first channel after the master, stops the transport and rebuilds.
+    ///
     /// Runs `f` as one edit: the song changes it makes are one undo step, with one rebuild, at the end.
     pub(crate) fn batched(&mut self, tick: u64, f: impl FnOnce(&mut Self)) {
         let outer = std::mem::replace(&mut self.song_batch, true);

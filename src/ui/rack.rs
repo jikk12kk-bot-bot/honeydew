@@ -5113,11 +5113,11 @@ impl RackPanel {
         };
         let body = content_rect(parent_rect * ppp, self.card_height(parent), u) / ppp;
         let node_ids = crate::song::fx_chains::patcher_nodes(rack, chain);
-        let mut cards: Vec<ModuleInstance> = node_ids
+        let cards: Vec<ModuleInstance> = node_ids
             .iter()
             .filter_map(|&id| rack.get(id).cloned())
             .collect();
-        let mut graph_edits = CardEdits::default();
+        let graph_edits = CardEdits::default();
         // The card's body is a preview of the graph, as VS Code's minimap is of the code: no touches, no zoom. The edit
         // button opens the graph to edit (`Overlay::PatcherFull`).
         if let Some(module) = rack.get(chain) {
