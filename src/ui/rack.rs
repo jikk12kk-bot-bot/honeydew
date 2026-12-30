@@ -688,7 +688,7 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
         // Into and out of FX Chains at their edges, a chain with its effects (`song::fx_chains`).
         CardAction::MoveUp => chain(rack.step(instance_id, true)),
         CardAction::MoveDown => chain(rack.step(instance_id, false)),
-        CardAction::Delete => chain(rack.remove(instance_id).is_some()),
+        CardAction::Delete => chain(rack.remove_chain(instance_id).is_some()),
         CardAction::InsertAbove => Outcome::Browse(InsertAt::Above(instance_id)),
         CardAction::InsertBelow => Outcome::Browse(InsertAt::Below(instance_id)),
         CardAction::Replace => Outcome::Browse(InsertAt::Replace(instance_id)),

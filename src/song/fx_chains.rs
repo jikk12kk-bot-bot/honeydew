@@ -793,6 +793,30 @@ impl Rack {
         Some(module)
     }
 
+    /// Deletes Patcher (FX Chain) `id` with everything it holds: the effects after it that it holds, nested chains and
+    /// their contents included. A Patcher is not one-way processing, so its inside goes with it. Any other module is
+    /// removed as [`Rack::remove`] does. `None` when absent.
+    pub fn remove_chain(&mut self, instance_id: i32) -> Option<ModuleInstance> {
+        let module = self.get(instance_id)?;
+        if module.type_id != FX_CHAIN {
+            return self.remove(instance_id);
+        }
+        let pad = module.pad;
+        let fx = self.effects(pad);
+        let at = fx.iter().position(|m| m.instance_id == instance_id)?;
+        let end = (at + 1 + holds(fx[at])).min(fx.len());
+        let mut gone: Vec<i32> = fx[at + 1..end].iter().map(|m| m.instance_id).collect();
+        gone.push(instance_id);
+        let mut removed = None;
+        for id in gone {
+            let module = self.remove(id);
+            if id == instance_id {
+                removed = module;
+            }
+        }
+        removed
+    }
+
     /// `Move up` (`up`) or `Move down` of module `id` in its own rack, a chain with the effects it holds: a step into or
     /// out of a chain at its edges, else a swap with the module past it (module doc). False when it is first (last)
     /// there, held by no chain it could leave, or absent.
