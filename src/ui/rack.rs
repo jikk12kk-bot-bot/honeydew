@@ -493,6 +493,15 @@ enum PortKind {
 
 /// A canvas node's ports as (input, output) kinds. INPUT (0) is a source of both kinds; OUTPUT (-1) takes audio. A
 /// note effect takes and gives MIDI; an instrument takes MIDI and gives audio; an audio effect takes and gives audio.
+/// A wire's opacity from its strength (`gains`, as [`crate::song::fx_chains::wire_gains`]): 100 % and up is solid, and
+/// a weaker wire fades, but never below 15 % so it stays findable and selectable. A wire never set is solid.
+fn wire_opacity(gains: &[(i32, i32, f32)], from: i32, to: i32) -> f32 {
+    gains
+        .iter()
+        .find(|(f, t, _)| (*f, *t) == (from, to))
+        .map_or(1.0, |(_, _, gain)| gain.clamp(0.15, 1.0))
+}
+
 fn port_kinds(id: i32, is_midi: bool, is_instrument: bool) -> (PortKind, PortKind) {
     match id {
         0 => (PortKind::Either, PortKind::Either),
@@ -4443,6 +4452,8 @@ impl RackPanel {
             .copied()
             .filter(|&inst| port_center(inst, true).is_some())
             .min();
+        // A wire's opacity follows its strength (`wire_opacity`); a MIDI wire and a selected one stay solid.
+        let gains = crate::song::fx_chains::wire_gains(module.file.custom_data.as_deref());
         for edge in &edges {
             let from = match instrument_out {
                 Some(inst) if edge.from == 0 && wire_midi(edge.from, edge.to) != Some(true) => inst,
@@ -4461,7 +4472,7 @@ impl RackPanel {
                 } else if wire_midi(edge.from, edge.to) == Some(true) {
                     midi_color
                 } else {
-                    muted
+                    muted.gamma_multiply(wire_opacity(&gains, edge.from, edge.to))
                 };
                 painter.line_segment([a, tip], Stroke::new(3.5, wire));
                 painter.add(Shape::convex_polygon(
@@ -5065,7 +5076,11 @@ impl RackPanel {
                 pos2(rect.center().x, rect.bottom() - 1.4 * unit),
                 vec2(width, 1.6 * unit),
             );
-            let control = widgets::Control::new(slider_id, cell, "Strength", ink, 0.5);
+            // The number over the thumb: the strength in percent.
+            let control = widgets::Control {
+                value_above: Some(eframe::egui::Align::Center),
+                ..widgets::Control::new(slider_id, cell, "Strength", ink, 0.5)
+            };
             let response = widgets::h_slider(ui, cx, &control, &mut value, |v| {
                 format!("{:.0}%", v * 200.0)
             });
@@ -5196,11 +5211,14 @@ impl RackPanel {
         let painter = ui.painter_at(ui.clip_rect().intersect(rect));
         // Thin lines: a wire and a box's outline are a fraction of a U, so a small box stays a box.
         let line = Stroke::new(0.08 * unit, ink);
+        let gains = crate::song::fx_chains::wire_gains(blob);
         for edge in &edges {
             let (Some(from), Some(to)) = (boxes.get(&edge.from), boxes.get(&edge.to)) else {
                 continue;
             };
-            painter.line_segment([from.right_center(), to.left_center()], line);
+            let opacity = wire_opacity(&gains, edge.from, edge.to);
+            let stroke = Stroke::new(line.width, ink.gamma_multiply(opacity));
+            painter.line_segment([from.right_center(), to.left_center()], stroke);
         }
         for (id, node) in &boxes {
             if *id == 0 || *id == -1 || ids.contains(id) {
