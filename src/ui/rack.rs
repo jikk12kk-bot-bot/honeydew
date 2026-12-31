@@ -528,7 +528,12 @@ fn segment_hits(a: Pos2, b: Pos2, rect: Rect) -> bool {
     if rect.contains(a) || rect.contains(b) {
         return true;
     }
-    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ];
     let side = |p: Pos2, q: Pos2, r: Pos2| (q - p).x * (r - p).y - (q - p).y * (r - p).x;
     (0..4).any(|i| {
         let (c, d) = (corners[i], corners[(i + 1) % 4]);
@@ -5114,10 +5119,8 @@ impl RackPanel {
             // The zoom controls' row (`bar` below) ends 5.5 U from the canvas's left edge.
             let left = rect.left() + 6.0 * unit;
             let width = (rect.right() - 0.4 * unit - left).clamp(4.0 * unit, 14.0 * unit);
-            let cell = Rect::from_min_size(
-                pos2(left, keys_top - 1.75 * unit),
-                vec2(width, 1.6 * unit),
-            );
+            let cell =
+                Rect::from_min_size(pos2(left, keys_top - 1.75 * unit), vec2(width, 1.6 * unit));
             // The number over the thumb: the strength in percent.
             let control = widgets::Control {
                 value_above: Some(eframe::egui::Align::Center),
