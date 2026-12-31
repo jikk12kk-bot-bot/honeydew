@@ -1991,6 +1991,8 @@ pub struct RackPanel {
     chain_numbers: HashMap<i32, usize>,
     /// First output endpoint picked while drawing a Patcher wire.
     patcher_pick: Option<i32>,
+    /// A wire is being dragged from `patcher_pick`: its line follows the pointer, and its release wires or opens the menu.
+    patcher_wiring: bool,
     /// The module node currently being moved on the canvas.
     patcher_drag: Option<i32>,
     /// The Patcher's Snap is off: a node dropped on the canvas stays where it is. On by default, as the editors'.
@@ -4525,6 +4527,18 @@ impl RackPanel {
         }
         let mut requested_wire = None;
         let card_id = module.instance_id;
+        // Each output port's touch zone (as its own widget's, below): a drag that starts in one is that port's wire,
+        // whichever card's widget egui gave the press (a card drawn later can overlap the port).
+        let out_zones: Vec<(i32, Rect)> = nodes
+            .iter()
+            .filter(|(id, _)| *id != -1)
+            .filter_map(|&(id, _)| {
+                let at = port_center(id, true)?;
+                let radius = 0.36 * unit;
+                let hit = if id <= 0 { 4.0 * radius } else { (4.0 * radius).max(2.4 * unit) };
+                Some((id, Rect::from_center_size(at, vec2(hit, hit))))
+            })
+            .collect();
         for (id, node_rect) in nodes.iter().copied() {
             let selected =
                 self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
@@ -4640,8 +4654,18 @@ impl RackPanel {
             // move by their dots. Selection is by area or the card's Select module.
             if body.drag_started() {
                 self.patcher_menu = false;
-                self.patcher_drag = Some(id);
-                self.patcher_pick = None;
+                let press = ui.input(|input| input.pointer.press_origin());
+                match press.and_then(|at| out_zones.iter().find(|(_, zone)| zone.contains(at))) {
+                    // A press on an output port is that port's wire, though egui gave the press to this card.
+                    Some(&(port, _)) => {
+                        self.patcher_pick = Some(port);
+                        self.patcher_wiring = true;
+                    }
+                    None => {
+                        self.patcher_drag = Some(id);
+                        self.patcher_pick = None;
+                    }
+                }
             }
             // The moved nodes follow the finger by their own movement, so they stay under it at any zoom and pan.
             if self.patcher_drag == Some(id) && body.dragged() {
@@ -4706,51 +4730,7 @@ impl RackPanel {
                 );
                 if is_output && response.drag_started() {
                     self.patcher_pick = Some(id);
-                }
-                if is_output
-                    && response.dragged()
-                    && let (Some(from), Some(pointer)) =
-                        (self.patcher_pick, response.interact_pointer_pos())
-                    && let Some(start) = port_center(from, true)
-                {
-                    painter.line_segment([start, pointer], Stroke::new(3.5, ink));
-                    ui.ctx().request_repaint();
-                }
-                if is_output && response.drag_stopped() {
-                    let from = self.patcher_pick.take();
-                    // The input port nearest the release, within reach: a wire never lands on a port further off.
-                    let reach = (1.6 * unit).max(port_radius * 1.5);
-                    let to = ui
-                        .input(|input| input.pointer.interact_pos())
-                        .and_then(|pointer| {
-                            nodes
-                                .iter()
-                                .filter(|(node, _)| *node != 0)
-                                .filter_map(|(node, _)| {
-                                    port_center(*node, false)
-                                        .map(|target| (*node, target.distance(pointer)))
-                                })
-                                .filter(|(_, distance)| *distance <= reach)
-                                .min_by(|a, b| a.1.total_cmp(&b.1))
-                                .map(|(node, _)| node)
-                        });
-                    // A wire dropped in empty canvas opens `Paste` or `Add module` where it was let go.
-                    if from.is_some()
-                        && to.is_none()
-                        && let Some(pointer) = ui.input(|input| input.pointer.interact_pos())
-                        && !nodes.iter().any(|(_, r)| r.contains(pointer))
-                    {
-                        self.patcher_sel.clear();
-                        self.patcher_menu = false;
-                        self.patcher_paste = Some(pointer);
-                        self.patcher_drop = true;
-                        // The row shows at once where the wire was let go, as a long press's does (not left to the
-                        // press and release tracking, which a canvas that is still settling after the page opens resets).
-                        self.patcher_row.hold_at(pointer);
-                    }
-                    if let (Some(from), Some(to)) = (from, to) {
-                        requested_wire = Some((from, to));
-                    }
+                    self.patcher_wiring = true;
                 }
                 if is_output && response.clicked() {
                     if let Some(from) = self.patcher_pick.take() {
@@ -4898,6 +4878,52 @@ impl RackPanel {
                         self.patcher_paste = None;
                         self.patcher_drop = false;
                     }
+                }
+            }
+        }
+        // A wire drag: its line follows the pointer, and its release wires or opens the menu. Here, not on a port's
+        // widget, so a drag egui gave to a card still wires.
+        if self.patcher_wiring {
+            if let Some(at) = ui.input(|input| input.pointer.interact_pos())
+                && let Some(start) = self.patcher_pick.and_then(|from| port_center(from, true))
+            {
+                painter.line_segment([start, at], Stroke::new(3.5, ink));
+            }
+            if ui.input(|input| input.pointer.primary_down()) {
+                ui.ctx().request_repaint();
+            } else {
+                self.patcher_wiring = false;
+                let from = self.patcher_pick.take();
+                let pointer = ui.input(|input| input.pointer.interact_pos());
+                // The input port nearest the release, within reach: a wire never lands on a port further off.
+                let reach = (1.6 * unit).max(0.36 * unit * 1.5);
+                let to = pointer.and_then(|pointer| {
+                    nodes
+                        .iter()
+                        .filter(|(node, _)| *node != 0)
+                        .filter_map(|(node, _)| {
+                            port_center(*node, false)
+                                .map(|target| (*node, target.distance(pointer)))
+                        })
+                        .filter(|(_, distance)| *distance <= reach)
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(node, _)| node)
+                });
+                // A wire dropped in empty canvas opens `Paste` or `Add module` where it was let go.
+                if from.is_some()
+                    && to.is_none()
+                    && let Some(pointer) = pointer
+                    && !nodes.iter().any(|(_, r)| r.contains(pointer))
+                {
+                    self.patcher_sel.clear();
+                    self.patcher_menu = false;
+                    self.patcher_paste = Some(pointer);
+                    self.patcher_drop = true;
+                    // The row shows at once where the wire was let go, as a long press's does.
+                    self.patcher_row.hold_at(pointer);
+                }
+                if let (Some(from), Some(to)) = (from, to) {
+                    requested_wire = Some((from, to));
                 }
             }
         }
