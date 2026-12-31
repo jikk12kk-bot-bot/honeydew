@@ -2627,18 +2627,17 @@ impl HoneydewApp {
                         .overlays
                         .iter()
                         .any(|o| matches!(o, Overlay::PatcherFull { .. }));
+                // The keyboard shows as the Patcher opens; the ↘ hide then holds for the rest of the Patcher.
                 match (full, self.main_screen.hidden_for_patcher) {
                     (true, None) => {
                         self.main_screen.hidden_for_patcher = Some(self.main_screen.panel_hidden);
+                        self.main_screen.panel_hidden = false;
                     }
                     (false, Some(was)) => {
                         self.main_screen.panel_hidden = was;
                         self.main_screen.hidden_for_patcher = None;
                     }
                     _ => {}
-                }
-                if full {
-                    self.main_screen.panel_hidden = false;
                 }
                 self.main_screen.patcher_edit = full;
                 let (mut regions, strip) = panel::panel_layout(

@@ -522,6 +522,24 @@ fn wire_kind(out: PortKind, input: PortKind) -> Option<bool> {
     }
 }
 
+/// Whether the segment from `a` to `b` touches `rect`: an end inside it, or the segment crossing one of its sides. A
+/// wire's area select is its line, not its bounding box.
+fn segment_hits(a: Pos2, b: Pos2, rect: Rect) -> bool {
+    if rect.contains(a) || rect.contains(b) {
+        return true;
+    }
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    let side = |p: Pos2, q: Pos2, r: Pos2| (q - p).x * (r - p).y - (q - p).y * (r - p).x;
+    (0..4).any(|i| {
+        let (c, d) = (corners[i], corners[(i + 1) % 4]);
+        side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
+    })
+}
+
+/// A patcher port's colour by side: an input is white, an output orange.
+const PORT_INPUT: Color32 = Color32::WHITE;
+const PORT_OUTPUT: Color32 = Color32::from_rgb(255, 140, 0);
+
 /// Draws a port of `kind` at `at`, radius `r`: a triangle pointing right (into the node on an input, out of it on an
 /// output), a square, or a circle.
 fn draw_port(painter: &Painter, at: Pos2, r: f32, kind: PortKind, color: Color32) {
@@ -4041,7 +4059,7 @@ impl RackPanel {
     ) -> bool {
         let rack = &mut channel.rack;
         match request.op {
-            "Copy" | "Clone" => {
+            "Copy" | "Clone" | "Cut" => {
                 let mut nodes = request.nodes.clone();
                 nodes.retain(|&id| is_audio_effect(rack, id));
                 nodes.sort_by_key(|&id| rack.index_of(id));
@@ -4056,14 +4074,28 @@ impl RackPanel {
                     .copied()
                     .filter(|(from, to)| nodes.contains(from) && nodes.contains(to))
                     .collect();
-                if request.op == "Copy" {
-                    self.patcher_clip = copies;
-                    self.patcher_clip_wires = wires;
-                    false
-                } else {
-                    paste_graph(rack, chain, &copies, &wires);
-                    self.patcher_sel.clear();
-                    true
+                if request.op == "Copy" || request.op == "Cut" {
+                    self.patcher_clip = copies.clone();
+                    self.patcher_clip_wires = wires.clone();
+                }
+                match request.op {
+                    "Copy" => false,
+                    // A cut is the copy, then the selected cards and wires go.
+                    "Cut" => {
+                        crate::song::fx_chains::delete_nodes(
+                            rack,
+                            chain,
+                            &request.nodes,
+                            &request.wires,
+                        );
+                        self.patcher_sel.clear();
+                        true
+                    }
+                    _ => {
+                        paste_graph(rack, chain, &copies, &wires);
+                        self.patcher_sel.clear();
+                        true
+                    }
                 }
             }
             "Delete" => {
@@ -4561,20 +4593,16 @@ impl RackPanel {
             }
             let in_port = pos2(node_rect.left(), node_rect.center().y);
             let out_port = pos2(node_rect.right(), node_rect.center().y);
-            // A triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT); the colour follows
-            // the port's kind, MIDI in the text colour and audio in the accent.
+            // A triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT). The colour follows the
+            // side: an input is white, an output orange, so a port's direction reads at a glance.
             let (in_kind, out_kind) = kinds(id);
             let in_kind = if id == -1 { PortKind::Either } else { in_kind };
             let out_kind = if id == 0 { PortKind::Either } else { out_kind };
-            let color = |kind: PortKind| match kind {
-                PortKind::Midi => midi_color,
-                _ => accent,
-            };
             if id != 0 {
-                draw_port(&painter, in_port, port_radius, in_kind, color(in_kind));
+                draw_port(&painter, in_port, port_radius, in_kind, PORT_INPUT);
             }
             if id != -1 {
-                draw_port(&painter, out_port, port_radius, out_kind, color(out_kind));
+                draw_port(&painter, out_port, port_radius, out_kind, PORT_OUTPUT);
             }
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
             let now = ui.input(|input| input.time);
@@ -4594,9 +4622,9 @@ impl RackPanel {
                 ui.ctx().request_repaint();
             }
             crate::ui::tooltip::tip(ui, node_rect, "Drag to move · drag a port to wire", None);
+            // A tap on a card selects nothing and opens nothing: selection is by area or a long press's menu.
             if body.clicked() && id > 0 && !self.patcher_long {
                 self.patcher_menu = false;
-                self.patcher_inspect = Some((card_id, id));
             }
             // A drag moves its card anywhere on the page, without selecting it; the empty canvas pans. INPUT and OUTPUT
             // move by their dots. Selection is by area or the card's Select module.
@@ -4726,8 +4754,6 @@ impl RackPanel {
                 }
             }
         }
-        // The zoom in figures: − and + step it, and a tap on the figure resets it to 100 %. Drawn last, so no node
-        // under them takes their taps. Each step keeps the canvas's centre in place.
         // The bar sits just above the keyboard's top, which the edit view reports each frame (`views/mod.rs`); pulled
         // down past the canvas's bottom, it stays at the canvas's bottom.
         let keys_top = ui
@@ -4735,6 +4761,8 @@ impl RackPanel {
             .data(|d| d.get_temp::<f32>(Id::new(PATCHER_KEYS_TOP)))
             .unwrap_or(rect.bottom())
             .min(rect.bottom());
+        // The zoom in figures: − and + step it, and a tap on the figure resets it to 100 %. Drawn last, so no node
+        // under them takes their taps. Each step keeps the canvas's centre in place.
         let bar = |x: f32, w: f32| {
             Rect::from_min_size(pos2(x, keys_top - 1.5 * unit), vec2(w, 1.1 * unit))
         };
@@ -4792,22 +4820,21 @@ impl RackPanel {
             PatchSel::Node(id) => all_ids.contains(id),
             PatchSel::Wire(from, to) => edges.iter().any(|e| e.from == *from && e.to == *to),
         });
-        // A wire is hit within 2.5 U of it (at least 8 points), so a finger finds it.
-        let reach = (2.5 * unit).max(8.0);
+        // A wire is the straight segment its ports draw: the nearest one within reach, measured from the segment itself
+        // (not its box), so a press on a wire picks that wire and not its neighbour.
+        let reach = (1.0 * unit).max(8.0);
         let near_wire = |pointer: Pos2| {
             edges
                 .iter()
-                .find(
-                    |edge| match (port_center(edge.from, true), port_center(edge.to, false)) {
-                        (Some(a), Some(b)) => {
-                            let (ab, ap) = (b - a, pointer - a);
-                            let t = (ap.dot(ab) / ab.length_sq().max(1.0)).clamp(0.0, 1.0);
-                            (a + ab * t).distance(pointer) <= reach
-                        }
-                        _ => false,
-                    },
-                )
-                .map(|edge| PatchSel::Wire(edge.from, edge.to))
+                .filter_map(|edge| {
+                    let (a, b) = port_center(edge.from, true).zip(port_center(edge.to, false))?;
+                    let (ab, ap) = (b - a, pointer - a);
+                    let t = (ap.dot(ab) / ab.length_sq().max(1.0)).clamp(0.0, 1.0);
+                    let distance = (a + ab * t).distance(pointer);
+                    (distance <= reach).then_some((distance, edge))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, edge)| PatchSel::Wire(edge.from, edge.to))
         };
         let down = background.is_pointer_button_down_on();
         let pointer = ui.input(|input| input.pointer.interact_pos());
@@ -4875,7 +4902,7 @@ impl RackPanel {
             for edge in &edges {
                 let ends = port_center(edge.from, true).zip(port_center(edge.to, false));
                 if let Some((a, b)) = ends
-                    && Rect::from_two_pos(a, b).intersects(region)
+                    && segment_hits(a, b, region)
                 {
                     picked.push(PatchSel::Wire(edge.from, edge.to));
                 }
@@ -4883,11 +4910,18 @@ impl RackPanel {
             self.patcher_sel = picked;
             self.patcher_marquee = Some((from, to));
             crate::ui::clips::paint_marquee(&painter, region, cx);
+            // A drag that has started is an area select: the long press's menu goes, and its release opens none.
+            let dragged = from.distance(to) > 8.0;
+            if dragged {
+                self.patcher_paste = None;
+                self.patcher_drop = false;
+                self.patcher_menu = false;
+            }
             if down {
                 ui.ctx().request_repaint();
             } else {
                 self.patcher_marquee = None;
-                if self.patcher_sel.is_empty() {
+                if self.patcher_sel.is_empty() && !dragged {
                     self.patcher_paste = Some(to);
                     self.patcher_drop = false;
                 }
@@ -4960,8 +4994,10 @@ impl RackPanel {
                 1 => vec!["Add module", "Delete"],
                 _ => vec!["Delete"],
             }
+        } else if self.patcher_clip.is_empty() {
+            vec!["Copy", "Cut", "Delete"]
         } else {
-            vec!["Copy", "Delete", "Clone"]
+            vec!["Copy", "Cut", "Paste", "Delete"]
         };
         if labels.is_empty() {
             self.patcher_row.hide();
@@ -4997,6 +5033,9 @@ impl RackPanel {
                     "Add module" => {
                         self.patcher_place = self.patcher_paste.map(|p| (card_id, to_canvas(p)));
                         self.patcher_insert = Some(InsertAt::Into(card_id));
+                        // The menu is spent: it does not stay up once the browser is open.
+                        self.patcher_paste = None;
+                        self.patcher_drop = false;
                     }
                     "Select All" => {
                         self.patcher_paste = None;
@@ -5011,10 +5050,12 @@ impl RackPanel {
                         if op == "Paste" {
                             self.patcher_place =
                                 self.patcher_paste.map(|p| (card_id, to_canvas(p)));
+                            self.patcher_paste = None;
+                            self.patcher_drop = false;
                         }
                         // A copy takes the wires between the selected effects with it, not only the selected wires.
                         let mut wires = selected_wires;
-                        if op == "Copy" || op == "Clone" {
+                        if op == "Copy" || op == "Clone" || op == "Cut" {
                             for edge in &edges {
                                 let pair = (edge.from, edge.to);
                                 if selected_nodes.contains(&edge.from)
@@ -5058,8 +5099,8 @@ impl RackPanel {
                 muted,
             );
         }
-        // A selected wire's strength: with exactly one wire selected, a slider over the canvas's bottom edge (0–200 %,
-        // 100 % at its middle). It drags freely; release makes the one undo step.
+        // A selected wire's strength: with exactly one wire selected, a slider in the zoom bar's row above the keyboard
+        // (0–200 %, 100 % at its middle), right of the zoom figures. It drags freely; release makes the one undo step.
         if let [PatchSel::Wire(from, to)] = self.patcher_sel.as_slice() {
             let (from, to) = (*from, *to);
             let slider_id = Id::new(("patcher wire strength", module.instance_id, from, to));
@@ -5070,9 +5111,11 @@ impl RackPanel {
             let mut value = ui
                 .data(|d| d.get_temp::<f32>(slider_id))
                 .unwrap_or(saved / 2.0);
-            let width = (rect.width() * 0.6).min(14.0 * unit);
-            let cell = Rect::from_center_size(
-                pos2(rect.center().x, rect.bottom() - 1.4 * unit),
+            // The zoom controls' row (`bar` below) ends 5.5 U from the canvas's left edge.
+            let left = rect.left() + 6.0 * unit;
+            let width = (rect.right() - 0.4 * unit - left).clamp(4.0 * unit, 14.0 * unit);
+            let cell = Rect::from_min_size(
+                pos2(left, keys_top - 1.75 * unit),
                 vec2(width, 1.6 * unit),
             );
             // The number over the thumb: the strength in percent.

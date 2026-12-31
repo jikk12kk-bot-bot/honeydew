@@ -336,7 +336,7 @@ pub fn show_patcher_full(
     }
     let m = app.cx.m;
     let x = Rect::from_min_size(
-        pos2(shown.right() - m.u(1.5), shown.top()),
+        pos2(shown.right() - m.u(3.9), shown.top()),
         vec2(m.u(1.5), m.u(1.5)),
     );
     let cx = crate::ui::UiCtx {
