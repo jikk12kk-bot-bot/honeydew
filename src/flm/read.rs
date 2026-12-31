@@ -1759,7 +1759,9 @@ mod patcher_blob_tests {
     /// A Patcher's wiring blob is accepted when it is saved and read back, whatever its length.
     #[test]
     fn a_patcher_blob_passes_the_saved_check() {
-        assert!(check_cstm(honeydew_audio::fx_chain::FX_CHAIN, b"", "RMOd/CSTM").is_ok());
-        assert!(check_cstm(honeydew_audio::fx_chain::FX_CHAIN, &[1, 2, 3, 4, 5, 6], "RMOd/CSTM").is_ok());
+        let patcher = honeydew_audio::fx_chain::FX_CHAIN;
+        assert!(check_cstm(patcher, b"", "RMOd/CSTM").is_ok());
+        let patcher = honeydew_audio::fx_chain::FX_CHAIN;
+        assert!(check_cstm(patcher, &[1, 2, 3, 4, 5, 6], "RMOd/CSTM").is_ok());
     }
 }
