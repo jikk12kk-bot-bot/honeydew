@@ -2943,12 +2943,9 @@ impl HoneydewApp {
                     .then(|| regions.transport.union(regions.keyboard));
                 views::displayer::chrome_starts(&mut self.slots.displayer, ui, panel);
                 // A full-page Patcher is drawn first, so the keyboard and transport lie over it.
-                let under_chrome = self.slots.patcher_under_chrome(
-                    &mut self.nav.overlays,
-                    ui,
-                    &mut app,
-                    escape,
-                );
+                let under_chrome =
+                    self.slots
+                        .patcher_under_chrome(&mut self.nav.overlays, ui, &mut app, escape);
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
                 views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
