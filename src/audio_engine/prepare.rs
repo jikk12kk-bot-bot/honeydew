@@ -261,20 +261,14 @@ fn notes(
     if kit.is_some_and(|kit| !kit.slots.is_empty()) {
         note_actions(&input, KIT, channel, sample_rate, tempo_bpm, actions)?;
     }
-    let midi_edges = song.channels[channel]
-        .rack
-        .chains_held()
-        .into_iter()
-        .find_map(|(chain, _)| {
-            let module = song.channels[channel].rack.get(chain)?;
-            let blob = module.file.custom_data.as_deref();
-            let edges = crate::song::fx_chains::midi_graph(blob);
-            // A Patcher takes MIDI only along its MIDI wires: with none (saved or not), no note reaches its chain.
-            let patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
-            (patcher || !edges.is_empty() || crate::song::fx_chains::patcher_used(blob))
-                .then_some(edges)
-        });
-    if let Some(edges) = midi_edges {
+    // Each Patcher's MIDI graph routes its own notes to its own nodes, and takes MIDI only along its MIDI wires: with
+    // none (saved or not), no note reaches its nodes. The channel's rack below takes the rest.
+    let owned = crate::song::fx_chains::owned_midi_nodes(&song.channels[channel].rack);
+    for (chain, _) in song.channels[channel].rack.chains_held() {
+        let Some(module) = song.channels[channel].rack.get(chain) else {
+            continue;
+        };
+        let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
         route_midi(
             song,
             channel,
@@ -287,12 +281,14 @@ fn notes(
             actions,
             traces,
         )?;
-        return Ok(());
     }
     let mut effects = Vec::new();
     // The list after the first `stage.0` note effects.
     let mut stage = (usize::MAX, Vec::new());
     for module in song.channels[channel].rack.chain(None) {
+        if owned.contains(&module.instance_id) {
+            continue;
+        }
         if (47..=51).contains(&module.type_id) {
             effects.push(note_effect(song, channel, module, end_beat)?);
             continue;

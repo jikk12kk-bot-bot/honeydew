@@ -131,6 +131,9 @@ pub struct InstrumentModule {
     /// What the host built it from besides its params (its type and the data it was built with), 0 by default: an
     /// engine built after an edit takes over a running module only when this matches.
     pub origin: u64,
+    /// A Patcher's Add node added it (its MIDI graph owns it): it renders into that graph only, never into the
+    /// channel's audio.
+    pub patcher: bool,
 }
 
 impl InstrumentModule {
@@ -147,6 +150,7 @@ impl InstrumentModule {
             learning: false,
             effects_above: 0,
             origin: 0,
+            patcher: false,
         }
     }
 

@@ -518,6 +518,12 @@ pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
             rack.modules.len()
         }
     });
+    // A module that is not an audio effect stays outside every FX Chain's span: it goes after the span it lands in.
+    let index = if crate::song::fx_chains::audio_effect(type_id) {
+        index
+    } else {
+        outside_spans(rack, index)
+    };
     let id = rack.insert(index, type_id);
     rack.join_chains(held, id, joins);
     // A Patcher's Add node of an instrument or note effect is the Patcher's own; the rack's Add Module is not.
@@ -533,6 +539,28 @@ pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
         new_seed(&mut module.params);
     }
     id
+}
+
+/// `index`, moved past every FX Chain whose span it lies inside (after the chain's last held module), so that the
+/// module there is not one the chain holds.
+fn outside_spans(rack: &Rack, index: usize) -> usize {
+    let mut at = index;
+    for module in rack
+        .modules
+        .iter()
+        .filter(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+    {
+        let (Some(start), Some(end)) = (
+            rack.index_of(module.instance_id),
+            rack.chain_end(module.instance_id),
+        ) else {
+            continue;
+        };
+        if start < at && at <= end {
+            at = end + 1;
+        }
+    }
+    at
 }
 
 /// A Humanizer's params with a fresh random seed (its `Seed`, param 15).

@@ -43,11 +43,15 @@ pub(super) fn build(
     let end_beat = song_end_beat(song)?;
     let mut effects = Vec::new();
     let mut stages = vec![0; instruments.len()];
+    let owned = crate::song::fx_chains::owned_midi_nodes(&song.channels[channel].rack);
     let silent: Vec<bool> = instruments
         .iter()
         .map(|(id, _)| unwired(song, channel, *id))
         .collect();
     for module in song.channels[channel].rack.chain(None) {
+        if owned.contains(&module.instance_id) {
+            continue;
+        }
         if (47..=51).contains(&module.type_id) {
             effects.push(note_effect(song, channel, module, end_beat)?);
         } else if let Some(at) = instruments

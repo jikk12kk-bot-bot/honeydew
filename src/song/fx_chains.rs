@@ -206,9 +206,30 @@ fn serial_edges(members: &[i32]) -> Vec<honeydew_audio::fx_chain::FxEdge> {
     edges
 }
 
+/// The MIDI nodes of every Patcher of `rack` (the instruments and note effects their Add nodes added): the nodes a
+/// Patcher's MIDI graph routes, which are the Patcher's own rather than the channel's.
+pub fn owned_midi_nodes(rack: &Rack) -> Vec<i32> {
+    rack.chains_held()
+        .into_iter()
+        .flat_map(|(chain, _)| midi_nodes(rack, chain))
+        .collect()
+}
+
+/// The audio nodes of FX Chain `chain`: its held audio effects ([`graph_members`]) and the instruments its Add node
+/// added, whose audio out is a node of its graph.
+pub fn audio_nodes(rack: &Rack, chain: i32) -> Vec<i32> {
+    let mut nodes = graph_members(rack, chain);
+    nodes.extend(midi_nodes(rack, chain).into_iter().filter(|id| {
+        rack.get(*id).is_some_and(|module| {
+            params::module_spec(module.type_id).is_some_and(|spec| spec.role == Role::Instrument)
+        })
+    }));
+    nodes
+}
+
 /// The audio wiring of FX Chain `chain`: its saved graph, or its serial one when none is saved or it is stale.
 pub fn audio_edges(rack: &Rack, chain: i32) -> Vec<honeydew_audio::fx_chain::FxEdge> {
-    let members = graph_members(rack, chain);
+    let members = audio_nodes(rack, chain);
     let blob = rack.get(chain).and_then(|m| m.file.custom_data.as_deref());
     let edges = graph(blob);
     let valid = edges.iter().all(|edge| {
@@ -217,7 +238,7 @@ pub fn audio_edges(rack: &Rack, chain: i32) -> Vec<honeydew_audio::fx_chain::FxE
     });
     // A saved graph with no wires is the Patcher's empty wiring: silent, not the legacy serial routing.
     if (edges.is_empty() && !patcher_used(blob)) || !valid {
-        return serial_edges(&members);
+        return serial_edges(&graph_members(rack, chain));
     }
     edges
 }

@@ -71,10 +71,10 @@ fn process_rack(
     right: &mut [f32],
     context: ProcessContext,
 ) -> Result<(), PlaybackError> {
-    // An instrument inside an FX Chain renders into its own buffers, which the chain's graph reads at its node. It
-    // takes no part in the channel's audio at its position, so the chain's run is never split there.
+    // An instrument a Patcher owns renders into its own buffers, which the Patcher's graph reads at its node. It takes
+    // no part in the channel's audio at its position, so the chain's run is never split there.
     for (id, module) in instruments.iter_mut() {
-        if audio.inside_chain(module.effects_above) {
+        if module.patcher || audio.inside_chain(module.effects_above) {
             let [wet_left, wet_right] = audio.instrument_buffers(*id, left.len());
             wet_left.fill(0.0);
             wet_right.fill(0.0);
@@ -83,7 +83,7 @@ fn process_rack(
     }
     let mut done = 0;
     for (_, module) in instruments {
-        if audio.inside_chain(module.effects_above) {
+        if module.patcher || audio.inside_chain(module.effects_above) {
             continue;
         }
         audio.process_effects(done..module.effects_above, left, right, context)?;
@@ -279,7 +279,7 @@ fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
             };
             let blob = module.file.custom_data.as_deref();
             let edges = crate::song::fx_chains::graph(blob);
-            let members = crate::song::fx_chains::graph_members(&ch.rack, id);
+            let members = crate::song::fx_chains::audio_nodes(&ch.rack, id);
             audio.set_fx_graph(channel, id, &members, &edges);
             // A Patcher's chain is silent unless its graph plays: its wires, or none (saved or not); never serial.
             let patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
@@ -463,6 +463,10 @@ impl SongAudioEngine {
                 samples,
                 song.time_sig,
             );
+            let owned = crate::song::fx_chains::owned_midi_nodes(&channel.rack);
+            for (id, instrument) in modules.iter_mut() {
+                instrument.patcher = owned.contains(&*id);
+            }
             // Each instrument runs after the effects above it, in the channel's own rack.
             let mut effects = 0;
             for module in channel.rack.chain(None) {
