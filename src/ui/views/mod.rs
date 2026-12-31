@@ -727,7 +727,9 @@ impl Slots {
             crate::ui::hand_close(ui.ctx());
         }
         app.covered = covered_above(&[], &app.regions, ui);
-        self.overlay(overlay, ui, app, true).map(|nav| vec![(top, nav)]).unwrap_or_default()
+        self.overlay(overlay, ui, app, true)
+            .map(|nav| vec![(top, nav)])
+            .unwrap_or_default()
     }
 
     /// Draws `overlays` bottom to top, over the view and the transport, and `corner` (the playlist screen's corner
