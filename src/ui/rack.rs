@@ -4535,7 +4535,11 @@ impl RackPanel {
             .filter_map(|&(id, _)| {
                 let at = port_center(id, true)?;
                 let radius = 0.36 * unit;
-                let hit = if id <= 0 { 4.0 * radius } else { (4.0 * radius).max(2.4 * unit) };
+                let hit = if id <= 0 {
+                    4.0 * radius
+                } else {
+                    (4.0 * radius).max(2.4 * unit)
+                };
                 Some((id, Rect::from_center_size(at, vec2(hit, hit))))
             })
             .collect();
