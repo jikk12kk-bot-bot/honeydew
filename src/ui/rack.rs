@@ -1017,11 +1017,10 @@ pub(crate) fn chained(rack: &Rack) -> Vec<i32> {
         .filter(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN);
     for module in chains {
         let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
-        for id in edges
-            .iter()
-            .flat_map(|e| [e.from, e.to])
-            .filter(|id| *id > 0)
-        {
+        // Its MIDI nodes, wired or not yet: they are the Patcher's own, not the rack's.
+        let added = crate::song::fx_chains::midi_nodes(rack, module.instance_id);
+        let wired = edges.iter().flat_map(|e| [e.from, e.to]);
+        for id in wired.filter(|id| *id > 0).chain(added) {
             if !held.contains(&id) {
                 held.push(id);
             }
