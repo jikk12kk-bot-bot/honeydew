@@ -4007,10 +4007,11 @@ impl RackPanel {
         let mut cards: Vec<ModuleInstance> = (node_ids.iter())
             .filter_map(|&id| channel.rack.get(id).cloned())
             .collect();
-        if let Some(index) = self.patcher_full.and_then(|id| channel.rack.index_of(id)) {
+        if let Some(at) = self.patcher_full.and_then(|id| channel.rack.index_of(id)) {
             // A node's fine-tune, full size: its own card, edited here, in place of the canvas.
-            let module = &mut channel.rack.modules[index];
+            let module = &mut channel.rack.modules[at];
             let edits = self.card(ui, cx, graph, module, false, colors.accent.to_color32(), 2);
+            // `absorb` takes the channel's index (its edits address the channel), not the module's.
             self.absorb(&mut actions, index, module, edits);
         } else if let Some(module) = channel.rack.get_mut(chain) {
             let mut graph_edits = CardEdits::default();
@@ -4023,8 +4024,9 @@ impl RackPanel {
                 }
             }
             for (id, edits) in card_edits {
-                if let Some(index) = channel.rack.index_of(id) {
-                    self.absorb(&mut actions, index, &channel.rack.modules[index], edits);
+                if let Some(at) = channel.rack.index_of(id) {
+                    // The channel's index, as every other card's: the edit's param and setting changes address it.
+                    self.absorb(&mut actions, index, &channel.rack.modules[at], edits);
                 }
             }
             actions.settings |= graph_edits.stored;
@@ -4739,6 +4741,9 @@ impl RackPanel {
                         self.patcher_menu = false;
                         self.patcher_paste = Some(pointer);
                         self.patcher_drop = true;
+                        // The row shows at once where the wire was let go, as a long press's does (not left to the
+                        // press and release tracking, which a canvas that is still settling after the page opens resets).
+                        self.patcher_row.hold_at(pointer);
                     }
                     if let (Some(from), Some(to)) = (from, to) {
                         requested_wire = Some((from, to));
