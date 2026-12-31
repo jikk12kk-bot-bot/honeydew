@@ -707,6 +707,31 @@ impl Slots {
         }
     }
 
+    /// The full-page Patcher, when it is the topmost overlay, drawn before the keyboard and transport so that they lie
+    /// over it. [`Self::overlays`] leaves it out.
+    pub fn patcher_under_chrome(
+        &mut self,
+        overlays: &mut [Overlay],
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+        escape: bool,
+    ) -> Vec<(usize, Nav)> {
+        let top = overlays.len().saturating_sub(1);
+        let Some(overlay) = overlays.last_mut() else {
+            return Vec::new();
+        };
+        if !matches!(overlay, Overlay::PatcherFull { .. }) {
+            return Vec::new();
+        }
+        if escape {
+            crate::ui::hand_close(ui.ctx());
+        }
+        app.covered = covered_above(&[], &app.regions, ui);
+        self.overlay(overlay, ui, app, true)
+            .map(|nav| vec![(top, nav)])
+            .unwrap_or_default()
+    }
+
     /// Draws `overlays` bottom to top, over the view and the transport, and `corner` (the playlist screen's corner
     /// buttons) over the racks and under every other overlay; with no rack open, a rack still sliding out goes under
     /// them all ([`rack::show_closing`]). `escape`: the Escape press [`take_escape`] held back, handed to the topmost
@@ -776,6 +801,10 @@ impl Slots {
                 false => covered_above(&overlays[i + 1..], &app.regions, ui),
             };
             let overlay = &mut overlays[i];
+            // A full-page Patcher on top is drawn under the keyboard and transport (`patcher_under_chrome`).
+            if i == top && matches!(overlay, Overlay::PatcherFull { .. }) {
+                continue;
+            }
             if i == top && escape {
                 crate::ui::hand_close(ui.ctx());
             }
@@ -973,14 +1002,9 @@ impl Slots {
                 top.then(|| lemon_editor::show(&mut self.lemon_editor, ui, app, *channel, *module))?
             }
             Overlay::PatcherFull { channel, chain } => {
-                // The canvas fills the screen's width, from its top down to the keyboard's default top: pulling the
-                // keyboard does not change it.
-                let screen = app.regions.screen;
-                let default = crate::ui::main_screen::Regions::new(screen, app.cx.m);
-                let area = egui::Rect::from_min_max(
-                    egui::pos2(screen.left(), screen.top()),
-                    egui::pos2(screen.right(), default.transport.top()),
-                );
+                // The canvas is the whole screen: the keyboard and transport are drawn over it
+                // (`patcher_under_chrome`), so pulling the keyboard does not change it.
+                let area = app.regions.screen;
                 // The keyboard's live top: the zoom bar follows it (`ui/rack.rs`).
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(

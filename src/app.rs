@@ -2942,19 +2942,13 @@ impl HoneydewApp {
                 let panel = (!self.main_screen.panel_hidden)
                     .then(|| regions.transport.union(regions.keyboard));
                 views::displayer::chrome_starts(&mut self.slots.displayer, ui, panel);
-                // An open Patcher edit view fills the screen behind the transport and the keys, which are drawn over it.
-                if self
-                    .nav
-                    .overlays
-                    .iter()
-                    .any(|o| matches!(o, Overlay::PatcherFull { .. }))
-                {
-                    ui.painter().rect_filled(
-                        regions.screen,
-                        0.0,
-                        self.theme.colors.background.to_color32(),
-                    );
-                }
+                // A full-page Patcher is drawn first, so the keyboard and transport lie over it.
+                let under_chrome = self.slots.patcher_under_chrome(
+                    &mut self.nav.overlays,
+                    ui,
+                    &mut app,
+                    escape,
+                );
                 self.main_screen
                     .chrome(ui, &cx, input, &regions, &mut actions);
                 views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
@@ -3000,8 +2994,9 @@ impl HoneydewApp {
                     _ => None,
                 };
                 let played = app.playing;
-                let overlay_navs =
+                let mut overlay_navs =
                     (self.slots).overlays(&mut self.nav.overlays, ui, &mut app, escape, corner);
+                overlay_navs.extend(under_chrome);
                 // An overlay's play (Performance mode's first launch) comes after the transport's buttons drew.
                 if app.playing && !played {
                     self.main_screen.playing = true;

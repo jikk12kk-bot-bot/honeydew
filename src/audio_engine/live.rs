@@ -18,6 +18,8 @@ const PLAIN_CAPACITY: usize = 256;
 pub(super) struct Live {
     pub(super) chain: LiveNoteChain,
     stages: Vec<usize>,
+    /// Per instrument: a Patcher's MIDI node that no MIDI wire from the Patcher's source reaches. It hears no live key.
+    silent: Vec<bool>,
     /// Its note effects: a note past them all is what its MIDI sends forward.
     effects: usize,
     /// The channel's current lane is a notes lane; until the app says, its first lane.
@@ -41,6 +43,10 @@ pub(super) fn build(
     let end_beat = song_end_beat(song)?;
     let mut effects = Vec::new();
     let mut stages = vec![0; instruments.len()];
+    let silent: Vec<bool> = instruments
+        .iter()
+        .map(|(id, _)| unwired(song, channel, *id))
+        .collect();
     for module in song.channels[channel].rack.chain(None) {
         if (47..=51).contains(&module.type_id) {
             effects.push(note_effect(song, channel, module, end_beat)?);
@@ -69,6 +75,7 @@ pub(super) fn build(
     Ok(Some(Live {
         chain,
         stages,
+        silent,
         effects: count,
         notes_lane: lanes
             .first()
@@ -245,15 +252,18 @@ impl SongAudioEngine {
         // An instrument hears the key only inside its key range and while it is not learning one; the note-offs check
         // The same in `key_up`.
         for position in 0..self.instruments[channel].len() {
-            let stage = self.live[channel]
-                .as_ref()
-                .map(|live| live.stages[position]);
+            let (stage, silent) = match self.live[channel].as_ref() {
+                Some(live) => (Some(live.stages[position]), live.silent[position]),
+                None => (None, false),
+            };
             if notes_lane && stage != Some(level) {
                 continue;
             }
             let (id, module) = &mut self.instruments[channel][position];
             match on {
-                true if module.hears(key) => module.instrument.note_on(key, velocity, pan),
+                true if module.hears(key) && !silent => {
+                    module.instrument.note_on(key, velocity, pan);
+                }
                 true => {}
                 false => {
                     let id = *id;
@@ -262,6 +272,42 @@ impl SongAudioEngine {
             }
         }
     }
+}
+
+/// Whether instrument `id` is a Patcher's MIDI node that no MIDI wire from the Patcher's source reaches: such an
+/// instrument plays only along its wires, so a live key does not reach it. Other instruments are not silent.
+fn unwired(song: &Song, channel: usize, id: i32) -> bool {
+    let rack = &song.channels[channel].rack;
+    for (chain, _) in rack.chains_held() {
+        if !crate::song::fx_chains::midi_nodes(rack, chain).contains(&id) {
+            continue;
+        }
+        let Some(module) = rack.get(chain) else {
+            return false;
+        };
+        let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
+        return !reaches(&edges, id);
+    }
+    false
+}
+
+/// Whether the source `0` reaches node `target` along `edges`.
+fn reaches(edges: &[honeydew_audio::fx_chain::FxEdge], target: i32) -> bool {
+    let mut seen = vec![0];
+    let mut at = 0;
+    while at < seen.len() {
+        let node = seen[at];
+        at += 1;
+        for edge in edges.iter().filter(|edge| edge.from == node) {
+            if edge.to == target {
+                return true;
+            }
+            if !seen.contains(&edge.to) {
+                seen.push(edge.to);
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
