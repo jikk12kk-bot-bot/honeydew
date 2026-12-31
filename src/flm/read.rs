@@ -249,11 +249,13 @@ pub fn read_rack(
 /// `Ok` when module `type_id` may carry the `CSTM` `payload` (the allowed modules, their minimum sizes, DirectWave's
 /// magic and ZONE sizes). The writer checks the same.
 pub(super) fn check_cstm(type_id: u16, payload: &[u8], path: &str) -> Result<(), FlmError> {
-    // 1013, Honeydew's own Convolution Reverb (0.0.38): its response's `PATH`, inside an `HDPm`.
+    // 1013, Honeydew's own Convolution Reverb (0.0.38): its response's `PATH`, inside an `HDPm`. 1016, a Patcher (FX
+    // Chain): its wiring and node positions, saved as they are (`song::fx_chains`).
     if !matches!(
         type_id,
         1 | 2 | 16 | 24 | 25 | 26 | 33 | 39 | 45 | 52 | 1013
-    ) {
+    ) && type_id != honeydew_audio::fx_chain::FX_CHAIN
+    {
         return Err(FlmError::new(path, FlmErrorKind::BadValue));
     }
     let minimum = match type_id {
@@ -1747,5 +1749,17 @@ fn settle_routing(channels: &mut [Channel], last_send_bus: &mut i32) {
         .collect();
     for channel in channels.iter_mut() {
         channel.output_bus = crate::song::output_bus(&channel.file.sends, &buses);
+    }
+}
+
+#[cfg(test)]
+mod patcher_blob_tests {
+    use super::check_cstm;
+
+    /// A Patcher's wiring blob is accepted when it is saved and read back, whatever its length.
+    #[test]
+    fn a_patcher_blob_passes_the_saved_check() {
+        assert!(check_cstm(honeydew_audio::fx_chain::FX_CHAIN, b"", "RMOd/CSTM").is_ok());
+        assert!(check_cstm(honeydew_audio::fx_chain::FX_CHAIN, &[1, 2, 3, 4, 5, 6], "RMOd/CSTM").is_ok());
     }
 }
