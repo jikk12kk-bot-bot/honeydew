@@ -278,7 +278,12 @@ fn fx_graphs(audio: &mut AudioPlayback, song: &Song) {
                 continue;
             };
             let blob = module.file.custom_data.as_deref();
-            let edges = crate::song::fx_chains::graph(blob);
+            // A Patcher plays the wires its card shows (`audio_edges` drops stale ones).
+            let edges = if crate::song::fx_chains::patcher_used(blob) {
+                crate::song::fx_chains::audio_edges(&ch.rack, id)
+            } else {
+                crate::song::fx_chains::graph(blob)
+            };
             let members = crate::song::fx_chains::audio_nodes(&ch.rack, id);
             audio.set_fx_graph(channel, id, &members, &edges);
             // A Patcher's chain is silent unless its graph plays: its wires, or none (saved or not); never serial.

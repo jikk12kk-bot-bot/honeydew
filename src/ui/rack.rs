@@ -4309,9 +4309,12 @@ impl RackPanel {
                     || (edge.to != -1 && !ids.contains(&edge.to))
             })
         };
-        if stale(&audio_edges, &audio_graph_ids) {
-            audio_edges.clear();
-        }
+        // A wire to a node that is gone is not drawn, and the audio plays without it (`audio_edges`): the card and the
+        // sound show the same wires.
+        audio_edges.retain(|edge| {
+            (edge.from == 0 || audio_graph_ids.contains(&edge.from))
+                && (edge.to == -1 || audio_graph_ids.contains(&edge.to))
+        });
         if stale(&midi_edges, &midi_node_ids) {
             midi_edges.clear();
         }

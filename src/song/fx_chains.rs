@@ -232,12 +232,17 @@ pub fn audio_edges(rack: &Rack, chain: i32) -> Vec<honeydew_audio::fx_chain::FxE
     let members = audio_nodes(rack, chain);
     let blob = rack.get(chain).and_then(|m| m.file.custom_data.as_deref());
     let edges = graph(blob);
-    let valid = edges.iter().all(|edge| {
+    let reaches_node = |edge: &honeydew_audio::fx_chain::FxEdge| {
         (edge.from == 0 || members.contains(&edge.from))
             && (edge.to == -1 || members.contains(&edge.to))
-    });
-    // A saved graph with no wires is the Patcher's empty wiring: silent, not the legacy serial routing.
-    if (edges.is_empty() && !patcher_used(blob)) || !valid {
+    };
+    // A Patcher's saved wiring is the only routing it has: a wire to a node that is gone, or that is no audio node,
+    // is dropped, and the rest play as wired. Never a serial route the user did not wire.
+    if patcher_used(blob) {
+        return edges.into_iter().filter(reaches_node).collect();
+    }
+    // Older projects (no Patcher data) play serially.
+    if edges.is_empty() || !edges.iter().all(reaches_node) {
         return serial_edges(&graph_members(rack, chain));
     }
     edges
