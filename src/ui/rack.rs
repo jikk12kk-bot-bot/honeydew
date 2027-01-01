@@ -4055,7 +4055,20 @@ impl RackPanel {
             pos2(rect.right(), (separator + graph_h).min(rect.bottom())),
         );
         // The nodes' cards are drawn on copies, which go back into the rack, with their edits, after the canvas.
-        let node_ids = crate::song::fx_chains::patcher_nodes(&channel.rack, chain);
+        let mut node_ids = crate::song::fx_chains::patcher_nodes(&channel.rack, chain);
+        // A nested Patcher's nodes come too: its preview in the canvas draws them.
+        let mut scan = 0;
+        while scan < node_ids.len() {
+            let id = node_ids[scan];
+            scan += 1;
+            if channel
+                .rack
+                .get(id)
+                .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+            {
+                node_ids.extend(crate::song::fx_chains::patcher_nodes(&channel.rack, id));
+            }
+        }
         let mut cards: Vec<ModuleInstance> = (node_ids.iter())
             .filter_map(|&id| channel.rack.get(id).cloned())
             .collect();
@@ -4690,6 +4703,17 @@ impl RackPanel {
                     theme: cx.theme,
                     m: &scaled,
                 };
+                // A nested Patcher's nodes, for its preview: its members among the canvas's copies.
+                let kids: Vec<ModuleInstance> = {
+                    let ids: Vec<i32> = (self.patcher_members.get(&id))
+                        .map(|members| members.iter().map(|(i, _)| *i).collect())
+                        .unwrap_or_default();
+                    cards
+                        .iter()
+                        .filter(|m| ids.contains(&m.instance_id))
+                        .cloned()
+                        .collect()
+                };
                 if let Some(card) = cards.iter_mut().find(|m| m.instance_id == id) {
                     let original = card.minimized;
                     let shown = !self.patcher_closed.contains(&id);
@@ -4699,6 +4723,13 @@ impl RackPanel {
                     ui.set_clip_rect(outer.intersect(clip));
                     let drawn = self.card(ui, &node_cx, node_rect, card, false, ink, 2);
                     ui.set_clip_rect(outer);
+                    // A nested Patcher shows its graph in its body, as a rack's Patcher does (`patcher_body`).
+                    if shown && card.type_id == honeydew_audio::fx_chain::FX_CHAIN {
+                        let (ppp, u) = (node_cx.m.ppp(), node_cx.m.u_px());
+                        let height = self.card_height(card);
+                        let body = content_rect(node_rect * ppp, height, u) / ppp;
+                        self.patcher_preview(ui, &node_cx, body, card, &kids, ink);
+                    }
                     card.minimized = original;
                     card_edits.push((id, drawn));
                 }
