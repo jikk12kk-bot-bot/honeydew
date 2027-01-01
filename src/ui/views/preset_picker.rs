@@ -1798,6 +1798,9 @@ fn load_rack_preset(
     if modules.is_empty() {
         return Ok(0);
     }
+    let patcher = modules
+        .first()
+        .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN);
     let song = &mut *app.song;
     let (outcome, skipped) = match target {
         PresetTarget::NewChannel(at) => {
@@ -1814,7 +1817,10 @@ fn load_rack_preset(
             let Some(before) = song.channels.get(channel).cloned() else {
                 return Ok(0);
             };
-            let loaded = load_rack_into(song, channel, &modules, None);
+            // A Patcher's preset (its chain first, then its nodes) is added at the rack's end, as a paste is: the rack's
+            // other modules stay. A rack preset replaces the rack.
+            let at = patcher.then_some(InsertAt::End);
+            let loaded = load_rack_into(song, channel, &modules, at);
             if let Some(after) = hold_removal(&mut song.channels[channel], before) {
                 // Its skipped modules show once it is made: a message now would give way to the question.
                 let skipped = loaded.1;
