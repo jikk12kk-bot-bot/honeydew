@@ -6033,10 +6033,26 @@ impl RackPanel {
                             actions.copy = Some(with_live_states(channel.id, module))
                         }
                         Some(Outcome::SavePreset) => {
-                            // A plugin module's preset is its running plugin's state now.
-                            let module = channel.rack.get(target).cloned().into_iter().collect();
-                            let module = with_live_states(channel.id, module).pop();
-                            actions.preset = module.map(PresetSource::Module)
+                            let kind = channel.rack.get(target).map(|m| m.type_id);
+                            if kind == Some(honeydew_audio::fx_chain::FX_CHAIN) {
+                                // A Patcher's preset is a rack of its modules, with their wiring, as a rack preset
+                                // loads them: the chain and its nodes, with the graph the chain holds.
+                                let name = match channel.rack.get(target) {
+                                    Some(module) => module.title().to_owned(),
+                                    None => String::new(),
+                                };
+                                let modules = with_patcher_nodes(&channel.rack, target);
+                                actions.preset = Some(PresetSource::Rack {
+                                    name,
+                                    modules: with_live_states(channel.id, modules),
+                                });
+                            } else {
+                                // A plugin module's preset is its running plugin's state now.
+                                let module =
+                                    channel.rack.get(target).cloned().into_iter().collect();
+                                let module = with_live_states(channel.id, module).pop();
+                                actions.preset = module.map(PresetSource::Module)
+                            }
                         }
                         _ => {}
                     }
