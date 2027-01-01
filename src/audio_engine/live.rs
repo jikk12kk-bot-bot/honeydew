@@ -40,6 +40,8 @@ pub(super) struct Live {
 /// reaches it. As a song's notes do, they reach only along the wires.
 struct PatcherLive {
     edges: Vec<FxEdge>,
+    /// Each wire's strength, by its index in `edges`: a note-on's velocity scales with it.
+    gains: Vec<f32>,
     /// The nodes the source reaches, breadth first: a note effect (its live chain) or an instrument (by its id).
     nodes: Vec<(i32, Node)>,
     /// The source's keys down: a note-off is sent only for one of them.
@@ -92,6 +94,12 @@ impl PatcherLive {
             if source != from {
                 continue;
             }
+            // The wire's strength: a note-on's velocity scales with it, and a silent wire passes no note-on.
+            let gain = self.gains.get(at).copied().unwrap_or(1.0);
+            if on && gain <= 0.0 {
+                continue;
+            }
+            let velocity = (velocity * gain).clamp(0.0, 1.0);
             let Some((_, node)) = self.nodes.iter_mut().find(|(id, _)| *id == to) else {
                 continue;
             };
@@ -214,6 +222,7 @@ pub(super) fn build(
         if edges.is_empty() {
             continue;
         }
+        let gains = crate::song::fx_chains::gains_for(module.file.custom_data.as_deref(), &edges);
         // The nodes the source reaches, breadth first.
         let mut reached = vec![0];
         let mut at = 0;
@@ -248,6 +257,7 @@ pub(super) fn build(
         }
         patchers.push(PatcherLive {
             edges,
+            gains,
             nodes,
             held: 0,
             sounding: Vec::new(),

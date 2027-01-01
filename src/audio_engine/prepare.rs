@@ -269,10 +269,12 @@ fn notes(
             continue;
         };
         let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
+        let gains = crate::song::fx_chains::gains_for(module.file.custom_data.as_deref(), &edges);
         route_midi(
             song,
             channel,
             &edges,
+            &gains,
             instruments,
             &input,
             end_beat,
@@ -331,6 +333,7 @@ fn route_midi(
     song: &Song,
     channel: usize,
     edges: &[honeydew_audio::fx_chain::FxEdge],
+    gains: &[f32],
     instruments: &[(i32, InstrumentModule)],
     input: &[InputNoteEvent],
     end_beat: f64,
@@ -370,13 +373,15 @@ fn route_midi(
     }
     let mut streams: HashMap<i32, Vec<InputNoteEvent>> = HashMap::from([(0, input.to_vec())]);
     for node in order {
-        let mut notes: Vec<InputNoteEvent> = edges
-            .iter()
-            .filter(|edge| edge.to == node)
-            .filter_map(|edge| streams.get(&edge.from))
-            .flatten()
-            .copied()
-            .collect();
+        // Each wire's notes pass at its strength: a note-on's velocity scales with it (`through_wire`).
+        let mut notes: Vec<InputNoteEvent> = Vec::new();
+        for (at, edge) in edges.iter().enumerate().filter(|(_, edge)| edge.to == node) {
+            let Some(stream) = streams.get(&edge.from) else {
+                continue;
+            };
+            let gain = gains.get(at).copied().unwrap_or(1.0);
+            notes.extend(stream.iter().filter_map(|note| through_wire(*note, gain)));
+        }
         notes.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         if instruments.iter().any(|(id, _)| *id == node) {
             note_actions(&notes, node, channel, sample_rate, tempo_bpm, actions)?;
@@ -402,6 +407,19 @@ fn route_midi(
         streams.insert(node, events);
     }
     Ok(())
+}
+
+/// A note as it comes along a wire of `gain` strength (1.0 as it is): a note-on's velocity scales with the strength, and
+/// a silent wire (0 %) passes no note-on. A note-off always passes.
+fn through_wire(note: InputNoteEvent, gain: f32) -> Option<InputNoteEvent> {
+    match note.kind {
+        NoteKind::Off => Some(note),
+        NoteKind::On if gain <= 0.0 => None,
+        NoteKind::On => Some(InputNoteEvent {
+            velocity: (f32::from(note.velocity) * gain).round().clamp(1.0, 255.0) as u8,
+            ..note
+        }),
+    }
 }
 
 /// `effects` as a rack that runs as playback's: the song's bar, the engine's sample rate and block, the loop pass.

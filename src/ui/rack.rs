@@ -4509,7 +4509,7 @@ impl RackPanel {
             .copied()
             .filter(|&inst| port_center(inst, true).is_some())
             .min();
-        // A wire's opacity follows its strength (`wire_opacity`); a MIDI wire and a selected one stay solid.
+        // A wire's opacity follows its strength (`wire_opacity`), MIDI or audio; its colour is its kind's.
         let gains = crate::song::fx_chains::wire_gains(module.file.custom_data.as_deref());
         for edge in &edges {
             let from = match instrument_out {
@@ -4521,16 +4521,15 @@ impl RackPanel {
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
-                // A selected wire takes the ink at its own strength's opacity, as an unselected one (a MIDI wire is solid).
+                // A wire's colour is its kind's (the ink when selected); its opacity is its strength's, MIDI or audio.
                 let selected_wire = self
                     .patcher_sel
                     .contains(&PatchSel::Wire(edge.from, edge.to));
                 let midi_wire = wire_midi(edge.from, edge.to) == Some(true);
                 let alpha = wire_opacity(&gains, edge.from, edge.to);
                 let wire = match (selected_wire, midi_wire) {
-                    (true, true) => ink,
-                    (true, false) => ink.gamma_multiply(alpha),
-                    (false, true) => midi_color,
+                    (true, _) => ink.gamma_multiply(alpha),
+                    (false, true) => midi_color.gamma_multiply(alpha),
                     (false, false) => muted.gamma_multiply(alpha),
                 };
                 painter.line_segment([a, tip], Stroke::new(3.5, wire));
