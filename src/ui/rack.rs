@@ -101,7 +101,7 @@ const NODE_W_U: f32 = 8.0;
 /// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
 const BOX_W: f32 = 4.0;
 /// A Patcher node's ports sit this many U outside its card or box, clear of the card's controls.
-const PORT_GAP_U: f32 = 1.0;
+const PORT_GAP_U: f32 = 1.6;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
 /// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
 const ZOOM_MIN: f32 = 0.25;
@@ -502,6 +502,14 @@ fn wire_opacity(gains: &[(i32, i32, f32)], from: i32, to: i32) -> f32 {
         .iter()
         .find(|(f, t, _)| (*f, *t) == (from, to))
         .map_or(1.0, |(_, _, gain)| gain.clamp(0.15, 1.0))
+}
+
+/// How far a wire's strength is past 100% (0 at 100%, 1 at 200%, the most the slider gives): a boosted wire's outline.
+fn wire_boost(gains: &[(i32, i32, f32)], from: i32, to: i32) -> f32 {
+    gains
+        .iter()
+        .find(|(f, t, _)| (*f, *t) == (from, to))
+        .map_or(0.0, |(_, _, gain)| (gain - 1.0).clamp(0.0, 1.0))
 }
 
 fn port_kinds(id: i32, is_midi: bool, is_instrument: bool) -> (PortKind, PortKind) {
@@ -4579,6 +4587,11 @@ impl RackPanel {
                     (false, true) => midi_color.gamma_multiply(alpha),
                     (false, false) => muted.gamma_multiply(alpha),
                 };
+                // A wire stronger than 100% has a white outline, thicker the stronger it is.
+                let boost = wire_boost(&gains, edge.from, edge.to);
+                if boost > 0.0 {
+                    painter.line_segment([a, tip], Stroke::new(3.5 + 2.5 * boost, Color32::WHITE));
+                }
                 painter.line_segment([a, tip], Stroke::new(3.5, wire));
                 painter.add(Shape::convex_polygon(
                     vec![tip, base + wing, base - wing],
@@ -4688,10 +4701,19 @@ impl RackPanel {
             let (in_kind, out_kind) = kinds(id);
             let in_kind = if id == -1 { PortKind::Either } else { in_kind };
             let out_kind = if id == 0 { PortKind::Either } else { out_kind };
+            // A connector from each dot to its card's edge, so the dot reads as that card's.
             if id != 0 {
+                painter.line_segment(
+                    [in_port, pos2(node_rect.left(), in_port.y)],
+                    Stroke::new(2.0, accent),
+                );
                 draw_port(&painter, in_port, port_radius, in_kind, PORT_INPUT);
             }
             if id != -1 {
+                painter.line_segment(
+                    [out_port, pos2(node_rect.right(), out_port.y)],
+                    Stroke::new(2.0, accent),
+                );
                 draw_port(&painter, out_port, port_radius, out_kind, PORT_OUTPUT);
             }
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
@@ -5408,6 +5430,11 @@ impl RackPanel {
                 continue;
             };
             let opacity = wire_opacity(&gains, edge.from, edge.to);
+            let boost = wire_boost(&gains, edge.from, edge.to);
+            if boost > 0.0 {
+                let outline = Stroke::new(line.width + 2.5 * boost, Color32::WHITE);
+                painter.line_segment([from.right_center(), to.left_center()], outline);
+            }
             let stroke = Stroke::new(line.width, ink.gamma_multiply(opacity));
             painter.line_segment([from.right_center(), to.left_center()], stroke);
         }
