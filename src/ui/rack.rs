@@ -4609,11 +4609,11 @@ impl RackPanel {
             .filter(|(id, _)| *id != -1)
             .filter_map(|&(id, _)| {
                 let at = port_center(id, true)?;
-                let radius = 0.36 * unit;
+                let radius = 0.36 * unit * view_zoom;
                 let hit = if id <= 0 {
                     4.0 * radius
                 } else {
-                    (4.0 * radius).max(1.8 * unit)
+                    (4.0 * radius).max(1.8 * unit * view_zoom)
                 };
                 Some((id, Rect::from_center_size(at, vec2(hit, hit))))
             })
@@ -4624,7 +4624,7 @@ impl RackPanel {
             // The Patcher's colour is the channel's (the rack pill's): the selection, the ports and the wires take it.
             let accent = ink;
             // The dots read as ports (0.36 U radius, 0.72 U across).
-            let port_radius = 0.36 * unit;
+            let port_radius = 0.36 * unit * view_zoom;
             // The whole card is the node's grab, registered before the card is drawn: its controls win their own taps
             // (the toggle, the ⋮ menu, the mix), and a drag anywhere else on the card moves the node. INPUT and OUTPUT
             // are grabbed by their box.
@@ -4757,7 +4757,7 @@ impl RackPanel {
             let now = ui.input(|input| input.time);
             let press = ui.input(|input| input.pointer.press_start_time());
             // A press on a port's dot is that port's wire, not the card's long press (the header strip can overlap it).
-            let hit = (4.0 * port_radius).max(1.8 * unit);
+            let hit = (4.0 * port_radius).max(1.8 * unit * view_zoom);
             let press_at_port = ui.input(|input| input.pointer.press_origin()).is_some_and(|at| {
                 [in_port, out_port]
                     .iter()
