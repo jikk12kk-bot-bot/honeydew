@@ -3834,8 +3834,8 @@ impl RackPanel {
         // Not in the Patcher: its cards have no maximize. A nested Patcher keeps its edit button there: it opens that
         // Patcher to edit.
         let nested_patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
-        let lemon_open = lemon.is_some()
-            && crate::plugins::lemon_open(self.channel_id, id).is_some();
+        let lemon_open =
+            lemon.is_some() && crate::plugins::lemon_open(self.channel_id, id).is_some();
         let full = (!self.patcher_drawing || nested_patcher) && (nested_patcher || lemon_open);
         let has_popout = window.is_some() || full;
         // A built-in Lemon plugin has the preset button too: the preset picker, over its presets and the user's
