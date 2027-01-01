@@ -142,6 +142,12 @@ impl PresetKind {
 pub enum PresetSource {
     /// A card's module.
     Module(ModuleInstance),
+    /// A Patcher and its nodes, in rack order (the Patcher first), with the Patcher's name: a module preset of the
+    /// Patcher's folder, which loads over the Patcher it is picked for.
+    Patcher {
+        name: String,
+        modules: Vec<ModuleInstance>,
+    },
     /// A rack's modules in chain order, and its channel's name, which the dialog proposes.
     Rack {
         name: String,
@@ -157,7 +163,7 @@ impl PresetSource {
     pub fn kind(&self) -> PresetKind {
         match self {
             Self::Module(m) if m.file.plugin.is_some() => PresetKind::Plugin,
-            Self::Module(_) => PresetKind::Module,
+            Self::Module(_) | Self::Patcher { .. } => PresetKind::Module,
             Self::Rack { .. } => PresetKind::Rack,
             Self::Drumset { .. } => PresetKind::Drumset,
             Self::ChordSet(_) => PresetKind::ChordSet,
@@ -220,6 +226,7 @@ impl ProjectFiles {
                 }
                 None => self.presets_dir(module.type_id),
             },
+            PresetSource::Patcher { .. } => self.presets_dir(honeydew_audio::fx_chain::FX_CHAIN),
             PresetSource::Rack { .. } => self.racks_dir(),
             PresetSource::Drumset { .. } => self.drumsets_dir(),
             PresetSource::ChordSet(_) => self.chord_sets_dir(),
@@ -245,7 +252,9 @@ impl ProjectFiles {
                 },
                 name => name,
             },
-            PresetSource::Rack { name, .. } | PresetSource::Drumset { name, .. } => name.trim(),
+            PresetSource::Patcher { name, .. }
+            | PresetSource::Rack { name, .. }
+            | PresetSource::Drumset { name, .. } => name.trim(),
             PresetSource::ChordSet(_) => CUSTOM_CHORD_SET,
         };
         let dir = self.dir_of(&source);
@@ -327,7 +336,9 @@ impl ProjectFiles {
                 };
                 (bytes, Some(card))
             }
-            PresetSource::Rack { modules, .. } => (crate::flm::write_rack(&modules), None),
+            PresetSource::Patcher { modules, .. } | PresetSource::Rack { modules, .. } => {
+                (crate::flm::write_rack(&modules), None)
+            }
             PresetSource::Drumset { kit, .. } => (crate::flm::write_drumset(&kit), None),
             PresetSource::ChordSet(set) => (Ok(set.to_json().into_bytes()), None),
         };

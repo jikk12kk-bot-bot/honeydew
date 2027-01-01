@@ -702,8 +702,16 @@ pub fn show(
             (action, bytes)
         }
     };
+    // A Patcher's preset (its rack bytes, the Patcher first) loads over the Patcher it is picked for.
+    let patcher = match (target, &bytes) {
+        (PresetTarget::Module(id), Some(Ok(bytes))) => patcher_preset(app, channel, id, bytes),
+        _ => None,
+    };
     let loaded = match (target, action, bytes) {
         (_, _, Some(Err(err))) => Err(err.to_string()),
+        (PresetTarget::Module(id), _, Some(Ok(_))) if patcher.is_some() => {
+            load_patcher(app, channel, id, patcher.clone().unwrap_or_default())
+        }
         (PresetTarget::Module(id), PickerAction::Pick(path), Some(Ok(bytes))) => {
             load_module(app, channel, id, Some((&path, &bytes)), held)
         }
@@ -1600,6 +1608,62 @@ pub(crate) fn skipped_message(n: usize) -> Option<Overlay> {
     })
 }
 
+/// The Patcher's modules in a Patcher preset `bytes` picked for module `id` of `channel`, the Patcher first; `None`
+/// when `id` is not a Patcher, or the bytes are not a Patcher's rack.
+fn patcher_preset(
+    app: &AppCtx,
+    channel: usize,
+    id: i32,
+    bytes: &[u8],
+) -> Option<Vec<ModuleInstance>> {
+    let is_patcher = app
+        .song
+        .find_module(channel, id)
+        .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN);
+    if !is_patcher {
+        return None;
+    }
+    let modules = crate::flm::read_rack(bytes, &mut 1).ok()?;
+    modules
+        .first()
+        .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN)
+        .then_some(modules)
+}
+
+/// Loads a Patcher's preset `modules` over the Patcher `id` of `channel`: the Patcher and its nodes go, and the
+/// preset's take their place, with its wiring and settings.
+fn load_patcher(
+    app: &mut AppCtx,
+    channel: usize,
+    id: i32,
+    modules: Vec<ModuleInstance>,
+) -> Result<usize, String> {
+    let song = &mut *app.song;
+    let Some(ch) = song.channels.get_mut(channel) else {
+        return Ok(0);
+    };
+    let Some(index) = ch.rack.index_of(id) else {
+        return Ok(0);
+    };
+    let prev = index
+        .checked_sub(1)
+        .and_then(|at| ch.rack.modules.get(at))
+        .map(|m| m.instance_id);
+    ch.rack.remove_chain(id);
+    let next = ch.rack.modules.get(index).map(|m| m.instance_id);
+    let at = match (prev, next) {
+        (Some(prev), _) => InsertAt::After(prev),
+        (None, Some(next)) => InsertAt::Above(next),
+        (None, None) => InsertAt::End,
+    };
+    let (outcome, skipped) = load_rack_into(song, channel, &modules, Some(at));
+    if let Outcome::ChainChanged = outcome {
+        app.files.song_changed();
+        app.pick_loaded();
+    }
+    Ok(skipped)
+}
+
 /// Loads `Default` (no `pick`) or the file `pick` (its path and bytes) into module `id` of `channel` ([`load_pick`]);
 /// an instrument's preset names its channel too, and a Slicer gets AUTO's clip ([`auto_clip`]). The preset's path is
 /// relative to the folder it is in: the content folder, or the user folder.
@@ -1798,9 +1862,6 @@ fn load_rack_preset(
     if modules.is_empty() {
         return Ok(0);
     }
-    let patcher = modules
-        .first()
-        .is_some_and(|m| m.type_id == honeydew_audio::fx_chain::FX_CHAIN);
     let song = &mut *app.song;
     let (outcome, skipped) = match target {
         PresetTarget::NewChannel(at) => {
@@ -1817,10 +1878,7 @@ fn load_rack_preset(
             let Some(before) = song.channels.get(channel).cloned() else {
                 return Ok(0);
             };
-            // A Patcher's preset (its chain first, then its nodes) is added at the rack's end, as a paste is: the rack's
-            // other modules stay. A rack preset replaces the rack.
-            let at = patcher.then_some(InsertAt::End);
-            let loaded = load_rack_into(song, channel, &modules, at);
+            let loaded = load_rack_into(song, channel, &modules, None);
             if let Some(after) = hold_removal(&mut song.channels[channel], before) {
                 // Its skipped modules show once it is made: a message now would give way to the question.
                 let skipped = loaded.1;

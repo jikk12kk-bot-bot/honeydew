@@ -6135,14 +6135,14 @@ impl RackPanel {
                         Some(Outcome::SavePreset) => {
                             let kind = channel.rack.get(target).map(|m| m.type_id);
                             if kind == Some(honeydew_audio::fx_chain::FX_CHAIN) {
-                                // A Patcher's preset is a rack of its modules, with their wiring, as a rack preset
-                                // loads them: the chain and its nodes, with the graph the chain holds.
+                                // A Patcher's preset: the chain and its nodes, with their wiring and settings, which
+                                // a load over a Patcher puts in its place.
                                 let name = match channel.rack.get(target) {
                                     Some(module) => module.title().to_owned(),
                                     None => String::new(),
                                 };
                                 let modules = with_patcher_nodes(&channel.rack, target);
-                                actions.preset = Some(PresetSource::Rack {
+                                actions.preset = Some(PresetSource::Patcher {
                                     name,
                                     modules: with_live_states(channel.id, modules),
                                 });
