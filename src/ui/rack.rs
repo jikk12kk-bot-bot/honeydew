@@ -1866,6 +1866,18 @@ fn paste_on_wire(
 /// A Patcher paste: its effects go in unwired, except the wires copied between them, so nothing joins the chain's
 /// graph until the user wires it.
 fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &[(i32, i32)]) {
+    paste_graph_from(rack, chain, modules, wires, None);
+}
+
+/// [`paste_graph`], and with `from` (a port a wire was dragged from into empty canvas), each copy with no wire in from
+/// the copies takes `from` as its input.
+fn paste_graph_from(
+    rack: &mut Rack,
+    chain: i32,
+    modules: &[ModuleInstance],
+    wires: &[(i32, i32)],
+    from: Option<i32>,
+) {
     let ids: Vec<(i32, i32)> = modules
         .iter()
         .map(|module| {
@@ -1891,6 +1903,17 @@ fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &
             &mut audio
         };
         edges.push(honeydew_audio::fx_chain::FxEdge { from: a, to: b });
+    }
+    if let Some(from) = from {
+        let fed: Vec<i32> = wires.iter().filter_map(|&(_, to)| new_id(to)).collect();
+        for &(_, new) in &ids {
+            let midi = rack
+                .get(new)
+                .is_some_and(|m| crate::song::fx_chains::is_midi_type(m.type_id));
+            if !fed.contains(&new) && !midi {
+                audio.push(honeydew_audio::fx_chain::FxEdge { from, to: new });
+            }
+        }
     }
     crate::song::fx_chains::set_audio_edges(rack, chain, &audio);
     if let Some(module) = rack.get_mut(chain) {
@@ -2079,6 +2102,8 @@ pub struct RackPanel {
     patcher_long: bool,
     /// The `patcher_paste` menu opened by a wire dragged from a port into empty canvas: `Paste` and `Add module` only.
     patcher_drop: bool,
+    /// The port a wire dropped into empty canvas was dragged from: its `Paste` wires the copies to it.
+    patcher_drop_from: Option<i32>,
     /// A node's fine-tune button was pressed: its module opens in its own editor (a floating window) this frame.
     patcher_float: Option<i32>,
     /// The node whose fine-tune is open full size on the Patcher page, its card in place of the canvas; the page's X
@@ -4182,6 +4207,16 @@ impl RackPanel {
                 self.patcher_sel.clear();
                 true
             }
+            "PasteWired" => {
+                let copies = self.patcher_clip.clone();
+                let wires = self.patcher_clip_wires.clone();
+                let from = request.wires.first().map(|&(from, _)| from);
+                paste_graph_from(rack, chain, &copies, &wires, from);
+                self.patcher_paste = None;
+                self.patcher_drop = false;
+                self.patcher_sel.clear();
+                true
+            }
             "Delete" => {
                 crate::song::fx_chains::delete_nodes(rack, chain, &request.nodes, &request.wires);
                 self.patcher_sel.clear();
@@ -5109,6 +5144,7 @@ impl RackPanel {
                     self.patcher_menu = false;
                     self.patcher_paste = Some(pointer);
                     self.patcher_drop = true;
+                    self.patcher_drop_from = from;
                     // The row shows at once where the wire was let go, as a long press's does.
                     self.patcher_row.hold_at(pointer);
                 }
@@ -5254,6 +5290,7 @@ impl RackPanel {
                     .show(ui, "fx patcher row", sel, view, &labels, cx)
             {
                 self.patcher_menu = false;
+                let drop_from = self.patcher_drop_from.take();
                 match labels[i] {
                     "Add module" if only_wires => {
                         if let [(from, to)] = selected_wires[..] {
@@ -5317,6 +5354,11 @@ impl RackPanel {
                                 }
                             }
                         }
+                        // A `Paste` of a wire dropped in empty canvas is wired from that wire's port.
+                        let (op, wires) = match drop_from {
+                            Some(from) if op == "Paste" => ("PasteWired", vec![(from, 0)]),
+                            _ => (op, wires),
+                        };
                         self.patcher_request = Some(PatchRequest {
                             op,
                             nodes: selected_nodes,
