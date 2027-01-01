@@ -3831,10 +3831,12 @@ impl RackPanel {
             _ => None,
         };
         // Issue #68: a Lemon card showing its editor has the full screen button in that cell.
-        // Not in the Patcher: its cards have no maximize.
-        let full = !self.patcher_drawing
-            && (module.type_id == honeydew_audio::fx_chain::FX_CHAIN
-                || (lemon.is_some() && crate::plugins::lemon_open(self.channel_id, id).is_some()));
+        // Not in the Patcher: its cards have no maximize. A nested Patcher keeps its edit button there: it opens that
+        // Patcher to edit.
+        let nested_patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
+        let lemon_open = lemon.is_some()
+            && crate::plugins::lemon_open(self.channel_id, id).is_some();
+        let full = (!self.patcher_drawing || nested_patcher) && (nested_patcher || lemon_open);
         let has_popout = window.is_some() || full;
         // A built-in Lemon plugin has the preset button too: the preset picker, over its presets and the user's
         // ([`crate::plugins::presets`]), as a native module's.
@@ -4469,7 +4471,12 @@ impl RackPanel {
             .map(|m| {
                 let mut draft = m.clone();
                 draft.minimized = self.patcher_closed.contains(&m.instance_id);
-                (m.instance_id, NODE_SCALE * card_height(&draft) * unit)
+                // A nested Patcher is drawn at the rack's Patcher height (`patcher_height`): its node box is that card.
+                let height = match draft.type_id == honeydew_audio::fx_chain::FX_CHAIN {
+                    true => self.card_height(&draft),
+                    false => card_height(&draft),
+                };
+                (m.instance_id, NODE_SCALE * height * unit)
             })
             .collect();
         // The canvas is the whole page: a node's normalised position runs from 0 to 1 across it and down it, so every
