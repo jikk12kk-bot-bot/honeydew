@@ -3,8 +3,8 @@
 //! automation, audio) they go once, after every note effect, to the pads and every instrument (there is no
 //! second, per-instrument copy). The note effects run in real time ([`LiveNoteChain`]).
 
-use honeydew_audio::instrument::InstrumentModule;
 use honeydew_audio::fx_chain::FxEdge;
+use honeydew_audio::instrument::InstrumentModule;
 use honeydew_audio::note_effects::{LiveNoteChain, LiveNoteEvent, PADS};
 
 use super::prepare::{KIT, note_effect, song_end_beat};
@@ -285,8 +285,11 @@ impl Live {
         now: u64,
     ) {
         // A note a Patcher sent before the edit is let go at the next pass, on the instrument it sounds.
-        self.released
-            .extend(old.patchers.iter().flat_map(|patcher| patcher.sounding.iter().copied()));
+        self.released.extend(
+            old.patchers
+                .iter()
+                .flat_map(|patcher| patcher.sounding.iter().copied()),
+        );
         self.released.append(&mut old.released);
         let stages = &old.stages;
         self.chain
