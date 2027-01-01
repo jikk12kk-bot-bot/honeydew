@@ -3836,7 +3836,7 @@ impl RackPanel {
         let nested_patcher = module.type_id == honeydew_audio::fx_chain::FX_CHAIN;
         let lemon_open =
             lemon.is_some() && crate::plugins::lemon_open(self.channel_id, id).is_some();
-        let full = (!self.patcher_drawing || nested_patcher) && (nested_patcher || lemon_open);
+        let full = nested_patcher || (!self.patcher_drawing && lemon_open);
         let has_popout = window.is_some() || full;
         // A built-in Lemon plugin has the preset button too: the preset picker, over its presets and the user's
         // ([`crate::plugins::presets`]), as a native module's.
