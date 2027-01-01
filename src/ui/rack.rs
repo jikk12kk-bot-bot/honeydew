@@ -2320,6 +2320,16 @@ impl RackPanel {
             let mut scrolls = std::mem::take(&mut self.scrolls);
             scrolls.insert(self.channel, self.scroll.max(0.0));
             let restore = scrolls.get(&index).map(|&scroll| (scroll, RESTORE_FRAMES));
+            // The Patcher's session goes with the switch: its page (the canvas drawn in the editor, which the rack
+            // overlay's own draw of another channel must not clear), its canvas's views and positions, its closed
+            // cards and its clipboard.
+            let patcher_page = self.patcher_page;
+            let patcher_drawing = self.patcher_drawing;
+            let patcher_positions = std::mem::take(&mut self.patcher_positions);
+            let patcher_views = std::mem::take(&mut self.patcher_views);
+            let patcher_closed = std::mem::take(&mut self.patcher_closed);
+            let patcher_clip = std::mem::take(&mut self.patcher_clip);
+            let patcher_clip_wires = std::mem::take(&mut self.patcher_clip_wires);
             *self = Self {
                 channel: index,
                 panels,
@@ -2336,6 +2346,13 @@ impl RackPanel {
                 input_peaks: self.input_peaks,
                 middle_c_is_c4: self.middle_c_is_c4,
                 tab_y: self.tab_y,
+                patcher_page,
+                patcher_drawing,
+                patcher_positions,
+                patcher_views,
+                patcher_closed,
+                patcher_clip,
+                patcher_clip_wires,
                 ..Self::default()
             };
         }
