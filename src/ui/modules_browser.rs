@@ -494,9 +494,10 @@ impl InsertAt {
                 rack.index_of(chain).map(|i| i + 1),
                 Joins::HoldingOrIn(chain),
             ),
-            InsertAt::Between { from, .. } => {
-                (rack.index_of(from).map(|i| i + 1), Joins::Holding(from))
-            }
+            InsertAt::Between { chain, from, .. } => (
+                rack.index_of(from).map(|i| i + 1),
+                Joins::HoldingOrIn(chain),
+            ),
         }
     }
 }

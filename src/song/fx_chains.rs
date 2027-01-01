@@ -132,60 +132,101 @@ pub fn midi_graph(blob: Option<&[u8]>) -> Vec<honeydew_audio::fx_chain::FxEdge> 
         .collect()
 }
 
-/// Wires the audio module `new` in FX Chain `chain`'s graph between `from` and `to`, where a Patcher wire's `Insert module
-/// here` put it. A chain with no saved wiring is first given its serial one, without `new`. `replaced` is the module the
-/// browser's pick replaced (a second pick in the same browser session): its wires go to `new`, which takes its place.
+/// Wires module `new` into FX Chain `chain`'s Patcher, where a Patcher's pick put it. On the wire `wire` (a Patcher
+/// wire's `Insert module here`), else at the graph's end: after the input for a MIDI node, before the output for an audio
+/// one. A MIDI node is the Patcher's own ([`hold_patcher_midi`]) and is wired in the MIDI graph. A chain with no saved
+/// wiring is first given its serial one, without `new`. `replaced` is the module the browser's pick replaced (a second
+/// pick in the same browser session): its wires go to `new`, which takes its place.
 pub fn insert_between(
     rack: &mut Rack,
     chain: i32,
-    (from, to): (i32, i32),
+    wire: Option<(i32, i32)>,
     new: i32,
     replaced: Option<i32>,
 ) {
-    let members: Vec<i32> = graph_members(rack, chain)
-        .into_iter()
-        .filter(|&id| id != new)
-        .collect();
+    let midi = rack.get(new).is_some_and(|m| is_midi_type(m.type_id));
+    if midi {
+        hold_patcher_midi(rack, chain, new);
+    }
+    let members: Vec<i32> = if midi {
+        midi_nodes(rack, chain)
+    } else {
+        graph_members(rack, chain)
+    }
+    .into_iter()
+    .filter(|&id| id != new)
+    .collect();
     let Some(module) = rack.get_mut(chain) else {
         return;
     };
     let blob = &mut module.file.custom_data;
-    let mut edges = graph(blob.as_deref());
     if let Some(old) = replaced {
-        for edge in &mut edges {
-            if edge.from == old {
-                edge.from = new;
+        // Both graphs: the replaced module's wires go to `new`, whichever graph they are in.
+        let rename = |edges: &mut Vec<honeydew_audio::fx_chain::FxEdge>| {
+            for edge in edges.iter_mut() {
+                if edge.from == old {
+                    edge.from = new;
+                }
+                if edge.to == old {
+                    edge.to = new;
+                }
             }
-            if edge.to == old {
-                edge.to = new;
-            }
-        }
+        };
+        let mut audio = graph(blob.as_deref());
+        rename(&mut audio);
+        store_graph(blob, &audio);
+        let mut midi_edges = midi_graph(blob.as_deref());
+        rename(&mut midi_edges);
+        store_midi_graph(blob, &midi_edges);
+        return;
+    }
+    let mut edges = if midi {
+        midi_graph(blob.as_deref())
     } else {
-        if edges.is_empty() {
+        graph(blob.as_deref())
+    };
+    if edges.is_empty() {
+        edges = if midi {
             let mut previous = 0;
+            let mut serial = Vec::with_capacity(members.len());
             for &id in &members {
-                edges.push(honeydew_audio::fx_chain::FxEdge {
+                serial.push(honeydew_audio::fx_chain::FxEdge {
                     from: previous,
                     to: id,
                 });
                 previous = id;
             }
-            edges.push(honeydew_audio::fx_chain::FxEdge {
-                from: previous,
-                to: -1,
-            });
-        }
-        let Some(at) = edges
-            .iter()
-            .position(|edge| edge.from == from && edge.to == to)
-        else {
-            return;
+            serial
+        } else {
+            serial_edges(&members)
         };
-        edges.remove(at);
-        edges.push(honeydew_audio::fx_chain::FxEdge { from, to: new });
-        edges.push(honeydew_audio::fx_chain::FxEdge { from: new, to });
     }
-    store_graph(blob, &edges);
+    // The wire it goes on: the given one, else the graph's last wire to the output (audio) or its first from the
+    // input (MIDI).
+    let at = match wire {
+        Some(wire) => edges.iter().position(|edge| (edge.from, edge.to) == wire),
+        None if midi => edges.iter().position(|edge| edge.from == 0),
+        None => edges.iter().position(|edge| edge.to == -1),
+    };
+    match at {
+        Some(at) => {
+            let (from, to) = (edges[at].from, edges[at].to);
+            edges.remove(at);
+            edges.push(honeydew_audio::fx_chain::FxEdge { from, to: new });
+            edges.push(honeydew_audio::fx_chain::FxEdge { from: new, to });
+        }
+        None if wire.is_some() => return,
+        None if midi => edges.push(honeydew_audio::fx_chain::FxEdge { from: 0, to: new }),
+        None => edges.push(honeydew_audio::fx_chain::FxEdge {
+            from: new,
+            to: -1,
+        }),
+    }
+    if midi {
+        store_midi_graph(blob, &edges);
+    } else {
+        store_graph(blob, &edges);
+    }
 }
 
 /// The serial wiring of `members`: the input, each in rack order, then the output.

@@ -100,6 +100,8 @@ const CARD_HEADER: f32 = 1.5;
 const NODE_W_U: f32 = 8.0;
 /// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
 const BOX_W: f32 = 4.0;
+/// A Patcher node's ports sit this many U outside its card or box, clear of the card's controls.
+const PORT_GAP_U: f32 = 1.0;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
 /// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
 const ZOOM_MIN: f32 = 0.25;
@@ -2340,7 +2342,8 @@ impl RackPanel {
         if let Some(chain) = self.patcher_page.filter(|_| self.patcher_drawing) {
             return self.show_patcher_page(ui, cx, rack, index, channel, chain);
         }
-        self.patcher_page = None;
+        // The page is not cleared here: the rack is also drawn while the Patcher is not (its rack closed, or the editor
+        // drawn after the rack). The page is drawn only while `patcher_drawing` (above).
         let chained = chained(&channel.rack);
         let heights: Vec<f32> = channel
             .rack
@@ -4358,11 +4361,13 @@ impl RackPanel {
         let top = area.top();
         let travel = vec2(area.width().max(1.0), area.height().max(1.0));
         // A node's size in points at zoom 1: INPUT and OUTPUT are boxes, an effect its card.
+        // A node's room: its box or card, with the ports' gap on either side of it.
+        let gap = PORT_GAP_U * unit;
         let size_of = |id: i32| {
             if id <= 0 {
-                vec2(BOX_W * unit, 1.6 * unit)
+                vec2(BOX_W * unit + 2.0 * gap, 1.6 * unit)
             } else {
-                vec2(w, heights.get(&id).copied().unwrap_or(3.4 * unit))
+                vec2(w + 2.0 * gap, heights.get(&id).copied().unwrap_or(3.4 * unit))
             }
         };
         // The largest x and y a node may have: its edges kept on the canvas, so no card is cut off by the page's edge.
@@ -4469,24 +4474,30 @@ impl RackPanel {
                 stored.x.clamp(0.0, max_x(id)),
                 stored.y.clamp(0.0, max_y(id)),
             );
-            let size = size_of(id);
+            // The drawn node is its card or box; the gap on either side of it holds its ports.
+            let size = size_of(id) - vec2(2.0 * gap, 0.0);
             nodes.push((
                 id,
                 Rect::from_min_size(
                     pos2(
-                        area.left() + normalized.x * travel.x * view_zoom + view_pan.x,
+                        area.left()
+                            + normalized.x * travel.x * view_zoom
+                            + view_pan.x
+                            + gap * view_zoom,
                         top + normalized.y * travel.y * view_zoom + view_pan.y,
                     ),
                     size * view_zoom,
                 ),
             ));
         }
+        let scale = view_zoom;
         let port_center = |id: i32, output: bool| {
             nodes.iter().find(|(node, _)| *node == id).map(|(_, node)| {
-                pos2(
-                    if output { node.right() } else { node.left() },
-                    node.center().y,
-                )
+                let x = match output {
+                    true => node.right() + gap * scale,
+                    false => node.left() - gap * scale,
+                };
+                pos2(x, node.center().y)
             })
         };
         // The chain's instrument sounds in at INPUT, so an audio wire from INPUT is drawn from the instrument's output.
@@ -4507,15 +4518,15 @@ impl RackPanel {
                 let tip = b - direction * (0.18 * unit);
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
-                let wire = if self
-                    .patcher_sel
-                    .contains(&PatchSel::Wire(edge.from, edge.to))
-                {
-                    ink
-                } else if wire_midi(edge.from, edge.to) == Some(true) {
-                    midi_color
-                } else {
-                    muted.gamma_multiply(wire_opacity(&gains, edge.from, edge.to))
+                // A selected wire takes the ink at its own strength's opacity, as an unselected one (a MIDI wire is solid).
+                let selected_wire = self.patcher_sel.contains(&PatchSel::Wire(edge.from, edge.to));
+                let midi_wire = wire_midi(edge.from, edge.to) == Some(true);
+                let alpha = wire_opacity(&gains, edge.from, edge.to);
+                let wire = match (selected_wire, midi_wire) {
+                    (true, true) => ink,
+                    (true, false) => ink.gamma_multiply(alpha),
+                    (false, true) => midi_color,
+                    (false, false) => muted.gamma_multiply(alpha),
                 };
                 painter.line_segment([a, tip], Stroke::new(3.5, wire));
                 painter.add(Shape::convex_polygon(
@@ -4538,7 +4549,7 @@ impl RackPanel {
                 let hit = if id <= 0 {
                     4.0 * radius
                 } else {
-                    (4.0 * radius).max(2.4 * unit)
+                    (4.0 * radius).max(1.8 * unit)
                 };
                 Some((id, Rect::from_center_size(at, vec2(hit, hit))))
             })
@@ -4619,8 +4630,8 @@ impl RackPanel {
                     text,
                 );
             }
-            let in_port = pos2(node_rect.left(), node_rect.center().y);
-            let out_port = pos2(node_rect.right(), node_rect.center().y);
+            let in_port = pos2(node_rect.left() - gap * view_zoom, node_rect.center().y);
+            let out_port = pos2(node_rect.right() + gap * view_zoom, node_rect.center().y);
             // A triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT). The colour follows the
             // side: an input is white, an output orange, so a port's direction reads at a glance.
             let (in_kind, out_kind) = kinds(id);
@@ -4639,10 +4650,13 @@ impl RackPanel {
                 && body.is_pointer_button_down_on()
                 && !body.dragged()
                 && !self.patcher_long
-                && self.patcher_sel.contains(&PatchSel::Node(id))
                 && press.is_some_and(|start| now - start >= 0.5)
             {
                 self.patcher_long = true;
+                // The long press on the name strip selects the card, and its menu opens over the selection.
+                if !self.patcher_sel.contains(&PatchSel::Node(id)) {
+                    self.patcher_sel.push(PatchSel::Node(id));
+                }
                 self.patcher_menu = true;
                 if let Some(at) = ui.input(|input| input.pointer.interact_pos()) {
                     self.patcher_row.hold_at(at);
@@ -4724,7 +4738,7 @@ impl RackPanel {
                 let hit = if id <= 0 {
                     4.0 * port_radius
                 } else {
-                    (4.0 * port_radius).max(2.4 * unit)
+                    (4.0 * port_radius).max(1.8 * unit)
                 };
                 let port = Rect::from_center_size(at, vec2(hit, hit));
                 let response = ui.interact(
@@ -4833,7 +4847,11 @@ impl RackPanel {
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, edge)| PatchSel::Wire(edge.from, edge.to))
         };
-        let down = background.is_pointer_button_down_on();
+        // The area select goes on while the button is held, whichever widget egui gave the press (a drag from the long
+        // press would otherwise end at its first move).
+        let held = ui.input(|input| input.pointer.primary_down());
+        let down =
+            background.is_pointer_button_down_on() || (self.patcher_marquee.is_some() && held);
         let pointer = ui.input(|input| input.pointer.interact_pos());
         if down
             && !background.dragged()
@@ -5216,7 +5234,7 @@ impl RackPanel {
         // The card's body is a preview of the graph, as VS Code's minimap is of the code: no touches, no zoom. The edit
         // button opens the graph to edit (`Overlay::PatcherFull`).
         if let Some(module) = rack.get(chain) {
-            self.patcher_preview(ui, cx, body, module, ink);
+            self.patcher_preview(ui, cx, body, module, &cards, ink);
         }
         let card_edits: Vec<(i32, CardEdits)> = Vec::new();
         for card in cards {
@@ -5245,6 +5263,7 @@ impl RackPanel {
         cx: &UiCtx,
         rect: Rect,
         module: &ModuleInstance,
+        cards: &[ModuleInstance],
         ink: Color32,
     ) {
         let blob = module.file.custom_data.as_deref();
@@ -5265,31 +5284,30 @@ impl RackPanel {
             true => vec2(0.08 * inner.width(), 0.22 * inner.height()),
             false => vec2(0.2 * inner.width(), 0.3 * inner.height()),
         };
-        // Unsaved: INPUT at the left edge, OUTPUT at the right, the effects spread between them. Every position is kept
-        // in the body, so no box runs past the card.
-        let n = ids.len();
+        // The canvas's defaults (`patcher_canvas`): INPUT at the top left, OUTPUT at the right, the effects in two columns.
         let fallback = |id: i32| -> Pos2 {
             match id {
-                0 => pos2(0.0, 0.5),
-                -1 => pos2(1.0, 0.5),
+                0 => pos2(0.015, 0.08),
+                -1 => pos2(1.0, 0.68),
                 _ => {
-                    let i = ids.iter().position(|&x| x == id).unwrap_or(0) as f32;
-                    let x = match n {
-                        0 | 1 => 0.5,
-                        _ => 0.15 + 0.7 * i / (n - 1) as f32,
-                    };
-                    pos2(x, 0.5)
+                    let i = ids.iter().position(|&x| x == id).unwrap_or(0);
+                    let x = if i % 2 == 0 { 0.02 } else { 1.0 };
+                    pos2(x, 0.08 + (i / 2) as f32 * 0.4)
                 }
             }
         };
         let mut boxes: HashMap<i32, Rect> = HashMap::new();
         for &id in ids.iter().chain([0, -1].iter()) {
             let at = saved.get(&id).copied().unwrap_or_else(|| fallback(id));
-            let normal = pos2(at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0));
-            let travel = inner.size() - size(id);
-            let top_left =
-                inner.min + vec2(normal.x * travel.x.max(0.0), normal.y * travel.y.max(0.0));
-            boxes.insert(id, Rect::from_min_size(top_left, size(id)));
+            // The canvas's place: the normalised position across the body, the whole node kept inside it.
+            let node = size(id);
+            let most = vec2(
+                (1.0 - node.x / inner.width().max(1.0)).max(0.0),
+                (1.0 - node.y / inner.height().max(1.0)).max(0.0),
+            );
+            let normal = pos2(at.x.clamp(0.0, most.x), at.y.clamp(0.0, most.y));
+            let top_left = inner.min + vec2(normal.x * inner.width(), normal.y * inner.height());
+            boxes.insert(id, Rect::from_min_size(top_left, node));
         }
         let painter = ui.painter_at(ui.clip_rect().intersect(rect));
         // Thin lines: a wire and a box's outline are a fraction of a U, so a small box stays a box.
@@ -5303,10 +5321,22 @@ impl RackPanel {
             let stroke = Stroke::new(line.width, ink.gamma_multiply(opacity));
             painter.line_segment([from.right_center(), to.left_center()], stroke);
         }
+        let label_ink = cx.theme.colors.text.to_color32();
         for (id, node) in &boxes {
             if *id == 0 || *id == -1 || ids.contains(id) {
                 painter.rect_filled(*node, 0.0, ink.gamma_multiply(0.2));
                 painter.rect_stroke(*node, 0.0, line, StrokeKind::Inside);
+            }
+            // An effect's name, wrapped inside its box.
+            if let Some(card) = cards.iter().find(|m| m.instance_id == *id).filter(|_| *id > 0) {
+                let inside = node.shrink(0.2 * unit);
+                let galley = painter.layout(
+                    card.title().to_owned(),
+                    cx.m.font_id(FontSize::Pt10),
+                    label_ink,
+                    inside.width().max(1.0),
+                );
+                painter.with_clip_rect(*node).galley(inside.min, galley, label_ink);
             }
         }
     }
@@ -5724,20 +5754,23 @@ impl RackPanel {
             if instrument(module.type_id) == Some(SynthKind::DwSampler) {
                 items.extend(builder_item(full_range(module)));
             }
-            // Select module takes the first free row of column 0, so the menu has no gap there (Cut is in column 1).
-            let row = (0..)
-                .find(|r| !items.iter().any(|i| i.col == 0 && i.row == *r))
-                .unwrap_or(0);
-            items.push(PopupItem::new(
-                CardAction::ToggleSelection,
-                0,
-                row,
-                if selecting {
-                    "Unselect module"
-                } else {
-                    "Select module"
-                },
-            ));
+            // A Patcher node is selected by a long press on its name strip, not from this menu.
+            if !in_patcher {
+                // Select module takes the first free row of column 0, so the menu has no gap there (Cut is in column 1).
+                let row = (0..)
+                    .find(|r| !items.iter().any(|i| i.col == 0 && i.row == *r))
+                    .unwrap_or(0);
+                items.push(PopupItem::new(
+                    CardAction::ToggleSelection,
+                    0,
+                    row,
+                    if selecting {
+                        "Unselect module"
+                    } else {
+                        "Select module"
+                    },
+                ));
+            }
             let menu_id = ui.id().with(("rack card menu", id));
             let r = popup::show(ctx, menu_id, at, screen, &items, cx);
             if r.close {

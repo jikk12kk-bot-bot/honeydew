@@ -234,14 +234,27 @@ fn apply(
             let target = at;
             let at = picker.added.map_or(at, InsertAt::Replace);
             let id = add_module(&mut ch.rack, type_id, at);
-            if let InsertAt::Between { chain, from, to } = target {
-                crate::song::fx_chains::insert_between(
-                    &mut ch.rack,
-                    chain,
-                    (from, to),
-                    id,
-                    picker.added,
-                );
+            // A Patcher's pick is wired into its graph: on the wire it was made from, else at the graph's end.
+            match target {
+                InsertAt::Between { chain, from, to } => {
+                    crate::song::fx_chains::insert_between(
+                        &mut ch.rack,
+                        chain,
+                        Some((from, to)),
+                        id,
+                        picker.added,
+                    );
+                }
+                InsertAt::Into(chain) => {
+                    crate::song::fx_chains::insert_between(
+                        &mut ch.rack,
+                        chain,
+                        None,
+                        id,
+                        picker.added,
+                    );
+                }
+                _ => {}
             }
             picker.added = Some(id);
             // Every new DW Sampler loads Close Grand.
