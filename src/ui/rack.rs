@@ -4848,11 +4848,13 @@ impl RackPanel {
             let press = ui.input(|input| input.pointer.press_start_time());
             // A press on a port's dot is that port's wire, not the card's long press (the header strip can overlap it).
             let hit = (4.0 * port_radius).max(1.8 * unit * view_zoom);
-            let press_at_port = ui.input(|input| input.pointer.press_origin()).is_some_and(|at| {
-                [in_port, out_port]
-                    .iter()
-                    .any(|&port| Rect::from_center_size(port, vec2(hit, hit)).contains(at))
-            });
+            let press_at_port = ui
+                .input(|input| input.pointer.press_origin())
+                .is_some_and(|at| {
+                    [in_port, out_port]
+                        .iter()
+                        .any(|&port| Rect::from_center_size(port, vec2(hit, hit)).contains(at))
+                });
             if id > 0
                 && body.is_pointer_button_down_on()
                 && !body.dragged()
