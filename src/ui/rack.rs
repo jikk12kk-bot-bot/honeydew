@@ -4630,7 +4630,9 @@ impl RackPanel {
             // are grabbed by their box.
             // A card's grab is its title strip only (at least 2 U tall, whatever the zoom): a drag on the card's body
             // belongs to the card (a plugin's keys, its controls), not to the node. INPUT and OUTPUT are their boxes.
-            let grab = match id > 0 {
+            // A compact node (its card closed in the Patcher) is a box, grabbed whole.
+            let compact = id > 0 && self.patcher_closed.contains(&id);
+            let grab = match id > 0 && !compact {
                 true => {
                     let strip =
                         cx.m.scaled(NODE_SCALE * view_zoom)
@@ -4646,7 +4648,42 @@ impl RackPanel {
                 ui.id().with(("fx graph node", card_id, id)),
                 Sense::click_and_drag(),
             );
-            if id > 0 {
+            if compact {
+                // A compact node is a box, as INPUT and OUTPUT are, outlined in the card's colour with its name wrapped
+                // inside. A double tap opens the card.
+                let corner = CARD_CORNER * unit * view_zoom;
+                let fill = cx.theme.colors.control_fill.to_color32();
+                painter.rect_filled(node_rect, corner, fill);
+                painter.rect_stroke(
+                    node_rect.shrink(1.0),
+                    corner,
+                    card_outline(cx),
+                    StrokeKind::Inside,
+                );
+                if let Some(card) = cards.iter().find(|m| m.instance_id == id) {
+                    let inside = node_rect.shrink(0.2 * unit);
+                    let galley = painter.layout(
+                        card.title().to_owned(),
+                        cx.m.font_id(FontSize::Pt10),
+                        text,
+                        inside.width().max(1.0),
+                    );
+                    painter
+                        .with_clip_rect(node_rect)
+                        .galley(inside.min, galley, text);
+                }
+                if selected {
+                    painter.rect_stroke(
+                        node_rect.shrink(1.0),
+                        corner,
+                        Stroke::new(2.0, accent),
+                        StrokeKind::Inside,
+                    );
+                }
+                if body.double_clicked() {
+                    self.patcher_closed.remove(&id);
+                }
+            } else if id > 0 {
                 // The whole card, drawn at the node's scale: its controls take their own taps; the header moves it.
                 let scaled = cx.m.scaled(NODE_SCALE * view_zoom);
                 let node_cx = crate::ui::UiCtx {
