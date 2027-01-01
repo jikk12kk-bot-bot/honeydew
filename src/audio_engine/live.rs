@@ -4,6 +4,7 @@
 //! second, per-instrument copy). The note effects run in real time ([`LiveNoteChain`]).
 
 use honeydew_audio::instrument::InstrumentModule;
+use honeydew_audio::fx_chain::FxEdge;
 use honeydew_audio::note_effects::{LiveNoteChain, LiveNoteEvent, PADS};
 
 use super::prepare::{KIT, note_effect, song_end_beat};
@@ -24,6 +25,129 @@ pub(super) struct Live {
     effects: usize,
     /// The channel's current lane is a notes lane; until the app says, its first lane.
     pub notes_lane: bool,
+    /// The Patchers' live notes, each on its own wires.
+    patchers: Vec<PatcherLive>,
+    /// Per instrument: a Patcher owns it. Its notes come only along its wires, never from the channel's own path.
+    routed: Vec<bool>,
+    /// The instrument notes the Patchers sent in a pass, sounded in order (kept, so a pass allocates nothing).
+    sounds: Vec<Sound>,
+    /// Instrument notes a song edit left sounding (id and key), let go at the next pass.
+    released: Vec<(i32, u8)>,
+}
+
+/// A Patcher's live notes: its MIDI wires run in real time. A key enters at the source, and along each wire its notes
+/// go on: a note effect runs its own live chain of one and passes on what it makes, and an instrument sounds what
+/// reaches it. As a song's notes do, they reach only along the wires.
+struct PatcherLive {
+    edges: Vec<FxEdge>,
+    /// The nodes the source reaches, breadth first: a note effect (its live chain) or an instrument (by its id).
+    nodes: Vec<(i32, Node)>,
+    /// The source's keys down: a note-off is sent only for one of them.
+    held: u128,
+    /// The instruments sounding a key from here: their id and key.
+    sounding: Vec<(i32, u8)>,
+    /// Scratch for a chain's due notes.
+    scratch: Vec<LiveNoteEvent>,
+}
+
+enum Node {
+    Effect(LiveNoteChain),
+    Instrument,
+}
+
+/// An instrument's note on or off, from a Patcher's wires.
+struct Sound {
+    id: i32,
+    on: bool,
+    key: u8,
+    velocity: f32,
+}
+
+impl PatcherLive {
+    /// Key `key` goes down (`on`) or up at the source. A note-off is sent only for a key held.
+    fn key(&mut self, now: u64, key: u8, velocity: f32, on: bool, sounds: &mut Vec<Sound>) {
+        let bit = 1_u128.checked_shl(u32::from(key)).unwrap_or(0);
+        if on {
+            self.held |= bit;
+        } else if self.held & bit != 0 {
+            self.held &= !bit;
+        } else {
+            return;
+        }
+        self.deliver(now, 0, on, key, velocity, sounds);
+    }
+
+    /// Sends a note on or off from node `from` along each of its wires: an effect takes it, an instrument sounds it.
+    fn deliver(
+        &mut self,
+        now: u64,
+        from: i32,
+        on: bool,
+        key: u8,
+        velocity: f32,
+        sounds: &mut Vec<Sound>,
+    ) {
+        for at in 0..self.edges.len() {
+            let (source, to) = (self.edges[at].from, self.edges[at].to);
+            if source != from {
+                continue;
+            }
+            let Some((_, node)) = self.nodes.iter_mut().find(|(id, _)| *id == to) else {
+                continue;
+            };
+            match node {
+                Node::Effect(chain) => {
+                    if on {
+                        chain.note_on(now, key, velocity, true);
+                    } else {
+                        chain.note_off(now, key);
+                    }
+                }
+                Node::Instrument => {
+                    let pair = (to, key);
+                    if !on {
+                        self.sounding.retain(|held| *held != pair);
+                    } else if !self.sounding.contains(&pair) {
+                        self.sounding.push(pair);
+                    }
+                    sounds.push(Sound {
+                        id: to,
+                        on,
+                        key,
+                        velocity,
+                    });
+                }
+            }
+        }
+    }
+
+    /// One pass at frame `now`: the notes each effect has due, that it passed on (level 1 and up), go on along its wires.
+    fn run(&mut self, now: u64, song_beat: f64, sounds: &mut Vec<Sound>) {
+        let mut out = std::mem::take(&mut self.scratch);
+        for at in 0..self.nodes.len() {
+            let id = self.nodes[at].0;
+            let Node::Effect(chain) = &mut self.nodes[at].1 else {
+                continue;
+            };
+            out.clear();
+            chain.due(now, song_beat, &mut out);
+            for event in out.iter().copied().filter(|event| event.level > 0) {
+                self.deliver(now, id, event.on, event.key, event.velocity, sounds);
+            }
+        }
+        self.scratch = out;
+    }
+
+    /// The frame of the next note any of this Patcher's effects has due.
+    fn next_due(&self) -> Option<u64> {
+        self.nodes
+            .iter()
+            .filter_map(|(_, node)| match node {
+                Node::Effect(chain) => chain.next_due(),
+                Node::Instrument => None,
+            })
+            .min()
+    }
 }
 
 /// The live path of `channel`, whose `instruments` the engine plays; `None` when nothing on it plays a note and it
@@ -75,12 +199,71 @@ pub(super) fn build(
         capacity,
     )
     .map_err(EngineError::Notes)?;
+    // Each Patcher's live notes: its MIDI wires, run here in real time.
+    let rack = &song.channels[channel].rack;
+    let routed: Vec<bool> = instruments
+        .iter()
+        .map(|(id, _)| owned.contains(id))
+        .collect();
+    let mut patchers = Vec::new();
+    for (host, _) in rack.chains_held() {
+        let Some(module) = rack.get(host) else {
+            continue;
+        };
+        let edges = crate::song::fx_chains::midi_graph(module.file.custom_data.as_deref());
+        if edges.is_empty() {
+            continue;
+        }
+        // The nodes the source reaches, breadth first.
+        let mut reached = vec![0];
+        let mut at = 0;
+        while at < reached.len() {
+            let from = reached[at];
+            at += 1;
+            for edge in edges.iter().filter(|edge| edge.from == from) {
+                if edge.to > 0 && !reached.contains(&edge.to) {
+                    reached.push(edge.to);
+                }
+            }
+        }
+        let mut nodes = Vec::new();
+        for &id in &reached[1..] {
+            let node = match rack.get(id) {
+                Some(effect) if (47..=51).contains(&effect.type_id) => {
+                    let module = note_effect(song, channel, effect, end_beat)?;
+                    let chain = LiveNoteChain::new(
+                        vec![module],
+                        f64::from(song.time_sig.bar_beats()),
+                        f64::from(sample_rate),
+                        f64::from(tempo_bpm),
+                        CAPACITY,
+                    )
+                    .map_err(EngineError::Notes)?;
+                    Node::Effect(chain)
+                }
+                _ if instruments.iter().any(|(row, _)| *row == id) => Node::Instrument,
+                _ => continue,
+            };
+            nodes.push((id, node));
+        }
+        patchers.push(PatcherLive {
+            edges,
+            nodes,
+            held: 0,
+            sounding: Vec::new(),
+            scratch: Vec::with_capacity(256),
+        });
+    }
     let lanes = &song.channels[channel].lanes;
     Ok(Some(Live {
         chain,
         stages,
         silent,
         effects: count,
+        patchers,
+        routed,
+        sounds: Vec::with_capacity(64),
+        released: Vec::new(),
         notes_lane: lanes
             .first()
             .is_some_and(|lane| lane.kind == LaneKind::Notes),
@@ -101,6 +284,10 @@ impl Live {
         old_rows: &[(i32, InstrumentModule)],
         now: u64,
     ) {
+        // A note a Patcher sent before the edit is let go at the next pass, on the instrument it sounds.
+        self.released
+            .extend(old.patchers.iter().flat_map(|patcher| patcher.sounding.iter().copied()));
+        self.released.append(&mut old.released);
         let stages = &old.stages;
         self.chain
             .take_over(&mut old.chain, now, |route, level, notes_lane| {
@@ -156,6 +343,7 @@ impl SongAudioEngine {
             live.chain.note_on(now, key, velocity, live.notes_lane);
             super::set_key(&mut self.sounding[channel], key, true);
         }
+        self.patchers_key(channel, now, key, velocity, true);
     }
 
     /// Key `key` lifts on `channel`. One that is not down (Play cut it) changes nothing: its key stays as the song
@@ -169,6 +357,68 @@ impl SongAudioEngine {
             live.chain.note_off(now, key);
             super::set_key(&mut self.sounding[channel], key, false);
         }
+        self.patchers_key(channel, now, key, 0.0, false);
+    }
+
+    /// The Patchers of `channel` take a key: along their wires, and what reaches an instrument sounds.
+    fn patchers_key(&mut self, channel: usize, now: u64, key: u8, velocity: f32, on: bool) {
+        let Some(Some(live)) = self.live.get_mut(channel) else {
+            return;
+        };
+        if live.patchers.is_empty() {
+            return;
+        }
+        let mut sounds = std::mem::take(&mut live.sounds);
+        for patcher in &mut live.patchers {
+            patcher.key(now, key, velocity, on, &mut sounds);
+        }
+        self.play(channel, &mut sounds);
+        if let Some(Some(live)) = self.live.get_mut(channel) {
+            live.sounds = sounds;
+        }
+    }
+
+    /// The Patchers' live notes due by frame `now`, on every channel.
+    fn patchers_due(&mut self, now: u64, song_beat: f64) {
+        for channel in 0..self.live.len() {
+            let Some(Some(live)) = self.live.get_mut(channel) else {
+                continue;
+            };
+            if live.patchers.is_empty() && live.released.is_empty() {
+                continue;
+            }
+            let mut sounds = std::mem::take(&mut live.sounds);
+            for patcher in &mut live.patchers {
+                patcher.run(now, song_beat, &mut sounds);
+            }
+            let released = std::mem::take(&mut live.released);
+            self.play(channel, &mut sounds);
+            for (id, key) in released {
+                self.key_up(channel, Some(id), key);
+            }
+            if let Some(Some(live)) = self.live.get_mut(channel) {
+                live.sounds = sounds;
+            }
+        }
+    }
+
+    /// Sounds `sounds` on the instruments of `channel`, in order, and empties it.
+    fn play(&mut self, channel: usize, sounds: &mut Vec<Sound>) {
+        for sound in sounds.drain(..) {
+            if sound.on {
+                let row = self
+                    .instruments
+                    .get_mut(channel)
+                    .and_then(|modules| modules.iter_mut().find(|(id, _)| *id == sound.id));
+                if let Some((_, module)) = row
+                    && module.hears(sound.key)
+                {
+                    module.instrument.note_on(sound.key, sound.velocity, 0.5);
+                }
+            } else {
+                self.key_up(channel, Some(sound.id), sound.key);
+            }
+        }
     }
 
     /// Sends every live note on and off due at `cursor` into the render call, each channel before the targets of its
@@ -176,6 +426,7 @@ impl SongAudioEngine {
     pub(super) fn live_due(&mut self, cursor: usize) {
         let now = self.live_frame(cursor);
         let song_beat = self.beat();
+        self.patchers_due(now, song_beat);
         for at in 0..self.midi_sends.order.len() {
             let channel = self.midi_sends.order[at];
             let Some(live) = &mut self.live[channel] else {
@@ -201,8 +452,12 @@ impl SongAudioEngine {
             .live
             .iter()
             .flatten()
-            .filter_map(|live| live.chain.next_due());
-        next.min().map(|next| next.saturating_sub(now))
+            .flat_map(|live| {
+                let patchers = live.patchers.iter().filter_map(PatcherLive::next_due);
+                live.chain.next_due().into_iter().chain(patchers)
+            })
+            .min();
+        next.map(|next| next.saturating_sub(now))
     }
 
     /// Every live note in flight is forgotten: all notes off (Stop, `AllNotesOff`). A position re-sync leaves live keys
@@ -260,7 +515,10 @@ impl SongAudioEngine {
                 Some(live) => (Some(live.stages[position]), live.silent[position]),
                 None => (None, false),
             };
-            if notes_lane && stage != Some(level) {
+            let routed = self.live[channel]
+                .as_ref()
+                .is_some_and(|live| live.routed[position]);
+            if routed || (notes_lane && stage != Some(level)) {
                 continue;
             }
             let (id, module) = &mut self.instruments[channel][position];
