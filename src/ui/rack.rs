@@ -101,7 +101,7 @@ const NODE_W_U: f32 = 8.0;
 /// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
 const BOX_W: f32 = 4.0;
 /// A Patcher node's ports sit this many U outside its card or box, clear of the card's controls.
-const PORT_GAP_U: f32 = 1.6;
+const PORT_GAP_U: f32 = 1.3;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
 /// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
 const ZOOM_MIN: f32 = 0.25;
@@ -552,8 +552,11 @@ fn segment_hits(a: Pos2, b: Pos2, rect: Rect) -> bool {
 }
 
 /// A patcher port's colour by side: an input is white, an output orange.
-const PORT_INPUT: Color32 = Color32::WHITE;
-const PORT_OUTPUT: Color32 = Color32::from_rgb(255, 140, 0);
+/// A port's colour for the card's colour `card`: an output takes it, an input its greyscale.
+fn port_grey(card: Color32) -> Color32 {
+    let luma = 0.299 * card.r() as f32 + 0.587 * card.g() as f32 + 0.114 * card.b() as f32;
+    Color32::from_gray(luma.round() as u8)
+}
 
 /// Draws a port of `kind` at `at`, radius `r`: a triangle pointing right (into the node on an input, out of it on an
 /// output), a square, or a circle.
@@ -4622,7 +4625,7 @@ impl RackPanel {
             .filter(|(id, _)| *id != -1)
             .filter_map(|&(id, _)| {
                 let at = port_center(id, true)?;
-                let radius = 0.36 * unit * view_zoom;
+                let radius = 0.22 * unit * view_zoom;
                 let hit = if id <= 0 {
                     4.0 * radius
                 } else {
@@ -4632,12 +4635,13 @@ impl RackPanel {
             })
             .collect();
         for (id, node_rect) in nodes.iter().copied() {
-            let selected =
-                self.patcher_pick == Some(id) || self.patcher_sel.contains(&PatchSel::Node(id));
+            // The card is outlined when selected; a wire drawn from its output outlines that dot instead.
+            let selected = self.patcher_sel.contains(&PatchSel::Node(id));
+            let picked = self.patcher_pick == Some(id);
             // The Patcher's colour is the channel's (the rack pill's): the selection, the ports and the wires take it.
             let accent = ink;
             // The dots read as ports (0.36 U radius, 0.72 U across).
-            let port_radius = 0.36 * unit * view_zoom;
+            let port_radius = 0.22 * unit * view_zoom;
             // The whole card is the node's grab, registered before the card is drawn: its controls win their own taps
             // (the toggle, the ⋮ menu, the mix), and a drag anywhere else on the card moves the node. INPUT and OUTPUT
             // are grabbed by their box.
@@ -4775,14 +4779,17 @@ impl RackPanel {
                     [in_port, pos2(node_rect.left(), in_port.y)],
                     Stroke::new(2.0, accent),
                 );
-                draw_port(&painter, in_port, port_radius, in_kind, PORT_INPUT);
+                draw_port(&painter, in_port, port_radius, in_kind, port_grey(accent));
             }
             if id != -1 {
                 painter.line_segment(
                     [out_port, pos2(node_rect.right(), out_port.y)],
                     Stroke::new(2.0, accent),
                 );
-                draw_port(&painter, out_port, port_radius, out_kind, PORT_OUTPUT);
+                draw_port(&painter, out_port, port_radius, out_kind, accent);
+                if picked {
+                    painter.circle_stroke(out_port, port_radius * 1.8, Stroke::new(2.0, accent));
+                }
             }
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
             let now = ui.input(|input| input.time);
@@ -4820,7 +4827,10 @@ impl RackPanel {
             // A drag moves its card anywhere on the page, without selecting it; the empty canvas pans. INPUT and OUTPUT
             // move by their dots. Selection is by area or the card's Select module.
             if body.drag_started() {
-                self.patcher_menu = false;
+                // A long press's menu stays up through the drag it may have started (the finger's slide).
+                if !self.patcher_long {
+                    self.patcher_menu = false;
+                }
                 let press = ui.input(|input| input.pointer.press_origin());
                 match press.and_then(|at| out_zones.iter().find(|(_, zone)| zone.contains(at))) {
                     // A press on an output port is that port's wire, though egui gave the press to this card.
