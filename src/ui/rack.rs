@@ -1795,6 +1795,63 @@ fn with_patcher_nodes(rack: &Rack, id: i32) -> Vec<ModuleInstance> {
         .collect()
 }
 
+/// A Patcher paste onto the audio wire `wire`: the copied effects go in on it, between its two cards. Without copied
+/// wires among them they go in series, in the order copied; with some, each copy with no wire in takes the wire's start
+/// and each with no wire out its end.
+fn paste_on_wire(
+    rack: &mut Rack,
+    chain: i32,
+    modules: &[ModuleInstance],
+    wires: &[(i32, i32)],
+    wire: (i32, i32),
+) {
+    let mut edges = crate::song::fx_chains::audio_edges(rack, chain);
+    let Some(at) = edges.iter().position(|edge| (edge.from, edge.to) == wire) else {
+        return;
+    };
+    let (from, to) = (edges[at].from, edges[at].to);
+    edges.remove(at);
+    let ids: Vec<(i32, i32)> = modules
+        .iter()
+        .map(|module| {
+            (
+                module.instance_id,
+                paste_module(rack, module, InsertAt::Into(chain)),
+            )
+        })
+        .collect();
+    let new_id = |old: i32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
+    let inner: Vec<(i32, i32)> = wires
+        .iter()
+        .filter_map(|&(a, b)| Some((new_id(a)?, new_id(b)?)))
+        .collect();
+    let order: Vec<i32> = ids.iter().map(|&(_, new)| new).collect();
+    if inner.is_empty() {
+        let mut previous = from;
+        for &id in &order {
+            edges.push(honeydew_audio::fx_chain::FxEdge {
+                from: previous,
+                to: id,
+            });
+            previous = id;
+        }
+        edges.push(honeydew_audio::fx_chain::FxEdge { from: previous, to });
+    } else {
+        for &id in &order {
+            if !inner.iter().any(|&(_, b)| b == id) {
+                edges.push(honeydew_audio::fx_chain::FxEdge { from, to: id });
+            }
+            if !inner.iter().any(|&(a, _)| a == id) {
+                edges.push(honeydew_audio::fx_chain::FxEdge { from: id, to });
+            }
+        }
+        for &(a, b) in &inner {
+            edges.push(honeydew_audio::fx_chain::FxEdge { from: a, to: b });
+        }
+    }
+    crate::song::fx_chains::set_audio_edges(rack, chain, &edges);
+}
+
 /// A Patcher paste: its effects go in unwired, except the wires copied between them, so nothing joins the chain's
 /// graph until the user wires it.
 fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &[(i32, i32)]) {
@@ -4092,6 +4149,15 @@ impl RackPanel {
                     }
                 }
             }
+            "PasteOnWire" => {
+                let copies = self.patcher_clip.clone();
+                let wires = self.patcher_clip_wires.clone();
+                if let Some(&wire) = request.wires.first() {
+                    paste_on_wire(rack, chain, &copies, &wires, wire);
+                }
+                self.patcher_sel.clear();
+                true
+            }
             "Delete" => {
                 crate::song::fx_chains::delete_nodes(rack, chain, &request.nodes, &request.wires);
                 self.patcher_sel.clear();
@@ -5036,8 +5102,13 @@ impl RackPanel {
             Vec::new()
         } else if only_wires {
             // A wire's long press offers `Add module` between its two nodes, for one wire.
-            match selected_wires.len() {
-                1 => vec!["Add module", "Delete"],
+            match selected_wires[..] {
+                [(from, to)]
+                    if wire_midi(from, to) == Some(false) && !self.patcher_clip.is_empty() =>
+                {
+                    vec!["Add module", "Paste", "Delete"]
+                }
+                [_] => vec!["Add module", "Delete"],
                 _ => vec!["Delete"],
             }
         } else if self.patcher_clip.is_empty() {
@@ -5069,6 +5140,13 @@ impl RackPanel {
                 match labels[i] {
                     "Add module" if only_wires => {
                         if let [(from, to)] = selected_wires[..] {
+                            // The new card lands midway between the wire's two cards, where the canvas puts it.
+                            let nodes = self.patcher_positions.get(&(self.channel, card_id));
+                            let spot = nodes.and_then(|at| {
+                                let (a, b) = (at.get(&from)?, at.get(&to)?);
+                                Some(((a.to_vec2() + b.to_vec2()) / 2.0).to_pos2())
+                            });
+                            self.patcher_place = spot.map(|mid| (card_id, mid));
                             self.patcher_insert = Some(InsertAt::Between {
                                 chain: card_id,
                                 from,
@@ -5082,6 +5160,16 @@ impl RackPanel {
                         // The menu is spent: it does not stay up once the browser is open.
                         self.patcher_paste = None;
                         self.patcher_drop = false;
+                    }
+                    // A clipboard goes onto the selected wire, as Add module does, between its two cards.
+                    "Paste" if only_wires => {
+                        if let [(from, to)] = selected_wires[..] {
+                            self.patcher_request = Some(PatchRequest {
+                                op: "PasteOnWire",
+                                nodes: Vec::new(),
+                                wires: vec![(from, to)],
+                            });
+                        }
                     }
                     "Select All" => {
                         self.patcher_paste = None;
