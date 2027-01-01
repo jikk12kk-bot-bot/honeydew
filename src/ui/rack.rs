@@ -4612,10 +4612,7 @@ impl RackPanel {
                 id,
                 Rect::from_min_size(
                     pos2(
-                        area.left()
-                            + normalized.x * travel.x * view_zoom
-                            + view_pan.x
-                            + gap,
+                        area.left() + normalized.x * travel.x * view_zoom + view_pan.x + gap,
                         top + normalized.y * travel.y * view_zoom + view_pan.y,
                     ),
                     size * view_zoom,
@@ -4671,7 +4668,10 @@ impl RackPanel {
                     );
                     painter.line_segment(
                         [a, tip],
-                        Stroke::new(3.5 + 2.0 * gap_w + 4.0, Color32::WHITE.gamma_multiply(boost)),
+                        Stroke::new(
+                            3.5 + 2.0 * gap_w + 4.0,
+                            Color32::WHITE.gamma_multiply(boost),
+                        ),
                     );
                 }
                 painter.line_segment([a, tip], Stroke::new(3.5, wire));
