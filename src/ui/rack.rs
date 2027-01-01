@@ -4697,10 +4697,18 @@ impl RackPanel {
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
             let now = ui.input(|input| input.time);
             let press = ui.input(|input| input.pointer.press_start_time());
+            // A press on a port's dot is that port's wire, not the card's long press (the header strip can overlap it).
+            let hit = (4.0 * port_radius).max(1.8 * unit);
+            let press_at_port = ui.input(|input| input.pointer.press_origin()).is_some_and(|at| {
+                [in_port, out_port]
+                    .iter()
+                    .any(|&port| Rect::from_center_size(port, vec2(hit, hit)).contains(at))
+            });
             if id > 0
                 && body.is_pointer_button_down_on()
                 && !body.dragged()
                 && !self.patcher_long
+                && !press_at_port
                 && press.is_some_and(|start| now - start >= 0.5)
             {
                 self.patcher_long = true;
@@ -4981,6 +4989,15 @@ impl RackPanel {
                         .filter(|(_, distance)| *distance <= reach)
                         .min_by(|a, b| a.1.total_cmp(&b.1))
                         .map(|(node, _)| node)
+                });
+                // Or on a card's body: the card's input, as a port's release does.
+                let to = to.or_else(|| {
+                    let pointer = pointer?;
+                    nodes
+                        .iter()
+                        .filter(|(node, _)| *node > 0 && Some(*node) != from)
+                        .find(|(_, rect)| rect.contains(pointer))
+                        .map(|(node, _)| *node)
                 });
                 // A wire dropped in empty canvas opens `Paste` or `Add module` where it was let go.
                 if from.is_some()
