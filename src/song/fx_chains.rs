@@ -335,7 +335,8 @@ pub fn graph_positions(blob: Option<&[u8]>) -> Vec<NodePosition> {
             let instance_id = i32::from_le_bytes(entry[..4].try_into().ok()?);
             let x = f32::from_le_bytes(entry[4..8].try_into().ok()?);
             let y = f32::from_le_bytes(entry[8..12].try_into().ok()?);
-            (instance_id > 0 && x.is_finite() && y.is_finite()).then_some(NodePosition {
+            // INPUT (0) and OUTPUT (-1) keep their places too, as the effects do.
+            (instance_id >= -1 && x.is_finite() && y.is_finite()).then_some(NodePosition {
                 instance_id,
                 x: x.clamp(0.0, 1.0),
                 y: y.clamp(0.0, 1.0),
@@ -839,8 +840,13 @@ impl Rack {
             let mapped_positions: Vec<_> = graph_positions(custom_data)
                 .into_iter()
                 .filter_map(|position| {
+                    // INPUT and OUTPUT keep their ids; an effect takes its copy's.
+                    let instance_id = match position.instance_id {
+                        id if id <= 0 => id,
+                        id => remap(id)?,
+                    };
                     Some(NodePosition {
-                        instance_id: remap(position.instance_id)?,
+                        instance_id,
                         ..position
                     })
                 })

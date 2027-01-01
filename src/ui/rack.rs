@@ -1778,44 +1778,26 @@ fn is_audio_effect(rack: &Rack, id: i32) -> bool {
     })
 }
 
-/// Pastes `modules` in series at the end of FX Chain `chain`, before its output: the chain's last wire is bridged to
-/// them, in order.
-fn paste_chain_end(rack: &mut Rack, chain: i32, modules: &[ModuleInstance]) {
-    if modules.is_empty() {
-        return;
-    }
-    let mut edges = crate::song::fx_chains::audio_edges(rack, chain);
-    let Some(last) = edges.iter().position(|edge| edge.to == -1) else {
-        return;
+/// The clipboard of a card's `Copy`: the module alone, or a Patcher with its effects and instruments, in rack order, so
+/// that the paste brings its modules and their wires (`Rack::hold_batch` remaps them).
+fn with_patcher_nodes(rack: &Rack, id: i32) -> Vec<ModuleInstance> {
+    let Some(module) = rack.get(id) else {
+        return Vec::new();
     };
-    let mut previous = edges.remove(last).from;
-    for module in modules {
-        let id = paste_module(rack, module, InsertAt::Into(chain));
-        edges.push(honeydew_audio::fx_chain::FxEdge {
-            from: previous,
-            to: id,
-        });
-        previous = id;
+    if module.type_id != honeydew_audio::fx_chain::FX_CHAIN {
+        return vec![module.clone()];
     }
-    edges.push(honeydew_audio::fx_chain::FxEdge {
-        from: previous,
-        to: -1,
-    });
-    crate::song::fx_chains::set_audio_edges(rack, chain, &edges);
+    let mut nodes = crate::song::fx_chains::patcher_nodes(rack, id);
+    nodes.sort_by_key(|&node| rack.index_of(node));
+    std::iter::once(id)
+        .chain(nodes)
+        .filter_map(|node| rack.get(node).cloned())
+        .collect()
 }
 
-/// Pastes `modules` into FX Chain `chain` with the `wires` among them (by their instance ids in `modules`). Without
-/// wires they go in series before the output, as [`paste_chain_end`] puts them. Each one takes a new id.
+/// A Patcher paste: its effects go in unwired, except the wires copied between them, so nothing joins the chain's
+/// graph until the user wires it.
 fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &[(i32, i32)]) {
-    if wires.is_empty() {
-        paste_chain_end(rack, chain, modules);
-        return;
-    }
-    let mut edges = crate::song::fx_chains::audio_edges(rack, chain);
-    let Some(last) = edges.iter().position(|edge| edge.to == -1) else {
-        return;
-    };
-    let previous = edges.remove(last).from;
     let ids: Vec<(i32, i32)> = modules
         .iter()
         .map(|module| {
@@ -1826,26 +1808,26 @@ fn paste_graph(rack: &mut Rack, chain: i32, modules: &[ModuleInstance], wires: &
         })
         .collect();
     let new_id = |old: i32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
-    let fed: Vec<i32> = wires.iter().map(|&(_, to)| to).collect();
-    let feeds: Vec<i32> = wires.iter().map(|&(from, _)| from).collect();
-    // An effect with no wire in from the copies takes the chain's input; one with none out takes the output.
-    for &(old, new) in &ids {
-        if !fed.contains(&old) {
-            edges.push(honeydew_audio::fx_chain::FxEdge {
-                from: previous,
-                to: new,
-            });
-        }
-        if !feeds.contains(&old) {
-            edges.push(honeydew_audio::fx_chain::FxEdge { from: new, to: -1 });
-        }
-    }
+    let mut audio = crate::song::fx_chains::audio_edges(rack, chain);
+    let mut midi = crate::song::fx_chains::midi_graph(
+        rack.get(chain).and_then(|m| m.file.custom_data.as_deref()),
+    );
     for &(from, to) in wires {
-        if let (Some(a), Some(b)) = (new_id(from), new_id(to)) {
-            edges.push(honeydew_audio::fx_chain::FxEdge { from: a, to: b });
-        }
+        let (Some(a), Some(b)) = (new_id(from), new_id(to)) else {
+            continue;
+        };
+        let type_id = rack.get(a).map_or(0, |module| module.type_id);
+        let edges = if crate::song::fx_chains::is_midi_type(type_id) {
+            &mut midi
+        } else {
+            &mut audio
+        };
+        edges.push(honeydew_audio::fx_chain::FxEdge { from: a, to: b });
     }
-    crate::song::fx_chains::set_audio_edges(rack, chain, &edges);
+    crate::song::fx_chains::set_audio_edges(rack, chain, &audio);
+    if let Some(module) = rack.get_mut(chain) {
+        crate::song::fx_chains::store_midi_graph(&mut module.file.custom_data, &midi);
+    }
 }
 
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
@@ -4165,17 +4147,16 @@ impl RackPanel {
                     return;
                 }
                 let far = card.width() / 3.0;
-                // The span counts from the rack's centre line, not from where the swipe began: the cards between
-                // the centre and the finger take the swipe's change, whichever card it started on.
-                let centre = ui.clip_rect().center().y;
+                // The span counts from where the swipe began: the cards between that point and the finger take the
+                // swipe's change. The swiped card's own top follows the scroll, so the point stays on it.
                 if d.x > far {
                     self.swipe_select = Some((id, true));
-                    self.swipe_anchor = centre - card.top();
+                    self.swipe_anchor = origin.y - card.top();
                     self.swipe_top = card.top();
                     self.swipe_extreme = pos.x;
                 } else if d.x < -far {
                     self.swipe_select = Some((id, false));
-                    self.swipe_anchor = centre - card.top();
+                    self.swipe_anchor = origin.y - card.top();
                     self.swipe_top = card.top();
                     self.swipe_extreme = pos.x;
                 }
@@ -5879,7 +5860,7 @@ impl RackPanel {
                         Some(Outcome::Browse(at)) => actions.open_browser = Some(at),
                         Some(Outcome::Minimized) => actions.minimized = true,
                         Some(Outcome::Copied) => {
-                            let module = channel.rack.get(target).cloned().into_iter().collect();
+                            let module = with_patcher_nodes(&channel.rack, target);
                             actions.copy = Some(with_live_states(channel.id, module))
                         }
                         Some(Outcome::SavePreset) => {
