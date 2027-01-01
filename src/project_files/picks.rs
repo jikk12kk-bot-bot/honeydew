@@ -19,7 +19,7 @@
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 
-use super::{FST_EXT, ProjectFiles, SAMPLE_EXTS, SOUNDFONTS, import_fst, is_soundfont};
+use super::{FST_EXT, ProjectFiles, RACK_EXT, SAMPLE_EXTS, SOUNDFONTS, import_fst, is_soundfont};
 use crate::flm::chunk::{ChunkIter, ChunkWriter, ContentPath, FlmError};
 use crate::flm::sf2d::Sf2d;
 use crate::params::Role;
@@ -133,6 +133,13 @@ pub fn fits(name: &Path, type_id: Option<u16>, read: impl FnOnce() -> Option<Vec
         return true;
     }
     match type_id {
+        // A Patcher's preset is a rack file whose first module is the Patcher (`flm::read_rack`).
+        Some(t) if t == honeydew_audio::fx_chain::FX_CHAIN && is(name, RACK_EXT) => {
+            read().is_some_and(|b| {
+                crate::flm::read_rack(&b, &mut 1)
+                    .is_ok_and(|m| m.first().is_some_and(|m| m.type_id == t))
+            })
+        }
         Some(t) if !named_file(name, t) && !is(name, FST_EXT) => {
             read().is_some_and(|b| crate::flm::preset_fits(&b, t))
         }

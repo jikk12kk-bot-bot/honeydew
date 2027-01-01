@@ -101,7 +101,7 @@ const NODE_W_U: f32 = 8.0;
 /// The width of a Patcher's INPUT or OUTPUT box, in U: wide enough for its name.
 const BOX_W: f32 = 4.0;
 /// A Patcher node's ports sit this many U outside its card or box, clear of the card's controls.
-const PORT_GAP_U: f32 = 1.3;
+const PORT_GAP_U: f32 = 0.8;
 const NODE_SCALE: f32 = NODE_W_U / RACK_W;
 /// The Patcher canvas's zoom range: the −/+ buttons and a pinch.
 const ZOOM_MIN: f32 = 0.25;
@@ -4459,7 +4459,6 @@ impl RackPanel {
         let painter = ui.painter_at(clip);
         let colors = &cx.theme.colors;
         let text = colors.text.to_color32();
-        let muted = colors.text.to_color32().gamma_multiply(0.55);
         let unit = cx.m.u(1.0);
         // The canvas's border: a line round its edge, so the canvas reads as a whole. The nodes are drawn over it.
         // An effect is a full card; INPUT and OUTPUT are dots (their rects below).
@@ -4616,19 +4615,18 @@ impl RackPanel {
                         area.left()
                             + normalized.x * travel.x * view_zoom
                             + view_pan.x
-                            + gap * view_zoom,
+                            + gap,
                         top + normalized.y * travel.y * view_zoom + view_pan.y,
                     ),
                     size * view_zoom,
                 ),
             ));
         }
-        let scale = view_zoom;
         let port_center = |id: i32, output: bool| {
             nodes.iter().find(|(node, _)| *node == id).map(|(_, node)| {
                 let x = match output {
-                    true => node.right() + gap * scale,
-                    false => node.left() - gap * scale,
+                    true => node.right() + gap,
+                    false => node.left() - gap,
                 };
                 pos2(x, node.center().y)
             })
@@ -4660,12 +4658,21 @@ impl RackPanel {
                 let wire = match (selected_wire, midi_wire) {
                     (true, _) => ink.gamma_multiply(alpha),
                     (false, true) => midi_color.gamma_multiply(alpha),
-                    (false, false) => muted.gamma_multiply(alpha),
+                    (false, false) => port_grey(ink).gamma_multiply(alpha),
                 };
-                // A wire stronger than 100% has a white outline, thicker the stronger it is.
+                // A wire stronger than 100% has a white outline, gapped from the wire as a selected dot's is, and faint at
+                // 100% up to full at 200% (its opacity is the strength past 100%).
                 let boost = wire_boost(&gains, edge.from, edge.to);
                 if boost > 0.0 {
-                    painter.line_segment([a, tip], Stroke::new(3.5 + 2.5 * boost, Color32::WHITE));
+                    let gap_w = 0.18 * unit;
+                    painter.line_segment(
+                        [a, tip],
+                        Stroke::new(3.5 + 2.0 * gap_w, colors.background.to_color32()),
+                    );
+                    painter.line_segment(
+                        [a, tip],
+                        Stroke::new(3.5 + 2.0 * gap_w + 4.0, Color32::WHITE.gamma_multiply(boost)),
+                    );
                 }
                 painter.line_segment([a, tip], Stroke::new(3.5, wire));
                 painter.add(Shape::convex_polygon(
@@ -4684,11 +4691,11 @@ impl RackPanel {
             .filter(|(id, _)| *id != -1)
             .filter_map(|&(id, _)| {
                 let at = port_center(id, true)?;
-                let radius = 0.22 * unit * view_zoom;
+                let radius = 0.22 * unit;
                 let hit = if id <= 0 {
                     4.0 * radius
                 } else {
-                    (4.0 * radius).max(1.8 * unit * view_zoom)
+                    (4.0 * radius).max(1.8 * unit)
                 };
                 Some((id, Rect::from_center_size(at, vec2(hit, hit))))
             })
@@ -4700,7 +4707,7 @@ impl RackPanel {
             // The Patcher's colour is the channel's (the rack pill's): the selection, the ports and the wires take it.
             let accent = ink;
             // The dots read as ports (0.36 U radius, 0.72 U across).
-            let port_radius = 0.22 * unit * view_zoom;
+            let port_radius = 0.22 * unit;
             // The whole card is the node's grab, registered before the card is drawn: its controls win their own taps
             // (the toggle, the ⋮ menu, the mix), and a drag anywhere else on the card moves the node. INPUT and OUTPUT
             // are grabbed by their box.
@@ -4825,8 +4832,8 @@ impl RackPanel {
                     text,
                 );
             }
-            let in_port = pos2(node_rect.left() - gap * view_zoom, node_rect.center().y);
-            let out_port = pos2(node_rect.right() + gap * view_zoom, node_rect.center().y);
+            let in_port = pos2(node_rect.left() - gap, node_rect.center().y);
+            let out_port = pos2(node_rect.right() + gap, node_rect.center().y);
             // A triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT). The colour follows the
             // side: an input is white, an output orange, so a port's direction reads at a glance.
             let (in_kind, out_kind) = kinds(id);
@@ -4854,7 +4861,7 @@ impl RackPanel {
             let now = ui.input(|input| input.time);
             let press = ui.input(|input| input.pointer.press_start_time());
             // A press on a port's dot is that port's wire, not the card's long press (the header strip can overlap it).
-            let hit = (4.0 * port_radius).max(1.8 * unit * view_zoom);
+            let hit = (4.0 * port_radius).max(1.8 * unit);
             let press_at_port = ui
                 .input(|input| input.pointer.press_origin())
                 .is_some_and(|at| {

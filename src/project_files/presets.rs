@@ -78,6 +78,8 @@ pub fn preset_exts(type_id: u16) -> &'static [&'static str] {
         crate::song::plugin::PLUGIN_INSTRUMENT | crate::song::plugin::PLUGIN_EFFECT => {
             &[OSPRESET_EXT]
         }
+        // A Patcher's preset is a rack file of its chain and nodes ([`PresetSource::Patcher`]).
+        honeydew_audio::fx_chain::FX_CHAIN => &[RACK_EXT],
         _ => &[PRESET_EXT],
     }
 }
@@ -163,8 +165,9 @@ impl PresetSource {
     pub fn kind(&self) -> PresetKind {
         match self {
             Self::Module(m) if m.file.plugin.is_some() => PresetKind::Plugin,
-            Self::Module(_) | Self::Patcher { .. } => PresetKind::Module,
-            Self::Rack { .. } => PresetKind::Rack,
+            Self::Module(_) => PresetKind::Module,
+            // A Patcher's preset is a rack file (`write_rack`), saved as one: a module preset is one module's bare chunks.
+            Self::Patcher { .. } | Self::Rack { .. } => PresetKind::Rack,
             Self::Drumset { .. } => PresetKind::Drumset,
             Self::ChordSet(_) => PresetKind::ChordSet,
         }

@@ -297,8 +297,13 @@ impl Navigation {
                 if matches!(overlay, Overlay::Message { .. }) {
                     self.answer = None;
                 }
-                self.overlays
-                    .retain(|o| discriminant(o) != discriminant(&overlay));
+                // A full-page Patcher opened from another (a nested Patcher's edit) goes over it: the parent page stays
+                // under it, and its X returns to that page.
+                let over_page = matches!(overlay, Overlay::PatcherFull { .. });
+                self.overlays.retain(|o| match over_page {
+                    true => *o != overlay,
+                    false => discriminant(o) != discriminant(&overlay),
+                });
                 self.overlays.push(overlay);
             }
             Nav::Toggle(overlay) => {

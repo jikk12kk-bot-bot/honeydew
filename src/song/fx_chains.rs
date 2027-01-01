@@ -296,6 +296,15 @@ pub fn set_audio_edges(rack: &mut Rack, chain: i32, edges: &[honeydew_audio::fx_
 /// Deletes the audio nodes `nodes` and the wires `wires` of FX Chain `chain`. A deleted node's input and output wires
 /// are bridged, so the signal passes it by.
 pub fn delete_nodes(rack: &mut Rack, chain: i32, nodes: &[i32], wires: &[(i32, i32)]) {
+    // The selected wires of the note graph go too: a MIDI wire is deleted as an audio one is (no bridging).
+    if let Some(module) = rack.get_mut(chain) {
+        let mut midi = midi_graph(module.file.custom_data.as_deref());
+        let before = midi.len();
+        midi.retain(|edge| !wires.contains(&(edge.from, edge.to)));
+        if midi.len() != before {
+            store_midi_graph(&mut module.file.custom_data, &midi);
+        }
+    }
     let mut edges = audio_edges(rack, chain);
     edges.retain(|edge| !wires.contains(&(edge.from, edge.to)));
     for &node in nodes {
@@ -404,13 +413,14 @@ fn store_graph_and_positions(
             data.extend_from_slice(&edge.to.to_le_bytes());
         }
     }
-    // Only the strengths of wires still saved, and only those set away from 1.0.
+    // Only the strengths of wires still saved, audio or MIDI, and only those set away from 1.0.
     let gains: Vec<_> = gains
         .iter()
         .filter(|(from, to, gain)| {
             *gain != 1.0
                 && edges
                     .iter()
+                    .chain(midi_edges)
                     .any(|edge| edge.from == *from && edge.to == *to)
         })
         .take(usize::from(u16::MAX))
