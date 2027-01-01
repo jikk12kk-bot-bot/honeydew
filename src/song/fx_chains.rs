@@ -217,10 +217,7 @@ pub fn insert_between(
         }
         None if wire.is_some() => return,
         None if midi => edges.push(honeydew_audio::fx_chain::FxEdge { from: 0, to: new }),
-        None => edges.push(honeydew_audio::fx_chain::FxEdge {
-            from: new,
-            to: -1,
-        }),
+        None => edges.push(honeydew_audio::fx_chain::FxEdge { from: new, to: -1 }),
     }
     if midi {
         store_midi_graph(blob, &edges);

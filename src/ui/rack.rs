@@ -4367,7 +4367,10 @@ impl RackPanel {
             if id <= 0 {
                 vec2(BOX_W * unit + 2.0 * gap, 1.6 * unit)
             } else {
-                vec2(w + 2.0 * gap, heights.get(&id).copied().unwrap_or(3.4 * unit))
+                vec2(
+                    w + 2.0 * gap,
+                    heights.get(&id).copied().unwrap_or(3.4 * unit),
+                )
             }
         };
         // The largest x and y a node may have: its edges kept on the canvas, so no card is cut off by the page's edge.
@@ -4519,7 +4522,9 @@ impl RackPanel {
                 let base = tip - direction * (0.17 * unit);
                 let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
                 // A selected wire takes the ink at its own strength's opacity, as an unselected one (a MIDI wire is solid).
-                let selected_wire = self.patcher_sel.contains(&PatchSel::Wire(edge.from, edge.to));
+                let selected_wire = self
+                    .patcher_sel
+                    .contains(&PatchSel::Wire(edge.from, edge.to));
                 let midi_wire = wire_midi(edge.from, edge.to) == Some(true);
                 let alpha = wire_opacity(&gains, edge.from, edge.to);
                 let wire = match (selected_wire, midi_wire) {
@@ -5328,7 +5333,11 @@ impl RackPanel {
                 painter.rect_stroke(*node, 0.0, line, StrokeKind::Inside);
             }
             // An effect's name, wrapped inside its box.
-            if let Some(card) = cards.iter().find(|m| m.instance_id == *id).filter(|_| *id > 0) {
+            if let Some(card) = cards
+                .iter()
+                .find(|m| m.instance_id == *id)
+                .filter(|_| *id > 0)
+            {
                 let inside = node.shrink(0.2 * unit);
                 let galley = painter.layout(
                     card.title().to_owned(),
@@ -5336,7 +5345,9 @@ impl RackPanel {
                     label_ink,
                     inside.width().max(1.0),
                 );
-                painter.with_clip_rect(*node).galley(inside.min, galley, label_ink);
+                painter
+                    .with_clip_rect(*node)
+                    .galley(inside.min, galley, label_ink);
             }
         }
     }
