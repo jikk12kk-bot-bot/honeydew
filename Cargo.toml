@@ -46,6 +46,8 @@ crc32fast = "1"
 # SHA-256 of the sound library's downloaded parts against their index (#66, `content::install::download`). RustCrypto's,
 # pure Rust: the same on the desktop, Android and FreeBSD.
 sha2 = { version = "0.10.9", default-features = false }
+# Nobu Looper DSP (internal crate)
+nobu-looper-dsp = { path = "crates/nobu-looper-dsp" }
 # Lemon Studio's own plugins (Lemon Trio, Lemon Sampler, Lemon Parametric EQ) built into the
 # app on every platform, hosted through Lemon Studio's CLAP host, their editors drawn into the rack cards
 # (`vendor/lemon-studio/README.md`, `src/plugins/builtin.rs`). A new one is a line here and its crate in
@@ -67,6 +69,7 @@ lemon-delay = { path = "vendor/lemon-studio/lemon-delay", features = ["linked", 
 lemon-vocoder = { path = "vendor/lemon-studio/lemon-vocoder", features = ["linked", "embed"] }
 press = { path = "vendor/lemon-studio/press", features = ["linked", "embed"] }
 pulp-filter = { path = "vendor/lemon-studio/pulp-filter", features = ["linked", "embed"] }
+nobu-looper = { path = "vendor/lemon-studio/nobu-looper", features = ["linked", "embed"] }
 lemon-formula-controller = { path = "vendor/lemon-studio/lemon-formula-controller", features = ["linked", "embed"] }
 lemon-peak-controller = { path = "vendor/lemon-studio/lemon-peak-controller", features = ["linked", "embed"] }
 tesla = { path = "vendor/lemon-studio/tesla", features = ["linked", "embed"] }

@@ -1,0 +1,54 @@
+name: Claude Code (Requesty Free)
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [opened]
+  pull_request_review_comment:
+    types: [created]
+
+jobs:
+  claude:
+    if: |
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'issues' && contains(github.event.issue.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: anthropics/claude-code-action@v1
+        env:
+          ANTHROPIC_BASE_URL: https://router.requesty.ai
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.REQUESTY_API_KEY }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: nvidia/nemotron-3-ultra-550b-a55b
+          ANTHROPIC_DEFAULT_SONNET_MODEL: nvidia/nemotron-3-ultra-550b-a55b
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: nvidia/nemotron-3-ultra-550b-a55b
+          CLAUDE_CODE_SUBAGENT_MODEL: nvidia/nemotron-3-ultra-550b-a55b
+        with:
+          show_full_output: true
+          anthropic_api_key: ${{ secrets.REQUESTY_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          claude_args: |
+            --model nvidia/nemotron-3-ultra-550b-a55b
+            --max-turns 80
+            --allowedTools "Bash(cargo:*)"
+      - name: Save unfinished work
+        if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          branch=$(git branch --show-current)
+          case "$branch" in claude/*) ;; *) exit 0 ;; esac
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- . ':!.github'
+          git diff --cached --quiet || git commit -m "WIP: save unfinished work"
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"

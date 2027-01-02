@@ -1,0 +1,206 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      merge_upstream:
+        description: Pull in daijro/honeydew commits
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C merged-daijro
+
+      - name: Apply upstream commits that compile
+        if: inputs.merge_upstream
+        shell: bash
+        run: |
+          check() {
+            cargo check --release --lib --target aarch64-apple-ios \
+              --message-format short > /tmp/check.log 2>&1
+          }
+          note() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          errors() {
+            { echo '```'
+              grep -E '(^|: )error' /tmp/check.log | head -40 || tail -20 /tmp/check.log
+              echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if ! git fetch --no-tags https://github.com/daijro/honeydew.git main; then
+            note "Could not fetch daijro/honeydew: building main only."
+            exit 0
+          fi
+          commits=$(git rev-list --reverse --no-merges --cherry-pick --right-only HEAD...FETCH_HEAD)
+
+          if ! check; then
+            note "main itself fails cargo check, so nothing was merged:"
+            errors
+            exit 0
+          fi
+          git reset -q --hard
+
+          for c in $commits; do
+            title=$(git log -1 --format='%h %s' "$c")
+            git cherry-pick -n "$c" || true
+
+            # Workflow files always stay as they are on main
+            git rm -rq --cached --ignore-unmatch .github/workflows
+            rm -rf .github/workflows
+            git checkout -q HEAD -- .github/workflows
+
+            # A lockfile-only conflict is safe: keep ours, cargo adds what is missing
+            if [ "$(git diff --name-only --diff-filter=U)" = "Cargo.lock" ]; then
+              git checkout -q HEAD -- Cargo.lock
+            fi
+
+            if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+              note "SKIPPED (conflict): $title"
+              git diff --name-only --diff-filter=U | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+              git reset -q --hard
+              continue
+            fi
+            if git diff --cached --quiet; then
+              note "SKIPPED (nothing new): $title"
+              git reset -q --hard
+              continue
+            fi
+
+            git commit -q -C "$c"
+            if check; then
+              git add Cargo.lock
+              git commit -q --amend --no-edit
+              note "APPLIED: $title"
+              git reset -q --hard
+            else
+              note "SKIPPED (does not compile): $title"
+              errors
+              git reset -q --hard HEAD~1
+            fi
+          done
+
+      - name: Build IPA
+        id: ipa
+        shell: bash
+        run: |
+          build() {
+            sed -i '' 's/--locked//g' tools/ios-dist.sh
+            bash tools/ios-dist.sh 2>&1 | tee /tmp/build.log
+          }
+          errors() {
+            { echo '```'
+              grep -E -A6 '^error' /tmp/build.log | head -150 || tail -40 /tmp/build.log
+              echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if ! build; then
+            echo "Build failed:" >> "$GITHUB_STEP_SUMMARY"
+            errors
+            git checkout -q -- tools/ios-dist.sh
+            if [ "$(git rev-list --count origin/main..HEAD)" = "0" ]; then
+              exit 1
+            fi
+            echo "Retrying with plain main (no upstream commits)." >> "$GITHUB_STEP_SUMMARY"
+            git reset -q --hard origin/main
+            build || { errors; exit 1; }
+          fi
+
+          echo "### Generated IPAs" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh target/*.ipa 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+          no_sounds=$(ls target/*no*sound*.ipa 2>/dev/null | head -1 || true)
+          full=$(ls target/*.ipa 2>/dev/null | grep -vi 'no.*sound' | head -1 || true)
+
+          echo "IPA_NO_SOUNDS=$no_sounds" >> "$GITHUB_ENV"
+          echo "IPA_FULL=$full" >> "$GITHUB_ENV"
+
+          if [ -z "$no_sounds" ] && [ -z "$full" ]; then
+            echo "No .ipa found in target/" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      # ---------- No-sounds IPA: 2 tries ----------
+      - name: Upload no-sounds IPA
+        id: nosounds
+        if: env.IPA_NO_SOUNDS != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.IPA_NO_SOUNDS }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Wait before retrying no-sounds
+        if: steps.nosounds.outcome == 'failure'
+        run: sleep 60
+
+      - name: Retry no-sounds upload
+        if: steps.nosounds.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.IPA_NO_SOUNDS }}
+          archive: false
+          if-no-files-found: error
+
+      # ---------- Full IPA (with sounds): 3 tries ----------
+      - name: Upload full IPA (try 1)
+        id: full1
+        if: ${{ !cancelled() && env.IPA_FULL != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.IPA_FULL }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Wait before try 2
+        if: ${{ !cancelled() && steps.full1.outcome == 'failure' }}
+        run: sleep 120
+
+      - name: Upload full IPA (try 2)
+        id: full2
+        if: ${{ !cancelled() && steps.full1.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.IPA_FULL }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Wait before try 3
+        if: ${{ !cancelled() && steps.full2.outcome == 'failure' }}
+        run: sleep 300
+
+      - name: Upload full IPA (try 3)
+        if: ${{ !cancelled() && steps.full2.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.IPA_FULL }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Push merged-daijro
+        if: ${{ !cancelled() && steps.ipa.outcome == 'success' }}
+        run: |
+          git checkout -q -- .
+          git push -f origin HEAD:merged-daijro

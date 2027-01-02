@@ -1,0 +1,12 @@
+[package]
+# Nobu Looper's sound: Honeydew's own Effectrix-style multi-effect sequencer (issue #4). The whole
+# engine lives here with no dependency at all, so it is testable on its own and costs the app
+# nothing beyond itself.
+name = "nobu-looper-dsp"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+doctest = false

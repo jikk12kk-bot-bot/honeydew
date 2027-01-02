@@ -53,6 +53,7 @@ const ENTRIES: &[*const c_void] = &lemon_plugins![
     lemon_vocoder,
     press,
     pulp_filter,
+    nobu_looper,
 ];
 
 /// Each one's VST3 copy's class id, by CLAP id: upstream's `Vst3Plugin::VST3_CLASS_ID` (`plugins/*/src/lib.rs`), which
@@ -81,6 +82,7 @@ const VST3_CLASSES: &[(&str, &[u8; 16])] = &[
     ("org.lemonstudio.citrus", b"LemonStudioCitrs"),
     ("org.lemonstudio.lemon-drum-sampler", b"LemonStudioDrums"),
     ("org.lemonstudio.lemon-slicer", b"LemonStudioSlicr"),
+    ("org.lemonstudio.nobu-looper", b"LemonStudioNobuL"),
 ];
 
 /// The VST3 class ids upstream's copies had before Lemon Studio `385da7a`, by CLAP id: an installed copy that old is

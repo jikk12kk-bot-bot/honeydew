@@ -1,0 +1,71 @@
+name: Auto Merge daijro
+
+on:
+  workflow_dispatch:
+    inputs:
+      strategy:
+        description: "Who wins conflicts?"
+        type: choice
+        default: ours
+        options:
+          - ours
+          - theirs
+      base_branch:
+        description: "Your fork branch"
+        type: string
+        default: main
+
+permissions:
+  contents: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_branch }}
+          fetch-depth: 0
+
+      - name: Fetch daijro/honeydew
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add daijro https://github.com/daijro/honeydew.git
+          git fetch daijro main
+
+      - name: Squash merge and push
+        env:
+          STRATEGY: ${{ inputs.strategy }}
+        run: |
+          git checkout -B merged-daijro
+          git merge --squash -X "$STRATEGY" daijro/main || true
+
+          echo "=== UNMERGED FILES ==="
+          git diff --name-only --diff-filter=U
+          echo "======================"
+
+          git diff -z --name-only --diff-filter=U | while IFS= read -r -d '' f; do
+            if [ "$STRATEGY" = "theirs" ]; then
+              TARGET="daijro/main"
+            else
+              TARGET="HEAD"
+            fi
+            if git cat-file -e "$TARGET:$f" 2>/dev/null; then
+              git checkout "$TARGET" -- "$f" && git add -- "$f"
+            else
+              git rm -f --ignore-unmatch -- "$f"
+            fi
+          done
+
+          git reset HEAD -- .github/workflows
+          git checkout HEAD -- .github/workflows
+          git clean -fd -- .github/workflows
+
+          if git diff --cached --quiet; then
+            echo "No changes outside .github/workflows to commit."
+          else
+            git commit -m "Merge latest daijro/honeydew:main ($STRATEGY)"
+          fi
+
+          git push --force origin merged-daijro

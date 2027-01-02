@@ -1,0 +1,27 @@
+name: Extract no-sounds IPA
+on: workflow_dispatch
+
+permissions:
+  actions: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extraire le no-sounds.ipa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh run list --repo "${{ github.repository }}" --status success --workflow "Build iOS IPA" --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "Run ID: $RUN_ID"
+          test -n "$RUN_ID" && test "$RUN_ID" != "null"
+          gh run download "$RUN_ID" --repo "${{ github.repository }}" --name honeydew-ipa --dir out
+          ls -lhR out
+          mkdir -p only-no-sounds
+          find out -type f -iname '*no*sound*.ipa' -exec cp {} only-no-sounds/ \;
+          ls -lh only-no-sounds
+      - uses: actions/upload-artifact@v4
+        with:
+          name: honeydew-ipa-no-sounds
+          path: only-no-sounds/*.ipa
+          if-no-files-found: error
