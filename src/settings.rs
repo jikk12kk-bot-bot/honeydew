@@ -499,6 +499,11 @@ pub struct Settings {
     /// default; off, they cover it.
     #[serde(rename = "pickerKeys")]
     pub picker_keys: bool,
+    /// `Keyboard in front of maximized/fullscreen module` (our own key): a full-screen Patcher or Lemon editor, or a
+    /// maximized Patcher window, leaves the keyboard panel in front of it, and the rack's page lies under it. Off, the
+    /// module covers the keyboard. On by default.
+    #[serde(rename = "maximizedKeys")]
+    pub maximized_keys: bool,
     /// `Pick modules from a dropdown` (our own key, 0.0.21): `Add Module`, `Insert above` / `Insert below` and `Replace`
     /// open a dropdown of the actions and the module categories, each category's modules opening beside it
     /// ([`crate::ui::modules_browser::dropdown`]), instead of the Modules side browser. Off by default.
@@ -668,6 +673,7 @@ impl Default for Settings {
             rack_tab_shift: 0.0,
             graph_tab_shift: 0.0,
             picker_keys: true,
+            maximized_keys: true,
             module_dropdown: false,
             rack_tab_place: 0.5,
             write_tags: true,
@@ -1293,6 +1299,7 @@ mod tests {
             rack_tab_shift: 2.25,
             graph_tab_shift: -3.5,
             picker_keys: !d.picker_keys,
+            maximized_keys: !d.maximized_keys,
             module_dropdown: !d.module_dropdown,
             rack_tab_place: 0.25,
             write_tags: !d.write_tags,
@@ -1336,7 +1343,7 @@ mod tests {
         assert!(
             d.ghost_notes && d.range_labels && d.hardware_meters && d.count_in && d.rec_metronome
         );
-        assert!(d.picker_keys);
+        assert!(d.picker_keys && d.maximized_keys);
         // The latency toggle is ON: it compensates.
         assert!(d.latency_compensation);
         // The other toggles are off.

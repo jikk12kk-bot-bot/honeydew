@@ -4164,6 +4164,8 @@ impl RackPanel {
             actions.settings = true;
             actions.replace_song = true;
         }
+        // A note effect's edit in the canvas asks for a new song too, as in the rack: its notes are built at the song's.
+        self.settle(ui, &mut actions);
 
         actions
     }
@@ -4613,18 +4615,22 @@ impl RackPanel {
                 id,
                 Rect::from_min_size(
                     pos2(
-                        area.left() + normalized.x * travel.x * view_zoom + view_pan.x + gap,
+                        area.left()
+                            + normalized.x * travel.x * view_zoom
+                            + view_pan.x
+                            + gap * view_zoom,
                         top + normalized.y * travel.y * view_zoom + view_pan.y,
                     ),
                     size * view_zoom,
                 ),
             ));
         }
+        let scale = view_zoom;
         let port_center = |id: i32, output: bool| {
             nodes.iter().find(|(node, _)| *node == id).map(|(_, node)| {
                 let x = match output {
-                    true => node.right() + gap,
-                    false => node.left() - gap,
+                    true => node.right() + gap * scale,
+                    false => node.left() - gap * scale,
                 };
                 pos2(x, node.center().y)
             })
@@ -4644,9 +4650,9 @@ impl RackPanel {
             };
             if let (Some(a), Some(b)) = (port_center(from, true), port_center(edge.to, false)) {
                 let direction = (b - a).normalized();
-                let tip = b - direction * (0.18 * unit);
-                let base = tip - direction * (0.17 * unit);
-                let wing = vec2(-direction.y, direction.x) * (0.1 * unit);
+                let tip = b - direction * (0.18 * unit * view_zoom);
+                let base = tip - direction * (0.17 * unit * view_zoom);
+                let wing = vec2(-direction.y, direction.x) * (0.1 * unit * view_zoom);
                 // A wire's colour is its kind's (the ink when selected); its opacity is its strength's, MIDI or audio.
                 let selected_wire = self
                     .patcher_sel
@@ -4662,20 +4668,20 @@ impl RackPanel {
                 // 100% up to full at 200% (its opacity is the strength past 100%).
                 let boost = wire_boost(&gains, edge.from, edge.to);
                 if boost > 0.0 {
-                    let gap_w = 0.18 * unit;
+                    let gap_w = 0.18 * unit * view_zoom;
                     painter.line_segment(
                         [a, tip],
-                        Stroke::new(3.5 + 2.0 * gap_w, colors.background.to_color32()),
+                        Stroke::new(3.5 * view_zoom + 2.0 * gap_w, colors.background.to_color32()),
                     );
                     painter.line_segment(
                         [a, tip],
                         Stroke::new(
-                            3.5 + 2.0 * gap_w + 4.0,
+                            3.5 * view_zoom + 2.0 * gap_w + 4.0 * view_zoom,
                             Color32::WHITE.gamma_multiply(boost),
                         ),
                     );
                 }
-                painter.line_segment([a, tip], Stroke::new(3.5, wire));
+                painter.line_segment([a, tip], Stroke::new(3.5 * view_zoom, wire));
                 painter.add(Shape::convex_polygon(
                     vec![tip, base + wing, base - wing],
                     wire,
@@ -4692,11 +4698,11 @@ impl RackPanel {
             .filter(|(id, _)| *id != -1)
             .filter_map(|&(id, _)| {
                 let at = port_center(id, true)?;
-                let radius = 0.22 * unit;
+                let radius = 0.22 * unit * view_zoom;
                 let hit = if id <= 0 {
                     4.0 * radius
                 } else {
-                    (4.0 * radius).max(1.8 * unit)
+                    (4.0 * radius).max(1.8 * unit * view_zoom)
                 };
                 Some((id, Rect::from_center_size(at, vec2(hit, hit))))
             })
@@ -4708,7 +4714,7 @@ impl RackPanel {
             // The Patcher's colour is the channel's (the rack pill's): the selection, the ports and the wires take it.
             let accent = ink;
             // The dots read as ports (0.36 U radius, 0.72 U across).
-            let port_radius = 0.22 * unit;
+            let port_radius = 0.22 * unit * view_zoom;
             // The whole card is the node's grab, registered before the card is drawn: its controls win their own taps
             // (the toggle, the ⋮ menu, the mix), and a drag anywhere else on the card moves the node. INPUT and OUTPUT
             // are grabbed by their box.
@@ -4829,12 +4835,12 @@ impl RackPanel {
                     node_rect.center(),
                     Align2::CENTER_CENTER,
                     name,
-                    cx.m.font_id(FontSize::Pt10),
+                    cx.m.scaled(view_zoom).font_id(FontSize::Pt10),
                     text,
                 );
             }
-            let in_port = pos2(node_rect.left() - gap, node_rect.center().y);
-            let out_port = pos2(node_rect.right() + gap, node_rect.center().y);
+            let in_port = pos2(node_rect.left() - gap * view_zoom, node_rect.center().y);
+            let out_port = pos2(node_rect.right() + gap * view_zoom, node_rect.center().y);
             // A triangle is MIDI, a square audio, a circle either (the chain's INPUT and OUTPUT). The colour follows the
             // side: an input is white, an output orange, so a port's direction reads at a glance.
             let (in_kind, out_kind) = kinds(id);
@@ -4844,25 +4850,29 @@ impl RackPanel {
             if id != 0 {
                 painter.line_segment(
                     [in_port, pos2(node_rect.left(), in_port.y)],
-                    Stroke::new(2.0, accent),
+                    Stroke::new(2.0 * view_zoom, accent),
                 );
                 draw_port(&painter, in_port, port_radius, in_kind, port_grey(accent));
             }
             if id != -1 {
                 painter.line_segment(
                     [out_port, pos2(node_rect.right(), out_port.y)],
-                    Stroke::new(2.0, accent),
+                    Stroke::new(2.0 * view_zoom, accent),
                 );
                 draw_port(&painter, out_port, port_radius, out_kind, accent);
                 if picked {
-                    painter.circle_stroke(out_port, port_radius * 1.8, Stroke::new(2.0, accent));
+                    painter.circle_stroke(
+                        out_port,
+                        port_radius * 1.8,
+                        Stroke::new(2.0 * view_zoom, accent),
+                    );
                 }
             }
             // A long press on a selected card opens the floating row over the selection, as a wire's does.
             let now = ui.input(|input| input.time);
             let press = ui.input(|input| input.pointer.press_start_time());
             // A press on a port's dot is that port's wire, not the card's long press (the header strip can overlap it).
-            let hit = (4.0 * port_radius).max(1.8 * unit);
+            let hit = (4.0 * port_radius).max(1.8 * unit * view_zoom);
             let press_at_port = ui
                 .input(|input| input.pointer.press_origin())
                 .is_some_and(|at| {
@@ -4966,7 +4976,7 @@ impl RackPanel {
                 let hit = if id <= 0 {
                     4.0 * port_radius
                 } else {
-                    (4.0 * port_radius).max(1.8 * unit)
+                    (4.0 * port_radius).max(1.8 * unit * view_zoom)
                 };
                 let port = Rect::from_center_size(at, vec2(hit, hit));
                 let response = ui.interact(

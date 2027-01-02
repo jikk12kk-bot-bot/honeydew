@@ -2621,12 +2621,11 @@ impl HoneydewApp {
                         .grab(ui, &metrics, covered && !front, screen.height());
                 // A maximized Patcher window keeps the keyboard panel shown: the user's setting is remembered while it is
                 // open and put back when it closes.
-                let full = views::patcher_maximized(&self.slots.floating)
-                    || self
-                        .nav
-                        .overlays
-                        .iter()
-                        .any(|o| matches!(o, Overlay::PatcherFull { .. }));
+                let full = self.settings.maximized_keys
+                    && (views::patcher_maximized(&self.slots.floating)
+                        || self.nav.overlays.iter().any(|o| {
+                            matches!(o, Overlay::PatcherFull { .. } | Overlay::LemonEditor { .. })
+                        }));
                 // The keyboard shows as the Patcher opens; the ↘ hide then holds for the rest of the Patcher.
                 match (full, self.main_screen.hidden_for_patcher) {
                     (true, None) => {

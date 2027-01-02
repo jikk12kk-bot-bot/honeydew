@@ -576,6 +576,9 @@ impl AppCtx<'_> {
 /// What every view and overlay keeps between frames.
 #[derive(Default)]
 pub struct Slots {
+    /// The overlays [`Self::patcher_under_chrome`] drew this frame (a full-screen module and the racks under it), which
+    /// [`Self::overlays`] leaves out.
+    early: Vec<usize>,
     pub piano_roll: piano_roll::State,
     pub drum_editor: drum_editor::State,
     pub mixer: mixer::State,
@@ -712,8 +715,10 @@ impl Slots {
         }
     }
 
-    /// The full-page Patcher, when it is the topmost overlay, drawn before the keyboard and transport so that they lie
-    /// over it. [`Self::overlays`] leaves it out.
+    /// The topmost full-screen module (a full-page Patcher or a Lemon editor), drawn before the keyboard and transport so
+    /// that they lie over it (Settings `Keyboard in front of maximized/fullscreen module`). The racks above it draw
+    /// first, under it; the pickers and the other overlays above it draw after the keyboard, as before. [`Self::overlays`]
+    /// leaves these out.
     pub fn patcher_under_chrome(
         &mut self,
         overlays: &mut [Overlay],
@@ -721,20 +726,33 @@ impl Slots {
         app: &mut AppCtx,
         escape: bool,
     ) -> Vec<(usize, Nav)> {
+        self.early.clear();
+        if !app.settings.maximized_keys {
+            return Vec::new();
+        }
         let top = overlays.len().saturating_sub(1);
-        let Some(overlay) = overlays.last_mut() else {
+        let Some(full) = overlays
+            .iter()
+            .rposition(|o| matches!(o, Overlay::PatcherFull { .. } | Overlay::LemonEditor { .. }))
+        else {
             return Vec::new();
         };
-        if !matches!(overlay, Overlay::PatcherFull { .. }) {
-            return Vec::new();
+        let mut navs = Vec::new();
+        for i in full + 1..overlays.len() {
+            if matches!(overlays[i], Overlay::Rack(_)) {
+                app.covered = covered_above(&overlays[i + 1..], &app.regions, ui);
+                navs.extend(self.overlay(&mut overlays[i], ui, app, false).map(|nav| (i, nav)));
+                self.early.push(i);
+            }
         }
-        if escape {
+        self.early.push(full);
+        app.covered = covered_above(&[], &app.regions, ui);
+        navs.extend(self.overlay(&mut overlays[full], ui, app, full == top).map(|nav| (full, nav)));
+        // The escape goes to the topmost overlay, which is drawn here when it is a rack (or the module).
+        if escape && self.early.contains(&top) {
             crate::ui::hand_close(ui.ctx());
         }
-        app.covered = covered_above(&[], &app.regions, ui);
-        self.overlay(overlay, ui, app, true)
-            .map(|nav| vec![(top, nav)])
-            .unwrap_or_default()
+        navs
     }
 
     /// Draws `overlays` bottom to top, over the view and the transport, and `corner` (the playlist screen's corner
@@ -783,6 +801,7 @@ impl Slots {
         let above = (overlays.iter())
             .rposition(|o| matches!(o, Overlay::Rack(_)))
             .map_or(0, |i| i + 1);
+        let early = std::mem::take(&mut self.early);
         if above == 0 {
             rack::show_closing(&mut self.rack, ui, app, &mut self.clipboard);
         }
@@ -806,8 +825,8 @@ impl Slots {
                 false => covered_above(&overlays[i + 1..], &app.regions, ui),
             };
             let overlay = &mut overlays[i];
-            // A full-page Patcher on top is drawn under the keyboard and transport (`patcher_under_chrome`).
-            if i == top && matches!(overlay, Overlay::PatcherFull { .. }) {
+            // A full-screen module and the racks under it are drawn under the keyboard (`patcher_under_chrome`).
+            if early.contains(&i) {
                 continue;
             }
             if i == top && escape {
@@ -1004,7 +1023,7 @@ impl Slots {
             Overlay::Versions => top.then(|| versions::show(&mut self.versions, ui, app))?,
             // Hidden while what it opened (the sample picker) or a message shows over it.
             Overlay::LemonEditor { channel, module } => {
-                top.then(|| lemon_editor::show(&mut self.lemon_editor, ui, app, *channel, *module))?
+                lemon_editor::show(&mut self.lemon_editor, ui, app, *channel, *module)
             }
             Overlay::PatcherFull { channel, chain } => {
                 // The canvas is the whole screen: the keyboard and transport are drawn over it
@@ -1017,17 +1036,15 @@ impl Slots {
                         app.regions.transport.top(),
                     )
                 });
-                top.then(|| {
-                    rack::show_patcher_full(
-                        &mut self.rack,
-                        ui,
-                        app,
-                        *channel,
-                        *chain,
-                        &mut self.clipboard,
-                        area,
-                    )
-                })?
+                rack::show_patcher_full(
+                    &mut self.rack,
+                    ui,
+                    app,
+                    *channel,
+                    *chain,
+                    &mut self.clipboard,
+                    area,
+                )
             }
             Overlay::SectionSettings { section, name } => {
                 section_settings::show(ui, app, *section, name)

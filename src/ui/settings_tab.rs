@@ -471,6 +471,10 @@ const ROWS: [Row; 79] = {
             "Keyboard in front of pickers",
             Toggle(|s| &mut s.picker_keys),
         ),
+        row(
+            "Keyboard in front of maximized/fullscreen module",
+            Toggle(|s| &mut s.maximized_keys),
+        ),
         // FL Studio's desktop playlist (0.0.38).
         row("Free playlist", Toggle(|s| &mut s.free_playlist)),
         row(
