@@ -2900,6 +2900,13 @@ impl RackPanel {
         actions: &mut RackActions,
     ) {
         let Some(mut drag) = self.drag else {
+            // A swipe let go while the rack scrolls at an edge ends here: its card may have scrolled out of view, so
+            // the card's own release never runs.
+            if self.swipe_select.is_some() && !ui.input(|i| i.pointer.primary_down()) {
+                self.swipe_select = None;
+                self.swipe_orig.clear();
+                return;
+            }
             // A swipe held in the view's top or bottom band scrolls the rack toward that edge, as a held drag does.
             if let Some(finger) = self
                 .swipe_select
@@ -2989,13 +2996,23 @@ impl RackPanel {
             (swap, outcome, from, rack.index_of(id))
             && from != to
         {
-            let shown = |m: &ModuleInstance| self.card_height(m);
-            let (moved, other) = (&rack.modules[to], &rack.modules[from]);
+            // A step past a whole FX Chain moves the card over every module it held: the card slides over all of
+            // them, each slides back by the card's height. Chained modules hold no height in the rack.
+            let chained = chained(rack);
+            let shown = |m: &ModuleInstance| match chained.contains(&m.instance_id) {
+                true => 0.0,
+                false => self.card_height(m),
+            };
+            let ids: Vec<i32> = rack.modules.iter().map(|m| m.instance_id).collect();
+            let passed: &[i32] = match to < from {
+                true => &ids[to + 1..=from],
+                false => &ids[from..to],
+            };
             let toward = if to < from { 1.0 } else { -1.0 };
-            let offsets = [
-                (id, toward * shown(other)),
-                (other.instance_id, -toward * shown(moved)),
-            ];
+            let moved = rack.get(id).map_or(0.0, shown);
+            let over: f32 = passed.iter().filter_map(|&p| rack.get(p)).map(shown).sum();
+            let mut offsets = vec![(id, toward * over)];
+            offsets.extend(passed.iter().map(|&p| (p, -toward * moved)));
             self.slides.extend(offsets);
         }
         outcome
