@@ -4688,7 +4688,10 @@ impl RackPanel {
                     let gap_w = 0.18 * unit * view_zoom;
                     painter.line_segment(
                         [a, tip],
-                        Stroke::new(3.5 * view_zoom + 2.0 * gap_w, colors.background.to_color32()),
+                        Stroke::new(
+                            3.5 * view_zoom + 2.0 * gap_w,
+                            colors.background.to_color32(),
+                        ),
                     );
                     painter.line_segment(
                         [a, tip],

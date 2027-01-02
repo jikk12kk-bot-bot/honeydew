@@ -741,13 +741,19 @@ impl Slots {
         for i in full + 1..overlays.len() {
             if matches!(overlays[i], Overlay::Rack(_)) {
                 app.covered = covered_above(&overlays[i + 1..], &app.regions, ui);
-                navs.extend(self.overlay(&mut overlays[i], ui, app, false).map(|nav| (i, nav)));
+                navs.extend(
+                    self.overlay(&mut overlays[i], ui, app, false)
+                        .map(|nav| (i, nav)),
+                );
                 self.early.push(i);
             }
         }
         self.early.push(full);
         app.covered = covered_above(&[], &app.regions, ui);
-        navs.extend(self.overlay(&mut overlays[full], ui, app, full == top).map(|nav| (full, nav)));
+        navs.extend(
+            self.overlay(&mut overlays[full], ui, app, full == top)
+                .map(|nav| (full, nav)),
+        );
         // The escape goes to the topmost overlay, which is drawn here when it is a rack (or the module).
         if escape && self.early.contains(&top) {
             crate::ui::hand_close(ui.ctx());
