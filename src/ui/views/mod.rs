@@ -578,7 +578,7 @@ impl AppCtx<'_> {
 pub struct Slots {
     /// The overlays [`Self::patcher_under_chrome`] drew this frame (a full-screen module and the racks under it), which
     /// [`Self::overlays`] leaves out.
-    early: Vec<usize>,
+    pub(crate) early: Vec<usize>,
     pub piano_roll: piano_roll::State,
     pub drum_editor: drum_editor::State,
     pub mixer: mixer::State,
